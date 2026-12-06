@@ -2,6 +2,15 @@
 
 This adds **both live routing measurements and optional saved element-linked labels**. They are custom SmoothRoute DirectContext3D graphics, **not native Revit Dimension/IndependentTag objects**. The simplified display is **one solid dimension line close to the element plus length-only text**, such as `1250 MM`. No leader, extension lines, ticks, IDs, elevation or size block. Text faces the current orthographic camera as you orbit; the baseline follows the element endpoints with a small outward offset, and the length stays beside its midpoint. No locked 3D view is needed. This implementation still needs a Windows/Revit 2026 build and the host checks below.
 
+## Turn labels off / back on
+
+- Click **Add-Ins → SmoothRoute → Labels ON** to turn all SmoothRoute 3D labels **OFF**. The button then reads **Labels OFF**; click it again to show them. Its text shows the **current state**, and its tooltip explains the next action. No selection or confirmation is required.
+- During routing, uncheck **Show 3D labels (live + saved)** in the panel. It controls the same session-wide switch as the ribbon. Live length text and its solid dimension line disappear, but the route/plane/nearby-guide preview stays available. Turning it back on restores any locally enabled live dimensions. The checkbox and ribbon state stay synchronized.
+- This is **visibility only**: it does not delete saved labels, MEP elements or accepted route points, change snap/plane settings, cancel the draft, or add an Undo step. It can also refresh an active suspended/navigation draft without forcing it to resume input.
+- **OFF stays OFF** when creating another route, using **Keep labels after Create**, or adding membership with **3D Labels**. Those actions save membership without overriding your display choice. Turn labels back on explicitly to see them.
+- The master switch applies across open projects for the current Revit session; it starts **ON when Revit restarts**. It is not saved into the RVT or a permanent user-settings file. Saved membership still follows the project.
+- **Live 3D dimensions** remains a per-draft option for live measurements only; **Keep labels after Create** separately controls whether new segments get saved membership. Neither overrides master OFF.
+
 ## While routing
 
 1. Open an **orthographic 3D view**, then **Add-Ins → SmoothRoute → 3D Routing**. New routes, open-end extensions and interior branches share these controls.
@@ -10,7 +19,7 @@ This adds **both live routing measurements and optional saved element-linked lab
 4. The labels and route belong to the **same single transaction and Undo**. Persistence failure rolls the route back, rather than committing an unlabeled/partially labeled result. There is still no extra Create confirmation. Canceling the draft saves no labels and writes no annotation data.
 5. After Create, temporary measurements are replaced with measurements of actual fitted segments. Elbow/takeoff trimming can make these lengths differ from the draft centerline legs. Save your project to retain labels on reopen.
 
-Saved-label display is suspended during a routing session (including hold-Space navigation); live route labels remain with the draft. It resumes on the next Revit Idling event after the session ends. Existing Tab/Tab+Space plane changes and Space+MMB pan / Space+Shift+MMB orbit are unchanged.
+Saved-label display is suspended during a routing session (including hold-Space navigation); live route labels remain with the draft. If master visibility is ON, it resumes on the next Revit Idling event after the session ends. Existing Tab/Tab+Space plane changes and Space+MMB pan / Space+Shift+MMB orbit are unchanged.
 
 ## Existing elements / management
 
@@ -18,7 +27,7 @@ Use **Add-Ins → SmoothRoute → 3D Labels**:
 
 - **Add / refresh labels:** preselect supported straight pipes, ducts and conduits, then run the action; without supported preselection, Revit prompts for multiple native segments. Finish the selection. Membership is saved directly on each owner using Extensible Storage. Repeating Add is idempotent. Mixed preselection skips unsupported items.
 - **Remove labels:** same selection flow, removes only SmoothRoute's membership data, never the MEP elements. One Undo reverses each add/remove action. Read-only/uneditable owners fail the transaction instead of silently skipping failed writes.
-- **Hide / Show saved labels:** session-wide display preference, with no model transaction and no loss of saved membership. It resets to shown when Revit restarts. Add or Keep-after-Create turns saved display back on.
+- **Turn 3D labels OFF / ON:** an alternate entry to the same session-wide master switch described above. The dedicated ribbon switch and routing checkbox are easier during an active draft. Add/refresh never forces labels back on.
 
 Adding/removing membership is allowed outside 3D, but **display is only in the active orthographic 3D view**. The command asks you to finish/cancel an active draft before editing existing membership. Perspective, plan and template views show none. Closing/switching documents/views unregisters the old display; opening an eligible view rebuilds from that document. No label list is stored in a global file or carried into another project.
 
@@ -55,3 +64,7 @@ Before trusting this update, use a **disposable project copy**:
 6. **Persistence:** save/close/reopen the RVT and restart Revit; labels should reappear when an orthographic 3D view is activated. Verify hiding is session-only, removal survives save/reopen, and no labels appear in another project.
 7. **Lifecycle:** switch among 3D views, plans, perspective and two projects; test hide/isolate/section box/filter changes, undo visibility changes, closing the active document, starting/canceling routing, and shutdown. No stale view, ghost labels, leftover servers, focus theft or crashes. Confirm hidden/cropped owners do not leave misleading display; view-collector eligibility is not a pixel-visibility guarantee.
 8. **Budget/performance:** label hundreds of owners; confirm display budgets, readable whole labels and responsive orbit/zoom on the user's graphics hardware. Verify crowded labels are safely omitted, not presented as exhaustive. Check light backgrounds, section boxes and graphics styles. Print/export behavior is out of scope; do not rely on these graphics for published drawings.
+
+### Visibility toggle host checks (required)
+
+With saved labels in a disposable project, toggle **Labels ON/OFF** from the ribbon and confirm text **and dimension baselines** disappear/reappear, with no saved membership loss or extra Undo item. Repeat inside routing with **Show 3D labels** while a cyan draft and a gold leg are present; the route, plane and guides must remain, and no point/connection may be lost. Verify the ribbon text/tooltip and checkbox agree. Test the ribbon switch while routing is suspended for navigation, then resume normally without a click being added. With master OFF, create with Keep on and add labels to existing elements; both must remain hidden until explicit ON, then display normally. Start another route and switch documents/views while OFF; no labels should leak through. Toggle Live dimensions off and master off/on; local Live off must stay off. Restart Revit to verify the documented ON default, and save/reopen an RVT to confirm membership is unaffected. Native command availability, focus, drawing refresh and no-model-write behavior still require in-host verification.

@@ -25,11 +25,11 @@ public sealed class RouteAnnotationCommand : IExternalCommand
             };
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Add / refresh labels","Uses supported preselected elements, or prompts you to select native straight segments. One Undo.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Remove labels","Removes saved label membership from selected segments, not the actual MEP elements. One Undo.");
-            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3,RouteAnnotationDisplay.Visible?"Hide saved labels":"Show saved labels","Session-wide display toggle only; does not change saved element membership.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3,RouteAnnotationDisplay.Visible?"Turn 3D labels OFF":"Turn 3D labels ON","Session-wide live + saved display toggle only; does not change saved element membership.");
             var choice=dialog.Show();
             if(choice==TaskDialogResult.CommandLink3)
             {
-                RouteAnnotationDisplay.SetVisible(!RouteAnnotationDisplay.Visible);return Result.Succeeded;
+                RouteAnnotationDisplay.SetVisible(!RouteAnnotationDisplay.Visible, commandData.Application);return Result.Succeeded;
             }
             if(choice is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2))return Result.Cancelled;
             if(ui.Document.IsReadOnly)throw new InvalidOperationException("The project is read-only.");
@@ -43,9 +43,9 @@ public sealed class RouteAnnotationCommand : IExternalCommand
             if(transaction.Start()!=TransactionStatus.Started)throw new InvalidOperationException("Could not start the label transaction.");
             foreach(var element in selected)RouteAnnotationStore.Set(element,add);
             if(transaction.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit did not commit the label changes.");
-            if(add)RouteAnnotationDisplay.SetVisible(true);else RouteAnnotationDisplay.Invalidate();
+            RouteAnnotationDisplay.Invalidate();
             TaskDialog.Show(title,$"{(add?"Added/refreshed":"Removed")} labels on {selected.Count} segment(s)."+
-                "\nView saved labels in an orthographic 3D view with SmoothRoute loaded. Save the project to keep this change. Undo once reverses it. Mixed selections skip unsupported elements; linked elements are not supported.");
+                "\nView saved labels in an orthographic 3D view with SmoothRoute loaded. Save the project to keep this change. Use Labels ON/OFF on the ribbon to control display. Undo once reverses membership changes. Mixed selections skip unsupported elements; linked elements are not supported.");
             return Result.Succeeded;
         }
         catch(Autodesk.Revit.Exceptions.OperationCanceledException){return Result.Cancelled;}

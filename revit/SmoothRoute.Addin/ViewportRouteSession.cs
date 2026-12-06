@@ -119,6 +119,16 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         catch { session.StopInApi(false); throw; }
     }
 
+    // Called only from a Revit command/external event, including while navigation is
+    // suspended. Refresh labels without resuming input or discarding the route draft.
+    public void LabelsVisibilityChangedInApi()
+    {
+        if (_stopped) return;
+        _overlay.SetLabelVisibility(RouteAnnotationDisplay.Visible);
+        _server.Update(Preview(_lastCandidate, _lastCandidateValid), Dimensions(_lastCandidate, _lastCandidateValid));
+        _dirty = true;
+    }
+
     public void ResumeInApi(UIApplication application)
     {
         Enqueue(new ViewportRequest(ViewportOperation.Resume)); Execute(application);
@@ -202,6 +212,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 switch (request.Operation)
                 {
                     case ViewportOperation.ClearPrefix: break;
+                    case ViewportOperation.LabelsVisible:
+                        RouteAnnotationDisplay.SetVisible(request.Value > 0, application); redraw = true; break;
                     case ViewportOperation.LiveDimensions:
                         _liveDimensions = request.Value > 0; redraw = true; break;
                     case ViewportOperation.KeepDimensions:
@@ -309,7 +321,6 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         }
                         if (committed)
                         {
-                            if (_keepDimensions) RouteAnnotationDisplay.SetVisible(true);
                             StopInApi(); return; // cleanup errors are not misreported as transaction failures
                         }
                         _requests.Clear(); // ignore any keystrokes generated while the error dialog was open
@@ -440,7 +451,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     private IReadOnlyList<AnnotationMeasure> Dimensions(RoutePoint? cursor, bool valid)
     {
-        if (!_liveDimensions || _draft.AwaitingAnchor) return Array.Empty<AnnotationMeasure>();
+        if (!RouteAnnotationDisplay.Visible || !_liveDimensions || _draft.AwaitingAnchor) return Array.Empty<AnnotationMeasure>();
         var result = new List<AnnotationMeasure>();
         // Cursor first so the unaccepted leg remains visible within the label budget.
         if (_destination is null && Highlighted is null && valid && cursor is { } p && RouteGeometry.Distance(_draft.Anchor, p) > 0.1)

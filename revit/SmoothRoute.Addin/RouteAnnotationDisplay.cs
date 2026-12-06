@@ -13,18 +13,36 @@ internal static class RouteAnnotationDisplay
     private static Document? _document;
     private static ElementId? _viewId;
     private static RoutePreviewServer? _server;
+    private static PushButton? _toggleButton;
     private static bool _dirty = true;
     private static long _retryAfter;
     public static bool Visible { get; private set; } = true;
     public static string? LastError { get; private set; }
-    public static void Start(UIControlledApplication application)
+    public static void Start(UIControlledApplication application, PushButton toggleButton)
     {
         _application=application;
+        _toggleButton=toggleButton; UpdateToggleButton();
         application.Idling+=Idle; application.ViewActivated+=ViewActivated;
         application.ControlledApplication.DocumentChanged+=Changed;
         application.ControlledApplication.DocumentClosing+=Closing;
     }
-    public static void SetVisible(bool value){Visible=value;_dirty=true;}
+    // Explicit display-only API action, shared by the ribbon and routing checkbox.
+    // Never touch saved membership or reset this preference when a route is created.
+    public static void SetVisible(bool value, UIApplication application)
+    {
+        Visible=value; _dirty=true; _retryAfter=0;
+        UpdateToggleButton();
+        if(!value)Release();
+        ViewportRouteSession.Current?.LabelsVisibilityChangedInApi();
+        application.ActiveUIDocument?.RefreshActiveView();
+    }
+    private static void UpdateToggleButton()
+    {
+        if(_toggleButton is null)return;
+        _toggleButton.ItemText=Visible?"Labels\nON":"Labels\nOFF";
+        _toggleButton.ToolTip=Visible?"3D labels are ON. Click to hide all live and saved labels without deleting them.":
+            "3D labels are OFF. Click to show saved labels and any enabled live routing measurements.";
+    }
     public static void Invalidate(){_dirty=true;}
     private static void ViewActivated(object? sender,ViewActivatedEventArgs e){_dirty=true;}
     private static void Changed(object? sender,DocumentChangedEventArgs e)
@@ -77,6 +95,7 @@ internal static class RouteAnnotationDisplay
             _application.ControlledApplication.DocumentChanged-=Changed;
             _application.ControlledApplication.DocumentClosing-=Closing;
             _application=null;
+            _toggleButton=null;
         }
         Release();
     }

@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LiveDimensions, KeepDimensions, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY);
 
@@ -33,6 +33,8 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly List<FrameworkElement> _anchorRequiredControls = new();
     private readonly NavigationInputLease _navigation;
     private bool _updatingPlanes;
+    private bool _updatingLabelVisibility;
+    private readonly CheckBox _labelsVisible = new() { Content = "Show 3D labels (live + saved)", Foreground = Brushes.LightCyan };
     private readonly PlaneShortcutPrefix _planePrefix = new();
     private readonly Action<ViewportRequest> _request;
     private bool _allowClose;
@@ -76,6 +78,10 @@ internal sealed class ViewportRouteOverlay : Window
         _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
+        _labelsVisible.IsChecked = RouteAnnotationDisplay.Visible;
+        _labelsVisible.Checked += (_, _) => { if (!_updatingLabelVisibility) Send(new(ViewportOperation.LabelsVisible, Value: 1)); };
+        _labelsVisible.Unchecked += (_, _) => { if (!_updatingLabelVisibility) Send(new(ViewportOperation.LabelsVisible, Value: 0)); };
+        panel.Children.Add(_labelsVisible);
         var liveDimensions = new CheckBox { Content = "Live 3D dimensions", IsChecked = true, Foreground = Brushes.LightCyan };
         liveDimensions.Checked += (_, _) => Send(new(ViewportOperation.LiveDimensions, Value: 1));
         liveDimensions.Unchecked += (_, _) => Send(new(ViewportOperation.LiveDimensions, Value: 0));
@@ -229,6 +235,12 @@ internal sealed class ViewportRouteOverlay : Window
     }
     public void StopNavigation() => _navigation.Stop();
     public bool CanResumeNavigation => _navigation.CanResume;
+    public void SetLabelVisibility(bool visible)
+    {
+        _updatingLabelVisibility = true;
+        try { _labelsVisible.IsChecked = visible; }
+        finally { _updatingLabelVisibility = false; }
+    }
     public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false, string? commitError = null)
     {
         _plane.Text = heading; _status.Text = status; _coordinates.Text = coordinates;
