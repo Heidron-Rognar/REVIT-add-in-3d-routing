@@ -5,7 +5,7 @@ public readonly record struct ScreenBounds(double Left, double Top, double Right
 {
     public bool Contains(ScreenPosition p) => p.X >= Left && p.X <= Right && p.Y >= Top && p.Y <= Bottom;
 }
-public enum PreviewInk { Route, Candidate, Invalid, Plane, AxisU, AxisV }
+public enum PreviewInk { Route, Candidate, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked }
 public readonly record struct PreviewLine(RoutePoint A, RoutePoint B, PreviewInk Ink);
 
 // Pure geometry in millimetres. No Revit API, document mutation, input hooks or screen assumptions.

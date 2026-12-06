@@ -69,7 +69,16 @@ internal sealed class RouteDestination
         var reference = uiDocument.Selection.PickObject(ObjectType.Element, new TargetFilter(options.IsPipe, options.IsConduit, sourceId),
             takeoff ? "Pick a straight DUCT near the perpendicular finish. True takeoff, not a split tee. Esc keeps the draft."
                 : "Pick near an OPEN pipe/duct/conduit end, or inside a straight run for a 90° branch. Pipes use their main type's Tee/Tap preference. Esc keeps the draft.");
-        var main = Resolve(uiDocument.Document, reference.ElementId);
+        return Capture(uiDocument, options, anchor, reference.ElementId, reference.GlobalPoint, takeoff, sourceId);
+    }
+
+    // Shared by native picking and nearby guides. Explicit endpoint hints use exact world
+    // identity, not a pixel heuristic; all the original profile/system/snapshot guards remain.
+    public static RouteDestination Capture(UIDocument uiDocument, RouteOptions options, XYZ anchor,
+        ElementId targetId, XYZ pickedPoint, bool takeoff, ElementId? sourceId, bool? endpoint = null)
+    {
+        if (sourceId is not null && targetId == sourceId) throw new ArgumentException("Choose a destination other than the route's source element.");
+        var main = Resolve(uiDocument.Document, targetId);
         var ends = Ends(main, takeoff || main is Pipe);
         if (main.ReferenceLevel is null || (main is not Conduit && SystemId(main) != options.SystemTypeId))
             throw new ArgumentException("The destination must have a reference level and the same system type as your route. Route settings are not changed automatically.");
@@ -86,11 +95,17 @@ internal sealed class RouteDestination
         {
             var d = a - b; return Math.Sqrt(Math.Pow(d.DotProduct(view.RightDirection), 2) + Math.Pow(d.DotProduct(view.UpDirection), 2));
         }
-        var ordered = ends.OrderBy(c => ViewDistance(c.Origin, reference.GlobalPoint)).ToList();
+        var ordered = ends.OrderBy(c => ViewDistance(c.Origin, pickedPoint)).ToList();
         Connector? selected = null;
-        if (!takeoff && ViewDistance(ordered[0].Origin, reference.GlobalPoint) <= unitsPerPixel * 18)
+        if (!takeoff && endpoint == true)
         {
-            if (Math.Abs(ViewDistance(ordered[0].Origin, reference.GlobalPoint) - ViewDistance(ordered[1].Origin, reference.GlobalPoint)) < unitsPerPixel * 2)
+            selected = ends.SingleOrDefault(c => Near(c.Origin, pickedPoint))
+                ?? throw new ArgumentException("The highlighted endpoint moved. Hover again before accepting its snap.");
+            if (selected.IsConnected) throw new ArgumentException("This endpoint is occupied. No fitting replacement is supported.");
+        }
+        else if (!takeoff && endpoint is null && ViewDistance(ordered[0].Origin, pickedPoint) <= unitsPerPixel * 18)
+        {
+            if (Math.Abs(ViewDistance(ordered[0].Origin, pickedPoint) - ViewDistance(ordered[1].Origin, pickedPoint)) < unitsPerPixel * 2)
                 throw new ArgumentException("Destination ends overlap in this view. Orbit and pick again.");
             selected = ordered[0];
             if (selected.IsConnected) throw new ArgumentException("The picked destination end is occupied. No fitting replacement is performed.");
@@ -106,7 +121,7 @@ internal sealed class RouteDestination
             var size = profile.Shape == ConnectorProfileType.Round ? profile.Radius * 2 : Math.Max(profile.Width, profile.Height);
             var clearance = Math.Max(100, Math.Max(size * 304.8 * 2, uiDocument.Document.Application.ShortCurveTolerance * 304.8 * 1.01));
             var line = (Line)((LocationCurve)main.Location).Curve;
-            var picked = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(reference.GlobalPoint),
+            var picked = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(pickedPoint),
                 V(view.RightDirection), V(view.UpDirection), clearance);
             var axis = line.Direction;
             var visibleFraction = Math.Sqrt(Math.Pow(axis.DotProduct(view.RightDirection), 2) + Math.Pow(axis.DotProduct(view.UpDirection), 2));

@@ -85,6 +85,7 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
 
     private static ColorWithTransparency ColorFor(PreviewInk ink) => ink switch
     {
+        PreviewInk.Nearby => new(105, 245, 155, 0), PreviewInk.NearbyBlocked => new(255, 168, 72, 0),
         PreviewInk.Route => new(54, 225, 190, 0), PreviewInk.Candidate => new(255, 208, 88, 0),
         PreviewInk.Invalid => new(255, 96, 96, 0), PreviewInk.AxisU => new(126, 180, 255, 0),
         PreviewInk.AxisV => new(184, 152, 255, 0), _ => new(74, 116, 164, 0)

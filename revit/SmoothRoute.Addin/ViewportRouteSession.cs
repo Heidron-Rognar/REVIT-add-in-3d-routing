@@ -17,6 +17,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly IRouteSource? _source;
     private readonly RouteOptions _options;
     private RouteDestination? _destination;
+    private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
+    private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
+    private int _nearbyIndex;
+    private long _nearbySearchAfter;
+    private string? _nearbyPinnedKey;
+    private ScreenPosition? _nearbyPinnedAt, _nearbySearchPointer;
+    private RoutePoint? _nearbyCursor;
+    private string _nearbyError = "";
+    private NearbySnapChoice? Highlighted => _nearbyChoices.Count > _nearbyIndex ? _nearbyChoices[_nearbyIndex] : null;
     private readonly ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
     private readonly ViewportRouteOverlay _overlay;
@@ -178,9 +187,45 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     continue;
                 }
                 if (request.Operation is not (ViewportOperation.Cycle or ViewportOperation.Letter)) _draft.Compass.CancelPrefix();
+                if (request.Operation is ViewportOperation.Cycle or ViewportOperation.CycleDiagonal or ViewportOperation.Letter or
+                    ViewportOperation.SelectPlane or ViewportOperation.ToggleOrtho or ViewportOperation.Snap or ViewportOperation.Undo or
+                    ViewportOperation.Pick or ViewportOperation.Create) ClearNearby();
                 switch (request.Operation)
                 {
                     case ViewportOperation.ClearPrefix: break;
+                    case ViewportOperation.NearbyEnabled:
+                        _nearbyEnabled = request.Value > 0; ClearNearby(); redraw = true; break;
+                    case ViewportOperation.NearbyTakeoff:
+                        _nearbyTakeoff = request.Value > 0 && !_options.IsPipe && !_options.IsConduit;
+                        ClearNearby(); redraw = true; break;
+                    case ViewportOperation.NextNearby:
+                        if (_nearbyChoices.Count > 1)
+                        {
+                            _nearbyIndex = (_nearbyIndex + 1) % _nearbyChoices.Count;
+                            _nearbyPinnedKey = Highlighted?.Key; _nearbyPinnedAt = _nearbySearchPointer; redraw = true;
+                        }
+                        break;
+                    case ViewportOperation.UseNearby when !_draft.AwaitingAnchor && _destination is null:
+                        _requests.Clear();
+                        try
+                        {
+                            var shown = Highlighted;
+                            if (shown?.Destination is not { } snapshot || !shown.CanUse)
+                                throw new ArgumentException("No usable nearby target is highlighted. Hover near a target or use the native finish picker.");
+                            // Validate the DISPLAYED snapshot before reacquiring: a stale target must
+                            // never jump to another endpoint/element just because the pointer moved.
+                            snapshot.ValidateRouteOptions(_document, _options);
+                            snapshot.Validate(_document, Feet(_draft.Anchor));
+                            var destination = RouteDestination.Capture(uiDocument, _options, Feet(_draft.Anchor), shown.TargetId,
+                                shown.Point, shown.Takeoff, _source?.SourceId, endpoint: shown.Endpoint);
+                            if (destination.Point.DistanceTo(shown.Point) > 1e-6)
+                                throw new ArgumentException("The highlighted snap point changed. Hover again before using it.");
+                            ValidateCandidate(Mm(destination.Point));
+                            _draft.Accept(Mm(destination.Point)); _destination = destination;
+                            _message = destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
+                        }
+                        catch (Exception ex) { _message = "Nearby snap not accepted; draft unchanged. " + ex.Message; }
+                        ClearNearby(); _pointer = null; redraw = true; break;
                     case ViewportOperation.Cycle:
                         _draft.CyclePlane(request.Reverse, request.TimeMs); redraw = true;
                         _message = "Plane changed through the last point. Tab then N/S/E/W/U/D selects an internal-axis direction lock."; break;
@@ -200,8 +245,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         if (_draft.AwaitingAnchor) _message = "Click a new START point on the level + offset XY plane.";
                         break;
                     case ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
-                        _requests.Clear(); _pointer = null;
+                        _requests.Clear(); _pointer = null; ClearNearby();
                         _overlay.HideForApi();
+                        _server.Update(Preview(null, false)); uiDocument.RefreshActiveView();
                         try
                         {
                             var destination = RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor),
@@ -264,6 +310,28 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 }
                 else cursorMessage = reason;
             }
+            if (!_nearbyEnabled || _draft.AwaitingAnchor || _destination is not null) ClearNearby();
+            else if (_pointer is { } nearPointer)
+            {
+                if (cursor is not { } nearCursor) ClearNearby();
+                else if (Environment.TickCount64 >= _nearbySearchAfter)
+                {
+                    _nearbySearchAfter = Environment.TickCount64 + 180;
+                    if (_nearbyPinnedAt is { } pinned && NearbySnapGeometry.PixelDistance(pinned, nearPointer) > 12)
+                    { _nearbyPinnedKey = null; _nearbyPinnedAt = null; }
+                    try
+                    {
+                        var found = NearbySnapSearch.Find(uiDocument, _options, Feet(_draft.Anchor), nearCursor, nearPointer,
+                            bounds, corners[0], corners[1], NearbyReachMm, _nearbyTakeoff, _source?.SourceId, ValidateCandidate);
+                        _nearbyChoices = found.Choices; _nearbyLimited = found.Limited; _nearbyError = "";
+                        var index = _nearbyPinnedKey is null ? -1 : _nearbyChoices.ToList().FindIndex(c => c.Key == _nearbyPinnedKey);
+                        _nearbyIndex = Math.Max(0, index); _nearbyCursor = nearCursor; _nearbySearchPointer = nearPointer;
+                    }
+                    catch (Exception ex) { ClearNearby(); _nearbySearchAfter = Environment.TickCount64 + 500; _nearbyError = "Nearby search unavailable. Use the native finish picker. " + ex.Message; }
+                    redraw = true;
+                }
+            }
+            UpdateNearbyHud(bounds, corners, view);
             if (cursor != _lastCandidate || valid != _lastCandidateValid) redraw = true;
             _lastCandidate = cursor; _lastCandidateValid = valid;
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
@@ -290,6 +358,33 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         finally { _executing = false; }
     }
 
+    private double NearbyReachMm => Math.Max(500, 2 * _draft.SnapMm);
+    private void ClearNearby()
+    {
+        _nearbyChoices = Array.Empty<NearbySnapChoice>(); _nearbyIndex = 0; _nearbyLimited = false;
+        _nearbyPinnedKey = null; _nearbyPinnedAt = null; _nearbyCursor = null; _nearbySearchPointer = null;
+        _nearbySearchAfter = 0; _nearbyError = "";
+    }
+    private void UpdateNearbyHud(ScreenBounds bounds, IList<XYZ> corners, View3D view)
+    {
+        var shown = Highlighted;
+        ScreenPosition? from = null, target = null;
+        if (shown is not null && _nearbyCursor is not null &&
+            NearbySnapGeometry.TryToScreen(Mm(shown.Point), bounds, Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection), Direction(view.UpDirection), out var b) && bounds.Contains(b) &&
+            NearbySnapGeometry.TryToScreen(_draft.Anchor, bounds, Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection), Direction(view.UpDirection), out var a))
+        { from = a; target = b; }
+        else if (shown is not null) { ClearNearby(); shown = null; }
+        var idle = !_nearbyEnabled ? "Nearby guides off. Native finish picking is still available."
+            : _draft.AwaitingAnchor ? "Choose your route start first; then nearby connection guides become available."
+            : _destination is not null ? "Finish locked. Create to connect, or Backspace to continue drawing."
+            : $"Hover near a {_options.CategoryName} endpoint or perpendicular branch point. Guide reach {NearbyReachMm:0} mm from the grid/Ortho cursor. Ordinary clicks do NOT connect.";
+        var status = shown is null ? (string.IsNullOrEmpty(_nearbyError) ? idle : _nearbyError)
+            : $"{(_pointer is null ? "Last nearby" : "Nearby")} {_nearbyIndex + 1}/{_nearbyChoices.Count}: {shown.Name}\n3D cursor gap {shown.GapMm:0.#} mm · final leg {Feet(_draft.Anchor).DistanceTo(shown.Point) * 304.8:0.#} mm\n" +
+                (shown.CanUse ? shown.Destination!.Label + "\nGuide only — use highlighted snap, then Create." : "BLOCKED: " + shown.Error);
+        if (_nearbyLimited) status += "\nSearch capped in this dense area; use Next target or the native finish picker for other objects.";
+        _overlay.UpdateNearby(status, shown?.CanUse == true, _nearbyChoices.Count > 1, from, target);
+    }
+
     private void ValidateCandidate(RoutePoint candidate)
     {
         _draft.Validate(candidate);
@@ -302,13 +397,29 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         var step = Math.Max(_draft.SnapMm, 500);
         if (!_draft.AwaitingAnchor)
         {
-            var lines = ViewportGeometry.BuildPreview(_draft.Points, cursor, valid, _draft.Plane, _options.DiameterMm, step).ToList();
+            var lines = ViewportGeometry.BuildPreview(_draft.Points, Highlighted is null ? cursor : null, valid, _draft.Plane, _options.DiameterMm, step).ToList();
             if (_destination is { } target)
             {
                 lines.Add(new PreviewLine(Mm(target.MainStart), Mm(target.MainEnd), PreviewInk.Candidate));
                 var p = Mm(target.Point); var radius = Math.Max(100, _options.DiameterMm / 2);
                 foreach (var axis in new[] { new RoutePoint(radius, 0, 0), new RoutePoint(0, radius, 0), new RoutePoint(0, 0, radius) })
                     lines.Add(new PreviewLine(ViewportGeometry.Subtract(p, axis), ViewportGeometry.Add(p, axis), PreviewInk.Candidate));
+            }
+            if (_destination is null && Highlighted is { } near)
+            {
+                var ink = near.CanUse ? PreviewInk.Nearby : PreviewInk.NearbyBlocked;
+                var dash = Math.Max(30, _draft.SnapMm / 4);
+                lines.AddRange(NearbySnapGeometry.Dashed(_draft.Anchor, Mm(near.Point), dash, ink));
+                lines.AddRange(NearbySnapGeometry.Dashed(Mm(near.MainStart), Mm(near.MainEnd), dash, ink));
+                if (cursor is { } raw)
+                {
+                    var r = Math.Max(20, _draft.SnapMm / 10);
+                    lines.Add(new(raw with { X = raw.X - r }, raw with { X = raw.X + r }, PreviewInk.Candidate));
+                    lines.Add(new(raw with { Y = raw.Y - r }, raw with { Y = raw.Y + r }, PreviewInk.Candidate));
+                }
+                var p = Mm(near.Point); var radius = Math.Max(60, _options.DiameterMm / 2);
+                foreach (var axis in new[] { new RoutePoint(radius, 0, 0), new RoutePoint(0, radius, 0), new RoutePoint(0, 0, radius) })
+                    lines.Add(new(ViewportGeometry.Subtract(p, axis), ViewportGeometry.Add(p, axis), ink));
             }
             return lines;
         }
@@ -319,6 +430,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private void EnterNavigation(bool recovery)
     {
         if (recovery) _overlay.StopNavigation();
+        ClearNearby();
         _navigating = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
         _server.Update(Preview(null, false));
         _application.ActiveUIDocument?.RefreshActiveView();

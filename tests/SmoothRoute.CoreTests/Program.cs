@@ -626,4 +626,47 @@ Check("pipe taps reject oversized, nonpositive and non-finite diameters", () =>
         (-100d, 25d), (double.NaN, 25d), (100d, double.NaN), (100d, double.PositiveInfinity), (double.PositiveInfinity, 25d) })
         Reject(() => PipeTapGeometry.ValidateBranchSize(main, branch));
 });
+Check("nearby guide world-to-screen projection matches orthographic viewport corners and centre", () =>
+{
+    var bounds = new ScreenBounds(100, 200, 1100, 700);
+    var right = new RoutePoint(1, 0, 0); var up = new RoutePoint(0, 1, 0);
+    var lower = new RoutePoint(-1000, -500, 250); var upper = new RoutePoint(1000, 500, 250);
+    Assert(NearbySnapGeometry.TryToScreen(lower, bounds, lower, upper, right, up, out var a) && a == new ScreenPosition(100, 700));
+    Assert(NearbySnapGeometry.TryToScreen(upper, bounds, lower, upper, right, up, out var b) && b == new ScreenPosition(1100, 200));
+    Assert(NearbySnapGeometry.TryToScreen(new RoutePoint(0, 0, 9000), bounds, lower, upper, right, up, out var c) && c == new ScreenPosition(600, 450));
+    Assert(!NearbySnapGeometry.TryToScreen(lower, new ScreenBounds(0, 0, 0, 1), lower, upper, right, up, out _));
+    Assert(!NearbySnapGeometry.TryToScreen(lower with { X = double.NaN }, bounds, lower, upper, right, up, out _));
+});
+Check("nearby screen projection round-trips a rotated orthographic working plane", () =>
+{
+    var root = Math.Sqrt(0.5);
+    var right = new RoutePoint(root, root, 0); var up = new RoutePoint(0, 0, 1); var direction = new RoutePoint(root, -root, 0);
+    var lower = new RoutePoint(-1000 * root, -1000 * root, -500); var upper = new RoutePoint(1000 * root, 1000 * root, 500);
+    var bounds = new ScreenBounds(50, 70, 850, 470); var original = new ScreenPosition(650, 170);
+    Assert(ViewportGeometry.TryProject(original, bounds, lower, upper, right, up, direction, new RoutePoint(0, 0, 0), ViewportPlane.VerticalNE, out var point, out _));
+    Assert(NearbySnapGeometry.TryToScreen(point, bounds, lower, upper, right, up, out var projected));
+    Assert(NearbySnapGeometry.PixelDistance(original, projected) < 1e-7);
+});
+Check("nearby guide reach is actual 3D proximity, not just projected overlap", () =>
+{
+    var cursor = new RoutePoint(0, 0, 0);
+    Assert(NearbySnapGeometry.WithinReach(cursor, new RoutePoint(300, 400, 0), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, new RoutePoint(300, 400, 1), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, new RoutePoint(0, 0, 5000), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, new RoutePoint(double.NaN, 0, 0), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, cursor, 0));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, cursor, double.PositiveInfinity));
+});
+Check("broken-line guides have real gaps, finite segments and bounded drawing cost", () =>
+{
+    var start = new RoutePoint(0, 0, 0); var end = new RoutePoint(1000, 0, 0);
+    var dashes = NearbySnapGeometry.Dashed(start, end, 100, PreviewInk.Nearby);
+    Assert(dashes.Count == 5 && dashes[0].A == start && dashes[0].B == new RoutePoint(100, 0, 0));
+    for (var i = 1; i < dashes.Count; i++) Assert(dashes[i].A.X > dashes[i - 1].B.X);
+    Assert(dashes.All(d => d.Ink == PreviewInk.Nearby));
+    Assert(NearbySnapGeometry.Dashed(start, new RoutePoint(1000000, 0, 0), 1, PreviewInk.NearbyBlocked).Count == 80);
+    Assert(NearbySnapGeometry.Dashed(start, start, 100, PreviewInk.Nearby).Count == 0);
+    Reject(() => NearbySnapGeometry.Dashed(start, end, 0, PreviewInk.Nearby));
+    Reject(() => NearbySnapGeometry.Dashed(start, end with { Z = double.NaN }, 100, PreviewInk.Nearby));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

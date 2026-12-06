@@ -5,12 +5,13 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY);
 
-// Transparent input surface aligned to the native UIView. All ROUTE/PLANE graphics are rendered
-// by DirectContext3D in Revit, not by this window. No native window subclass or global input hook.
+// Transparent input surface aligned to the native UIView. ROUTE/PLANE graphics are rendered
+// by DirectContext3D; only the nearby-target ring/leader is screen-space UI here.
+// No native window subclass or global input hook.
 internal sealed class ViewportRouteOverlay : Window
 {
     // Nonzero alpha is required for reliable per-pixel hit testing of a layered WPF window.
@@ -18,6 +19,11 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly TextBlock _plane = new() { FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 10, 0, 10) };
     private readonly TextBlock _coordinates = new() { TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 11 };
+    private readonly TextBlock _nearbyStatus = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.PaleGreen, FontSize = 11 };
+    private readonly System.Windows.Shapes.Line _guideLine = new() { StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 4, 4 }, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly System.Windows.Shapes.Ellipse _guideRing = new() { Width = 16, Height = 16, StrokeThickness = 2, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly Button _useNearby;
+    private readonly Button _nextNearby;
     private readonly Button _create;
     private readonly Button _finish;
     private readonly Button _takeoff;
@@ -39,6 +45,7 @@ internal sealed class ViewportRouteOverlay : Window
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
         ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Foreground = Brushes.White;
         var root = new Grid(); Content = root; root.Children.Add(_input);
+        _input.ClipToBounds = true; _input.Children.Add(_guideLine); _input.Children.Add(_guideRing);
         var panel = new StackPanel();
         var border = new Border { Background = new SolidColorBrush(Color.FromArgb(246, 22, 36, 51)), BorderBrush = Brushes.SlateGray,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14),
@@ -65,6 +72,23 @@ internal sealed class ViewportRouteOverlay : Window
         _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
+        var nearbyOn = new CheckBox { Content = "Nearby connection guides", IsChecked = true, Foreground = Brushes.PaleGreen };
+        nearbyOn.Checked += (_, _) => Send(new(ViewportOperation.NearbyEnabled, Value: 1));
+        nearbyOn.Unchecked += (_, _) => Send(new(ViewportOperation.NearbyEnabled, Value: 0));
+        panel.Children.Add(nearbyOn);
+        if (!isPipe && !isConduit)
+        {
+            var guideTakeoff = new CheckBox { Content = "Guide duct takeoff (not tee)", Foreground = Brushes.White };
+            guideTakeoff.Checked += (_, _) => Send(new(ViewportOperation.NearbyTakeoff, Value: 1));
+            guideTakeoff.Unchecked += (_, _) => Send(new(ViewportOperation.NearbyTakeoff, Value: 0));
+            panel.Children.Add(guideTakeoff);
+        }
+        panel.Children.Add(_nearbyStatus);
+        var nearbyButtons = new WrapPanel();
+        _useNearby = Button("Use highlighted snap", () => Send(new(ViewportOperation.UseNearby)));
+        _nextNearby = Button("Next target", () => Send(new(ViewportOperation.NextNearby)));
+        _useNearby.IsEnabled = _nextNearby.IsEnabled = false;
+        nearbyButtons.Children.Add(_useNearby); nearbyButtons.Children.Add(_nextNearby); panel.Children.Add(nearbyButtons);
         _finish = Button(isPipe ? "Snap finish · pipe end / Tee–Tap" : "Snap finish to existing · end / tee", () => Send(new(ViewportOperation.FinishSnap)));
         _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
         panel.Children.Add(_finish);
@@ -93,7 +117,7 @@ internal sealed class ViewportRouteOverlay : Window
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 4), FontSize = 11 });
         _create = Button(isConduit ? "Create real conduits · Enter" : isPipe ? "Create real pipes · Enter" : "Create real ducts · Enter", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
         panel.Children.Add(Button("Cancel entire draft · Esc", () => Send(new(ViewportOperation.Cancel))));
-        panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Red: invalid\nBlue/violet: active plane axes. Wireframes are schematic; no clash or fitting-clearance checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
+        panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Red: invalid\nDashed green: nearby · Amber: blocked (not connected)\nBlue/violet: active plane axes. Wireframes are schematic; no clash or fitting-clearance checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
         _input.MouseMove += (_, e) =>
         {
             var screen = _input.PointToScreen(e.GetPosition(_input)); PointerChanged?.Invoke(new(screen.X, screen.Y));
@@ -199,6 +223,20 @@ internal sealed class ViewportRouteOverlay : Window
         _create.IsEnabled = pointCount >= 2;
         _finish.IsEnabled = _takeoff.IsEnabled = pointCount > 0 && !finished;
         foreach (var control in _anchorRequiredControls) control.IsEnabled = pointCount > 0;
+    }
+    public void UpdateNearby(string status, bool canUse, bool canCycle, ScreenPosition? from, ScreenPosition? target)
+    {
+        _nearbyStatus.Text = status;
+        _nearbyStatus.Foreground = canUse ? Brushes.PaleGreen : Brushes.Orange;
+        _useNearby.IsEnabled = canUse; _nextNearby.IsEnabled = canCycle;
+        if (from is not { } a || target is not { } b)
+        { _guideLine.Visibility = _guideRing.Visibility = Visibility.Collapsed; return; }
+        var start = _input.PointFromScreen(new Point(a.X, a.Y));
+        var end = _input.PointFromScreen(new Point(b.X, b.Y));
+        _guideLine.X1 = start.X; _guideLine.Y1 = start.Y; _guideLine.X2 = end.X; _guideLine.Y2 = end.Y;
+        _guideLine.Stroke = _guideRing.Stroke = canUse ? Brushes.PaleGreen : Brushes.Orange;
+        Canvas.SetLeft(_guideRing, end.X - 8); Canvas.SetTop(_guideRing, end.Y - 8);
+        _guideLine.Visibility = _guideRing.Visibility = Visibility.Visible;
     }
     public void CloseFromApi() { _allowClose = true; _autoSuspend = false; _navigation.Dispose(); Close(); }
     private sealed record PlaneChoice(ViewportPlane Plane, string Label);

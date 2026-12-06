@@ -1,5 +1,7 @@
 # Finish a running 3D route on an existing pipe or duct
 
+**New: nearby dashed connection guides.** Hover near a same-category pipe, duct or conduit for a target ring, broken-line final-leg preview, actual 3D cursor gap and target ID. Green passes the initial snap checks; amber explains a block. **Next target** cycles nearby candidates; **Use highlighted snap** locks the selected finish before Create. Ordinary clicks still do not connect. [Reach, safety limits and mandatory host tests](revit-nearby-snapping.md). Experimental: native build/display/input/fitting tests remain required.
+
 **New: pipe taps from Routing Preferences.** Interior pipe branches and finish snaps now follow the **main Pipe Type’s Preferred Junction Type**: **Tee** splits the main; **Tap** creates a real takeoff without splitting. Source taps let you choose an equal/smaller diameter; finish taps use the current route diameter (no larger than the main). No fallback tee/reducer. [Setup, limits and mandatory Revit tests](revit-pipe-taps.md). Native pipe tap behavior remains unverified here.
 
 **Experimental Revit 2026 source update. Native compilation and host execution have not been possible in this workspace.** Build and test in a disposable project copy before using this workflow in a real model.

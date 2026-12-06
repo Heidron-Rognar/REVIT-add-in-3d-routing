@@ -17,5 +17,6 @@
     <Compile Include="../../revit/SmoothRoute.Addin/DestinationGeometry.cs" Link="DestinationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ConduitGeometry.cs" Link="ConduitGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/PipeTapGeometry.cs" Link="PipeTapGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/NearbySnapGeometry.cs" Link="NearbySnapGeometry.cs" />
   </ItemGroup>
 </Project>
