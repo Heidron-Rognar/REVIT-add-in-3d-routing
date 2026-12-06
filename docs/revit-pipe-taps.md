@@ -50,6 +50,20 @@ Run the installer/core tests/native build first. Browser tests and C# syntax che
 7. **Undo/persistence:** after a successful source+destination tap route, Undo once restores both original mains and their prior takeoffs. Save/reopen a successful route and verify native physical connectivity remains.
 8. **Regression:** existing pipe Tee preference, pipe open-end joins, original pad/XYZ/horizontal commands, duct tee/takeoff, conduit workflows, standalone routes without finish snaps, Tab/Space navigation, point undo/cancel and browser lab behavior must remain functional.
 
+## Spud / main-body connector verification
+
+A reported **BI pipe Spud** attempt reached post-creation verification and was rejected with “The takeoff is not physically joined to both expected pipe owners with matching mating connectors.” The former check used the same radius-equality test for both the branch-end pair and the main-body pair. That is not a valid general assumption for a spud: the attachment opening and the main's intermediate/body connector can describe different cross-sections.
+
+The verifier now distinguishes these roles:
+
+- **Branch endpoint:** must be a physical round piping endpoint, directly connected to its own fitting port, with matching radii (the existing tolerance is retained). No mismatched branch diameter/reducer is accepted.
+- **Main attachment:** must be a physical round piping **intermediate** connector on the expected unsplit main, connected to a different fitting port. The attachment opening does not have to equal the full main-pipe diameter. It must not reuse a previously recorded takeoff connector.
+- Both pairs require a direct, bidirectional `IsConnectedTo` relationship, exactly one pair per expected owner and two distinct fitting ports. Merely touching, being nearby or having `IsConnected` to some other owner is insufficient.
+
+Main type/system/level/diameter, unchanged main endpoints/length, original outer neighbors, original takeoffs, branch size/direction/centerline and configured junction-family checks remain in place. All verification still runs within the same rollback boundary. This applies to both source-first Tap and finish-to-main Tap; Tee mode is unchanged. Remaining failures now report the specific role, pair counts, owner/port IDs, connector type and radii, instead of merging every failure into one generic message.
+
+**Native validation is still required:** no BI spud family/RVT or Revit host is available here, so this is a correction to the verifier's size assumption, not a claim that every BI spud family/size is supported. Reproduce the reported family and sizes with a disposable project copy. Test equal and smaller branches, source and destination Tap, all four approach directions, preserved existing taps/connections, and one-step Undo. Force disconnected/wrong-owner or branch-size mismatch failures and ensure rollback still removes all temporary tap/route edits. If it still rejects, capture the new role-specific diagnostic before changing routing content.
+
 ## If Enter / Create appears stuck on a cyan draft
 
 An accepted cyan route can be eligible for Create while Revit still rejects a junction, a later elbow, a connection verification or saved-label persistence. Successful Create closes routing immediately; failure must not be treated as success or leave partial model edits.

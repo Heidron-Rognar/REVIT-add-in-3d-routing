@@ -143,12 +143,32 @@ internal sealed class PipeTapConnection : IRouteSource
         var ports = fitting.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Where(c => c.ConnectorType != ConnectorType.Logical).ToList()
             ?? throw new InvalidOperationException("The pipe takeoff fitting's connectors were lost.");
         if (ports.Count != 2 || main.Id == firstSegment.Id) throw new InvalidOperationException("A pipe takeoff must physically connect the branch and the unsplit main through two fitting ports.");
+        var usedPorts = new HashSet<int>();
         foreach (var curve in new MEPCurve[] { main, firstSegment })
         {
+            var mainAttachment = curve.Id == main.Id;
+            var role = mainAttachment ? "main-body attachment" : "branch endpoint";
             var physical = curve.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType != ConnectorType.Logical).ToList();
-            var pairs = (from p in ports from c in physical where p.IsConnectedTo(c) select (Fitting: p, Pipe: c)).ToList();
-            if (pairs.Count != 1 || !MatchingPorts(pairs[0].Fitting, pairs[0].Pipe))
-                throw new InvalidOperationException("The takeoff is not physically joined to both expected pipe owners with matching mating connectors.");
+            var pairs = (from p in ports from c in physical where p.IsConnectedTo(c) && c.IsConnectedTo(p) select (Fitting: p, Pipe: c)).ToList();
+            if (pairs.Count != 1)
+                throw new InvalidOperationException($"Tap verification: expected one physical {role} connection to pipe {curve.Id}, found {pairs.Count}. " +
+                    $"Fitting {fitting.Id}, type {fitting.GetTypeId()}. " +
+                    "Fitting ports: " + string.Join("; ", ports.Select(DescribePort)) +
+                    ". Owner ports: " + string.Join("; ", physical.Select(DescribePort)));
+            var pair = pairs[0];
+            if (!usedPorts.Add(pair.Fitting.Id))
+                throw new InvalidOperationException("A tap fitting must use distinct ports for the main and branch, not one port referencing both owners.");
+            try
+            {
+                PipeTapGeometry.ValidatePortPair(Snapshot(pair.Fitting), Snapshot(pair.Pipe), physicallyConnected: true, mainAttachment: mainAttachment);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new InvalidOperationException($"Tap {role} verification failed on pipe {curve.Id}: {ex.Message} " +
+                    $"Fitting port: {DescribePort(pair.Fitting)}; owner port: {DescribePort(pair.Pipe)}", ex);
+            }
+            if (mainAttachment && _taps.Any(saved => Near(saved.Point, pair.Pipe.Origin)))
+                throw new InvalidOperationException("The new tap reused an existing main takeoff connector instead of adding its own attachment.");
         }
     }
     private void CheckMain(Pipe main)
@@ -177,6 +197,16 @@ internal sealed class PipeTapConnection : IRouteSource
             var matches = taps.Where(c => Near(c.Origin, saved.Point)).ToList();
             if (matches.Count != 1 || !Peers(matches[0]).ToHashSet().SetEquals(saved.Peers)) throw new InvalidOperationException("An existing pipe tap moved or its physical neighbors changed.");
         }
+    }
+    private static PipeTapPortSnapshot Snapshot(Connector connector)
+    {
+        var roundPiping = connector.Domain == Domain.DomainPiping && connector.Shape == ConnectorProfileType.Round;
+        return new(roundPiping, connector.ConnectorType == ConnectorType.End, roundPiping ? connector.Radius * 304.8 : double.NaN);
+    }
+    private static string DescribePort(Connector connector)
+    {
+        var port = Snapshot(connector);
+        return FormattableString.Invariant($"owner {connector.Owner.Id}/port {connector.Id}, {connector.ConnectorType}, round-piping {port.RoundPiping}, radius {port.RadiusMm:0.######} mm");
     }
     private static bool MatchingPorts(Connector a, Connector b) => a.Domain == Domain.DomainPiping && b.Domain == a.Domain &&
         a.Shape == ConnectorProfileType.Round && b.Shape == a.Shape && Math.Abs(a.Radius - b.Radius) < 1e-6;

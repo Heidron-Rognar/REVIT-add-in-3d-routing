@@ -775,4 +775,39 @@ Check("a single accepted perpendicular cyan leg is eligible for tee or tap Creat
     draft.Undo(); feedback.Clear();
     Assert(!draft.CanCommit && draft.ClickedCount == 1 && feedback.Error is null);
 });
+Check("pipe spud main attachment does not require its opening to equal the main diameter", () =>
+{
+    var opening = new PipeTapPortSnapshot(true, true, 25);
+    var mainBody = new PipeTapPortSnapshot(true, false, 50);
+    PipeTapGeometry.ValidatePortPair(opening, mainBody, physicallyConnected: true, mainAttachment: true);
+    PipeTapGeometry.ValidatePortPair(opening, mainBody with { RadiusMm = 25 }, true, true);
+    // This is a host-body attachment, never a license for a mismatched branch joint.
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, mainBody with { IsEnd = true }, true, true));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, mainBody, false, true));
+});
+Check("pipe tap branch verification still rejects reductions and non-endpoint joints", () =>
+{
+    var opening = new PipeTapPortSnapshot(true, true, 25);
+    var branchEnd = new PipeTapPortSnapshot(true, true, 25);
+    PipeTapGeometry.ValidatePortPair(opening, branchEnd, true, false);
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd with { RadiusMm = 50 }, true, false));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd with { RadiusMm = 25.001 }, true, false));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd with { IsEnd = false }, true, false));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd, false, false));
+});
+Check("both pipe tap port roles require round piping and valid numeric dimensions", () =>
+{
+    var port = new PipeTapPortSnapshot(true, true, 25);
+    foreach (var mainAttachment in new[] { false, true })
+    {
+        var owner = port with { IsEnd = !mainAttachment };
+        Reject(() => PipeTapGeometry.ValidatePortPair(port with { RoundPiping = false }, owner, true, mainAttachment));
+        Reject(() => PipeTapGeometry.ValidatePortPair(port, owner with { RoundPiping = false }, true, mainAttachment));
+        foreach (var radius in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
+        {
+            Reject(() => PipeTapGeometry.ValidatePortPair(port with { RadiusMm = radius }, owner, true, mainAttachment));
+            Reject(() => PipeTapGeometry.ValidatePortPair(port, owner with { RadiusMm = radius }, true, mainAttachment));
+        }
+    }
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");
