@@ -49,7 +49,7 @@ internal sealed class RouteOptionsWindow : Window
         content.Children.Add(new TextBlock
         {
             Text = useViewport
-                ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; use 3D Extend for a connected pipe extension."
+                ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; choose 3D Routing → Connect to an open pipe end (or Mid-pipe tee) for an existing connection."
                 : source is null
                 ? "Create a standalone pipe or duct route. To connect to an existing pipe, use the Extend Pipe ribbon command."
                 : "Extend the selected open pipe end. Type, system, level, diameter and start position are inherited and locked. No tees, reducers or automatic obstacle avoidance.",

@@ -22,19 +22,16 @@ public sealed class App : IExternalApplication
             "Use the focused Tab routing pad to cycle XY/XZ/YZ planes, or Tab then N/S/E/W/U/D to lock an internal-axis direction (not Revit model-view Tab). " +
             "Inherits the source type, system and diameter. Uses a union for a straight extension or an elbow for a turn. " +
             "No mid-pipe tees, linked pipes, or connections to a second existing pipe.";
-        var create3D = (PushButton)panel.AddItem(new PushButtonData(
-            "SmoothRoute.ViewportCreate", "3D\nRoute", typeof(App).Assembly.Location, typeof(ViewportCreateCommand).FullName!));
-        create3D.ToolTip = "Start a new standalone pipe or duct directly in an orthographic 3D view.";
-        create3D.LongDescription = "Choose route properties, level and start offset, then click the start point in the 3D viewport. " +
-            "No existing pipe or native work plane is required; no automatic connection is made. " +
-            "Tab changes main planes; Tab+Space selects 45-degree planes. Hold Space to pan, Space+Shift with middle-drag to orbit. " +
-            "Create commits accepted points immediately, without an extra confirmation. Duct wireframes are nominal round guides only.";
+        // Retain the existing command ID for open-end users' shortcut/custom ribbon bindings.
+        // The separate 3D Route button is replaced by this single entry point.
         var viewport = (PushButton)panel.AddItem(new PushButtonData(
-            "SmoothRoute.ViewportExtend", "3D\nExtend", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
-        viewport.ToolTip = "Route from an open pipe end or create a 90-degree mid-pipe tee in an orthographic 3D view.";
-        viewport.LongDescription = "Choose open-end extension or mid-pipe 90-degree tee, then pick a straight pipe in a 3D view. Click route points over your model; Tab switches planes. " +
-            "DirectContext3D draws the draft and active plane without creating model elements. " +
-            "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Release Space and mouse buttons to keep routing. Tab cycles XY/XZ/YZ; Tab then Space cycles 45-degree diagonal/sloped planes. Create commits clicked points immediately, without an extra review or confirmation. Original commands remain available as fallbacks.";
+            "SmoothRoute.ViewportExtend", "3D\nRouting", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
+        viewport.ToolTip = "Start a new route, connect an open pipe end, or branch with a mid-pipe tee in one 3D workflow.";
+        viewport.LongDescription = "Choose New route, Open pipe end or Mid-pipe 90-degree tee, then use the same in-view preview and controls. " +
+            "Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Space cycles 45-degree planes. " +
+            "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. " +
+            "Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
+            "No automatic far-end connection to a second existing pipe.";
         return Result.Succeeded;
     }
 

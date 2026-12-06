@@ -79,7 +79,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (!ViewportGeometry.TryProject(new ScreenPosition(1, 1), new ScreenBounds(0, 0, 2, 2),
             Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection), Direction(view.UpDirection),
             Direction(view.ViewDirection), new RoutePoint(0, 0, elevation), ViewportPlane.XY, out var seed, out _))
-            throw new ArgumentException("The starting XY plane is edge-on or cannot be projected. Orbit Revit to an isometric/Top view, then start 3D Route again. No session was started.");
+            throw new ArgumentException("The starting XY plane is edge-on or cannot be projected. Orbit Revit to an isometric/Top view, then start 3D Routing → New route again. No session was started.");
         StartSession(application, options, Feet(seed));
     }
 

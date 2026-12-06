@@ -1,13 +1,14 @@
-# Experimental 3D Extend — mid-pipe tee branch
+# Experimental 3D Routing — mid-pipe tee branch
 
-**New code, not yet compiled or exercised in Revit here.** Test in a disposable project copy with matching tee families/routing rules. The original open-end source remains a separate mode; neither mode silently substitutes for the other.
+**Status:** the user reported the previous tee workflow working in Revit. The new unified 3D Routing chooser still requires a host test. Continue testing in a disposable project copy with matching tee families/routing rules. The original open-end source remains a separate mode; neither mode silently substitutes for the other.
 
 ## Use
 
 1. Open an editable project in an orthographic 3D view. Cancel any active viewport draft before selecting a different source.
-2. Choose **Add-Ins → SmoothRoute → 3D Extend**.
-3. In the connection-mode dialog choose:
-   - **Extend an open pipe end**: the previous union/elbow workflow.
+2. Choose **Add-Ins → SmoothRoute → 3D Routing**.
+3. In the shared start dialog choose:
+   - **New route**: standalone pipe/duct, without an existing connection.
+   - **Connect to an open pipe end**: the previous union/elbow workflow.
    - **Branch along a pipe — 90° tee**: the new interior branch workflow.
 4. In tee mode click the desired position **along a native straight pipe**, not on an elbow, valve, link, duct or other part. Both main-pipe ends may already be connected. Existing intermediate taps/extra connectors are rejected.
 5. The picked position is projected onto the source's true 3D centreline using the view-plane pick fraction. It inherits actual Z, type, system, level and diameter. It does not use a native work plane or flatten a sloped pipe to the view elevation. End-on/ambiguous projections are rejected: orbit first to see the pipe's length.
@@ -28,7 +29,7 @@ A 45°-oriented branch can still be a 90° tee relative to a differently oriente
 - Verification requires exactly three distinct pipe owners physically connected through the tee, both main pieces and the branch retaining the requested metadata/size, both original outer endpoints/neighbors preserved and the two main runs remaining on the original centreline. It runs immediately after tee creation **and again after subsequent route elbows**.
 - Any split/fitting/verification/commit error rolls back **all** route elements, split pieces, tee and source edits. The draft can be retried if the restored source still matches its snapshot; stale source detection cancels it safely. The transient split ID is reset before a retry. No live connectors are stored across regeneration.
 - Tee shape/clearance is not previewed; visible line/tube guides are schematic. No collision checking, automatic reducing, source resizing, changing existing fittings, equipment/duct branches, or automatic far-end connection is implemented.
-- Existing **Extend Pipe** pad/XYZ/horizontal command remains **open-end only**. Mid-pipe tees are selected explicitly in **3D Extend**. The browser is unchanged and does not simulate/validate this Revit split operation.
+- Existing **Extend Pipe** pad/XYZ/horizontal command remains **open-end only**. Mid-pipe tees are selected explicitly in **3D Routing**. The browser is unchanged and does not simulate/validate this Revit split operation.
 
 ## Files
 
@@ -36,7 +37,7 @@ A 45°-oriented branch can still be a 90° tee relative to a differently oriente
 
 ## Required Windows/Revit smoke tests (not yet executed)
 
-1. Build with Revit 2026 DLLs and run all core tests, including tee pick projection/guards, 90° validation and atomic draft acceptance. Confirm either 3D Extend mode is selectable, and closing/cancelling the mode dialog/picker changes nothing.
+1. Build with Revit 2026 DLLs and run all core tests, including tee pick projection/guards, 90° validation and atomic draft acceptance. Confirm either 3D Routing mode is selectable, and closing/cancelling the mode dialog/picker changes nothing.
 2. Test an elevated 10 m straight main with both ends open, then one/both ends connected to existing fittings. Pick an interior position, accept a long perpendicular branch and Create. Inspect two main segments, a real 3-way tee and connected branch; both original far-end positions and physical neighbor identities must remain unchanged.
 3. Test X/Y, rotated horizontal, vertical and sloped mains where fitting rules support the chosen orientation. View-plane picking must preserve the correct centreline fraction/elevation rather than the surface click's arbitrary Z. Reject near-end, outside-segment, too-short and near-end-on picks before starting a draft.
 4. Try first segments along either main direction, a 45° wye and a zero/short segment. They must be red/rejected without changing accepted points. A perpendicular start followed by later bends should remain allowed. Undo point must not remove the tee anchor.
@@ -46,4 +47,4 @@ A 45°-oriented branch can still be a 90° tee relative to a differently oriente
 8. After successful creation, **Undo once** must restore the original unsplit pipe and original external neighbors while removing all new main pieces/tee/branch elements. Redo and inspect actual connections again.
 9. While input is released, move, resize, retype, repin, change system/level, delete, split or reconnect either outer end of the source. Resume/Create must reject the stale source without touching unrelated changes. Test an uneditable workshared source: failure must leave no partial transaction edits.
 10. Reject links, fittings/valves/elbows, flex/curved pipes, groups, pinned pipes and existing intermediate taps. Never silently choose another pipe/end or replace a fitting.
-11. Regression-test **3D Extend → Open end** straight/turning/negative-end extension, standalone **3D Route** pipe/duct, and original Create Route/Extend Pipe pad/XYZ workflows. Endpoint metadata/connection verification, native navigation, Tab shortcuts and confirmation behavior must remain unchanged.
+11. Regression-test **3D Routing → Open end** straight/turning/negative-end extension, standalone **3D Routing → New route** pipe/duct, and original Create Route/Extend Pipe pad/XYZ workflows. Endpoint metadata/connection verification, native navigation, Tab shortcuts and confirmation behavior must remain unchanged.

@@ -1,6 +1,6 @@
 # SmoothRoute — Revit 2026 routing prototype
 
-This repository includes **source for a native Revit 2026 add-in**, including experimental in-view **3D Route** (new route) and **3D Extend** (existing pipe) modes. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
+This repository includes **source for a native Revit 2026 add-in**, including a unified in-view **3D Routing** command for new routes, open-end extensions and mid-pipe tees. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
 
 **Status: experimental, not Revit-host verified.** No precompiled installer or DLL is included. The source must be built on Windows against your installed Revit 2026 API. Compile and run the smoke tests below before trusting it with a real project. Always begin with a disposable copy.
 
@@ -35,14 +35,14 @@ The self-contained `dist/index.html` can also be deployed to a static host. Font
 
 ## New: preview directly in Revit's 3D view
 
-Choose **3D Route** to start a new standalone pipe/duct, or **3D Extend** to connect at an existing pipe's open end or create a same-size **90° mid-pipe tee branch**:
+Choose **Add-Ins → SmoothRoute → 3D Routing**, then select **New route**, **Connect to an open pipe end**, or **Branch along a pipe — 90° tee**. The former separate 3D Route / 3D Extend buttons are now one entry point:
 
-1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For an existing-pipe connection, choose **3D Extend → Open end** or **Branch along a pipe — 90° tee**, then select the source at the desired position.
+1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Routing → New route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For an existing-pipe connection, choose **3D Routing → Open end** or **Branch along a pipe — 90° tee**, then select the source at the desired position.
 2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **only XY/XZ/YZ** through the last clicked point. **Tab then Space** (within 1.2 s) cycles the four **45° diagonal/sloped planes**, not navigation. The dropdown selects any preset directly.
 3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
 4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.
 
-This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. Both modes require orthographic views. Standalone 3D Route does not auto-connect to existing elements; existing-element connections are pipe open-end extensions or explicit same-size 90° interior tees. Duct wireframes are nominal round guides, not exact rectangular/oval profiles. This is not a full Plant 3D replacement. The earlier viewport version was built and tried by the user; the **new standalone/tee modes and updated interaction still require Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
+This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. All starting choices require orthographic views. Standalone 3D Routing → New route does not auto-connect to existing elements; existing-element connections are pipe open-end extensions or explicit same-size 90° interior tees. Duct wireframes are nominal round guides, not exact rectangular/oval profiles. This is not a full Plant 3D replacement. The user reported the prior new-route, extension and tee workflows working in Revit; the **new unified start chooser still needs Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
 
 ## Install on your Revit computer
 
@@ -76,14 +76,14 @@ See [the Revit guide](revit/README.md) for usage, first-run checks, troubleshoot
 
 ## What is implemented
 
-- Native Revit **Create Route**, **Extend Pipe**, and experimental **3D Route / 3D Extend** ribbon commands and WPF settings dialog.
+- Native Revit **Create Route**, **Extend Pipe**, and unified **3D Routing** ribbon command and WPF settings dialog.
 - Project pipe/duct types, matching system categories, reference levels, and millimetre sizing.
 - Horizontal route picking on the active work plane at a fixed elevation.
 - 3D routes using XYZ millimetre offsets relative to a picked anchor.
 - A native **Tab plane routing pad**, with plane-local clicking, live segment preview, snapping, Ortho, and point undo. Tab changes planes only in the focused WPF pad, **not** the Revit model viewport. Native-pad compass locks use **Tab then N/S/E/W/U/D** (within 1.2s), mapped to internal ±Y/±X/±Z; repeat to unlock or use Tab then F. These are not Project/True North directions.
 - Revit pipe/duct creation and elbows using the project's routing preferences.
 - Existing-pipe open-end extension: inherited type/system/diameter, union or elbow connection, and physical-connection verification.
-- Experimental **3D Extend → Mid-pipe tee**: pick along a straight pipe, route a perpendicular same-size branch, then split/create/verify the tee only at Create. [Tee limits and mandatory host tests](docs/revit-tee-branch.md).
+- Experimental **3D Routing → Mid-pipe tee**: pick along a straight pipe, route a perpendicular same-size branch, then split/create/verify the tee only at Create. [Tee limits and mandatory host tests](docs/revit-tee-branch.md).
 - One undoable transaction; errors roll back the whole route and any source-pipe changes.
 - Validation for short/duplicate points, exact reversals, invalid coordinates and point count; straight-run simplification.
 - Per-user build/install/uninstall PowerShell scripts and Revit-independent geometry test source.
@@ -100,7 +100,7 @@ Close Revit and run `.\scripts\Install-Revit.ps1` again to rebuild/reinstall the
 5. Confirm creation. A straight extension requires a compatible **union**; a turn requires a compatible **elbow** in the type's routing preferences. Revit may trim the selected pipe end for the fitting.
 6. Check the physical connection in Revit. Undo once to remove the route and restore the source pipe.
 
-The original **Extend Pipe** command is open-end only. For experimental tee insertion use **3D Extend → Branch along a pipe — 90° tee**; routing between two existing pipes is not implemented. More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
+The original **Extend Pipe** command is open-end only. For experimental tee insertion use **3D Routing → Branch along a pipe — 90° tee**; routing between two existing pipes is not implemented. More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
 
 ## What is NOT implemented
 

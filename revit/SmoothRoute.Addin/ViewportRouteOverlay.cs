@@ -33,7 +33,7 @@ internal sealed class ViewportRouteOverlay : Window
     public ViewportRouteOverlay(Action<ViewportRequest> request, IntPtr mainWindow, bool extending, bool isPipe)
     {
         _request = request; _navigation = new NavigationInputLease(mainWindow);
-        Title = "SmoothRoute — 3D viewport routing";
+        Title = "SmoothRoute — 3D Routing";
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
         ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Foreground = Brushes.White;
         var root = new Grid(); Content = root; root.Children.Add(_input);
@@ -43,7 +43,7 @@ internal sealed class ViewportRouteOverlay : Window
             Width = 305, MaxHeight = 650, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12),
             Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         root.Children.Add(border);
-        panel.Children.Add(new TextBlock { Text = extending ? "SMOOTHROUTE · 3D EXTEND" : "SMOOTHROUTE · NEW 3D ROUTE", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        panel.Children.Add(new TextBlock { Text = extending ? "3D ROUTING · EXISTING PIPE" : "3D ROUTING · NEW ROUTE", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
         panel.Children.Add(new TextBlock { Text = "Hold SPACE + middle-drag → PAN. Hold SPACE + SHIFT + middle-drag → ORBIT. SPACE + wheel → ZOOM. Release Space AND mouse buttons → continue routing.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 12, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);

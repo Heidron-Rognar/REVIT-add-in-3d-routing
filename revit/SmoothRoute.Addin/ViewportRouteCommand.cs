@@ -9,16 +9,16 @@ namespace SmoothRoute;
 public sealed class ViewportRouteCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
-        ExecuteViewport(commandData, ref message, extendExistingPipe: true);
+        ExecuteViewport(commandData, ref message);
 
-    internal static Result ExecuteViewport(ExternalCommandData commandData, ref string message, bool extendExistingPipe)
+    internal static Result ExecuteViewport(ExternalCommandData commandData, ref string message)
     {
-        var title = extendExistingPipe ? "SmoothRoute 3D Extend" : "SmoothRoute 3D Route";
+        const string title = "SmoothRoute 3D Routing";
         try
         {
             if (ViewportRouteSession.Current is { } existing)
             {
-                // One session at a time; either command resumes it rather than losing its draft.
+                // One shared session: resume before showing choices so the current draft is never lost.
                 existing.ResumeInApi(commandData.Application); return Result.Succeeded;
             }
             var uiDocument = commandData.Application.ActiveUIDocument;
@@ -31,29 +31,30 @@ public sealed class ViewportRouteCommand : IExternalCommand
                 TaskDialog.Show(title, "Open an ORTHOGRAPHIC 3D view (for example the default {3D} view), then run this command. Perspective views and floor plans are not supported by viewport routing.");
                 return Result.Cancelled;
             }
-            if (extendExistingPipe)
+            var choice = new TaskDialog(title)
             {
-                var choice = new TaskDialog("3D Extend — connection mode")
-                {
-                    MainInstruction = "Where should the new route connect?",
-                    MainContent = "Open end preserves the existing union/elbow workflow. Mid-pipe tee splits a straight pipe only when Create is clicked; the first branch segment must be perpendicular (90°). Same diameter/type/system are inherited. Existing fitting bodies, links and angled wyes are not supported.",
-                    CommonButtons = TaskDialogCommonButtons.Cancel
-                };
-                choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Extend an open pipe end", "Union or elbow; click near the open endpoint.");
-                choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Branch along a pipe — 90° tee", "Click an interior position. Splits the main and preserves both outer connections, or rolls everything back.");
-                var selected = choice.Show();
-                if (selected is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return Result.Cancelled;
-                IRoutePipeSource source = selected == TaskDialogResult.CommandLink2
-                    ? MidPipeConnection.Pick(uiDocument) : ExistingPipeConnection.Pick(uiDocument);
-                ViewportRouteSession.Start(commandData.Application, source);
-            }
-            else
+                MainInstruction = "How do you want to start the 3D route?",
+                MainContent = "All choices use the same viewport controls, preview and Create action. Existing-pipe connections inherit type/system/diameter. A mid-pipe tee requires a 90° first segment and only splits the source when Create is clicked. Cancel this dialog without changing the model.",
+                CommonButtons = TaskDialogCommonButtons.Cancel
+            };
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "New route", "Choose pipe/duct properties and click a standalone start point. No existing pipe required.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Connect to an open pipe end", "Pick near a free endpoint; connect using a union or elbow.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along a pipe — 90° tee", "Pick an interior point on a straight pipe. Preserve both outer connections or roll back.");
+            var selected = choice.Show();
+            if (selected == TaskDialogResult.CommandLink1)
             {
                 var window = new RouteOptionsWindow(uiDocument.Document, useViewport: true);
                 _ = new WindowInteropHelper(window) { Owner = commandData.Application.MainWindowHandle };
                 if (window.ShowDialog() != true || window.Options is not { } options) return Result.Cancelled;
                 ViewportRouteSession.StartNew(commandData.Application, options);
             }
+            else if (selected is TaskDialogResult.CommandLink2 or TaskDialogResult.CommandLink3)
+            {
+                IRoutePipeSource source = selected == TaskDialogResult.CommandLink3
+                    ? MidPipeConnection.Pick(uiDocument) : ExistingPipeConnection.Pick(uiDocument);
+                ViewportRouteSession.Start(commandData.Application, source);
+            }
+            else return Result.Cancelled;
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
@@ -65,9 +66,10 @@ public sealed class ViewportRouteCommand : IExternalCommand
     }
 }
 
+// Compatibility alias for old command bindings; now opens the same unified start chooser.
 [Transaction(TransactionMode.Manual)]
 public sealed class ViewportCreateCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
-        ViewportRouteCommand.ExecuteViewport(commandData, ref message, extendExistingPipe: false);
+        ViewportRouteCommand.ExecuteViewport(commandData, ref message);
 }
