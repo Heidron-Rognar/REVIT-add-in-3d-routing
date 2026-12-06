@@ -1,6 +1,6 @@
 # SmoothRoute — Revit 2026 routing prototype
 
-This repository includes **source for a native Revit 2026 add-in**, including an experimental in-view **3D Extend** mode. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
+This repository includes **source for a native Revit 2026 add-in**, including experimental in-view **3D Route** (new route) and **3D Extend** (existing pipe) modes. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
 
 **Status: experimental, not Revit-host verified.** No precompiled installer or DLL is included. The source must be built on Windows against your installed Revit 2026 API. Compile and run the smoke tests below before trusting it with a real project. Always begin with a disposable copy.
 
@@ -35,14 +35,14 @@ The self-contained `dist/index.html` can also be deployed to a static host. Font
 
 ## New: preview directly in Revit's 3D view
 
-The experimental **3D Extend** command adds in-view routing for an existing pipe's open end:
+Choose **3D Route** to start a new standalone pipe/duct, or **3D Extend** to connect to an existing pipe's open end:
 
-1. Open an **orthographic 3D view**, then choose **Add-Ins → SmoothRoute → 3D Extend** and select the source pipe near its open end.
+1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For a connected extension, choose **3D Extend** and select a source pipe near its open end instead.
 2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **only XY/XZ/YZ** through the last clicked point. **Tab then Space** (within 1.2 s) cycles the four **45° diagonal/sloped planes**, not navigation. The dropdown selects any preset directly.
 3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
 4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.
 
-This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. Scope is open-end **pipe** extension in orthographic views, not standalone/duct viewport routing or a full Plant 3D replacement. The earlier viewport version was built and tried by the user; the new **hold-Space, diagonal-plane and direct-commit changes still require Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
+This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. Both modes require orthographic views. Standalone 3D Route does not auto-connect to existing elements; existing-element connections remain pipe open-end extensions only. Duct wireframes are nominal round guides, not exact rectangular/oval profiles. This is not a full Plant 3D replacement. The earlier viewport version was built and tried by the user; the **new standalone 3D Route and updated interaction still require Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
 
 ## Install on your Revit computer
 
@@ -76,7 +76,7 @@ See [the Revit guide](revit/README.md) for usage, first-run checks, troubleshoot
 
 ## What is implemented
 
-- Native Revit **Create Route**, **Extend Pipe**, and experimental **3D Extend** ribbon commands and WPF settings dialog.
+- Native Revit **Create Route**, **Extend Pipe**, and experimental **3D Route / 3D Extend** ribbon commands and WPF settings dialog.
 - Project pipe/duct types, matching system categories, reference levels, and millimetre sizing.
 - Horizontal route picking on the active work plane at a fixed elevation.
 - 3D routes using XYZ millimetre offsets relative to a picked anchor.

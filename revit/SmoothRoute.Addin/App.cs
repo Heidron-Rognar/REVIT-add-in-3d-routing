@@ -22,12 +22,19 @@ public sealed class App : IExternalApplication
             "Use the focused Tab routing pad to cycle XY/XZ/YZ planes, or Tab then N/S/E/W/U/D to lock an internal-axis direction (not Revit model-view Tab). " +
             "Inherits the source type, system and diameter. Uses a union for a straight extension or an elbow for a turn. " +
             "No mid-pipe tees, linked pipes, or connections to a second existing pipe.";
+        var create3D = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.ViewportCreate", "3D\nRoute", typeof(App).Assembly.Location, typeof(ViewportCreateCommand).FullName!));
+        create3D.ToolTip = "Start a new standalone pipe or duct directly in an orthographic 3D view.";
+        create3D.LongDescription = "Choose route properties, level and start offset, then click the start point in the 3D viewport. " +
+            "No existing pipe or native work plane is required; no automatic connection is made. " +
+            "Tab changes main planes; Tab+Space selects 45-degree planes. Hold Space to pan, Space+Shift with middle-drag to orbit. " +
+            "Create commits accepted points immediately, without an extra confirmation. Duct wireframes are nominal round guides only.";
         var viewport = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.ViewportExtend", "3D\nExtend", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
         viewport.ToolTip = "Preview an extension and working plane directly in an orthographic Revit 3D view.";
         viewport.LongDescription = "Select an open pipe end in a 3D view. Click route points over your model; Tab switches planes. " +
             "DirectContext3D draws the draft and active plane without creating model elements. " +
-            "Hold Space to pan/orbit/zoom, then release Space and mouse buttons to keep routing. Tab cycles XY/XZ/YZ; Tab then Space cycles 45-degree diagonal/sloped planes. Create commits clicked points immediately, without an extra review or confirmation. Original commands remain available as fallbacks.";
+            "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Release Space and mouse buttons to keep routing. Tab cycles XY/XZ/YZ; Tab then Space cycles 45-degree diagonal/sloped planes. Create commits clicked points immediately, without an extra review or confirmation. Original commands remain available as fallbacks.";
         return Result.Succeeded;
     }
 

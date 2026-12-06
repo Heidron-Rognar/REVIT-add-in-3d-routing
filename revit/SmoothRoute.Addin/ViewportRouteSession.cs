@@ -14,7 +14,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly UIApplication _application;
     private readonly Document _document;
     private readonly ElementId _viewId;
-    private readonly ExistingPipeConnection _source;
+    private readonly ExistingPipeConnection? _source;
     private readonly RouteOptions _options;
     private readonly ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
@@ -33,16 +33,18 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private long _lastCheck;
     private string _message = "Click the model area to place the first point. Create real pipes commits clicked points immediately; no extra confirmation.";
 
-    private ViewportRouteSession(UIApplication application, ExistingPipeConnection source)
+    private ViewportRouteSession(UIApplication application, RouteOptions options, XYZ start,
+        ExistingPipeConnection? source = null)
     {
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
-        _options = new RouteOptions(true, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
-            source.DiameterMm, 400, 200, null);
+        _options = options;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
-        _draft = new ViewportRouteDraft(Mm(source.Origin), Direction(source.OutwardDirection), minimum);
+        _draft = new ViewportRouteDraft(Mm(start), source is null ? null : Direction(source.OutwardDirection), minimum,
+            awaitingAnchor: source is null);
+        if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
         _server = new RoutePreviewServer(_document, _viewId);
-        _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle); _overlay.PointerChanged += PointerChanged;
+        _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
         _ = new WindowInteropHelper(_recoveryWindow) { Owner = application.MainWindowHandle };
@@ -53,8 +55,38 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     public static void Start(UIApplication application, ExistingPipeConnection source)
     {
+        var options = new RouteOptions(true, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
+            source.DiameterMm, 400, 200, null);
+        StartSession(application, options, source.Origin, source);
+    }
+
+    public static void StartNew(UIApplication application, RouteOptions options)
+    {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
-        var session = new ViewportRouteSession(application, source);
+        var uiDocument = application.ActiveUIDocument;
+        var document = uiDocument.Document;
+        var level = document.GetElement(options.LevelId) as Level
+            ?? throw new ArgumentException("The selected reference level is no longer available.");
+        var elevation = level.ProjectElevation * 304.8 + options.ElevationMm;
+        if (uiDocument.ActiveView is not View3D { IsPerspective: false } view)
+            throw new ArgumentException("Open an orthographic 3D view first.");
+        var uiView = uiDocument.GetOpenUIViews().FirstOrDefault(v => v.ViewId == view.Id)
+            ?? throw new InvalidOperationException("The active 3D view is not open.");
+        var corners = uiView.GetZoomCorners();
+        // Seed only the visual grid at the screen centre on the chosen elevation. This is NOT
+        // a clicked anchor, native work plane, model element, connection or route segment.
+        if (!ViewportGeometry.TryProject(new ScreenPosition(1, 1), new ScreenBounds(0, 0, 2, 2),
+            Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection), Direction(view.UpDirection),
+            Direction(view.ViewDirection), new RoutePoint(0, 0, elevation), ViewportPlane.XY, out var seed, out _))
+            throw new ArgumentException("The starting XY plane is edge-on or cannot be projected. Orbit Revit to an isometric/Top view, then start 3D Route again. No session was started.");
+        StartSession(application, options, Feet(seed));
+    }
+
+    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, ExistingPipeConnection? source = null)
+    {
+        if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
+        if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
+        var session = new ViewportRouteSession(application, options, start, source);
         Current = session;
         try
         {
@@ -105,7 +137,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             { StopInApi(); return; }
             if (_document.IsReadOnly || _document.IsModifiable)
                 throw new InvalidOperationException("The project is read-only or another model edit is active. The 3D draft was cancelled.");
-            _source.ResolveFreeEnd(_document); // Navigation must never allow attachment to a changed/occupied source.
+            _source?.ResolveFreeEnd(_document); // Navigation must never allow attachment to a changed/occupied source.
             var uiView = uiDocument.GetOpenUIViews().FirstOrDefault(v => v.ViewId == _viewId)
                 ?? throw new InvalidOperationException("The source 3D view is no longer open.");
             var rectangle = uiView.GetWindowRectangle();
@@ -117,7 +149,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 if (!ViewportGeometry.TryProject(screen, bounds, Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection),
                     Direction(view.UpDirection), Direction(view.ViewDirection), _draft.Anchor, _draft.Plane, out var hit, out reason))
                 { candidate = _draft.Anchor; return false; }
-                candidate = _draft.Constrain(hit); return true;
+                candidate = _draft.AwaitingAnchor ? hit : _draft.Constrain(hit); return true;
             }
             var redraw = _dirty; _dirty = false;
             while (_requests.Count > 0)
@@ -136,6 +168,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     _overlay.ShowDrawing(bounds); continue;
                 }
                 if (_navigating) continue;
+                if (_draft.AwaitingAnchor && request.Operation is (ViewportOperation.Cycle or ViewportOperation.CycleDiagonal or
+                    ViewportOperation.SelectPlane or ViewportOperation.Letter))
+                {
+                    _draft.Compass.CancelPrefix();
+                    _message = "Choose the start point on the selected level + offset XY plane first. Then you can change planes.";
+                    continue;
+                }
                 if (request.Operation is not (ViewportOperation.Cycle or ViewportOperation.Letter)) _draft.Compass.CancelPrefix();
                 switch (request.Operation)
                 {
@@ -153,7 +192,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _draft.SelectPlane(request.Plane); redraw = true; break;
                     case ViewportOperation.ToggleOrtho: _draft.Ortho = !_draft.Ortho; redraw = true; break;
                     case ViewportOperation.Snap: _draft.SetSnap(request.Value); redraw = true; break;
-                    case ViewportOperation.Undo: _draft.Undo(); redraw = true; break;
+                    case ViewportOperation.Undo:
+                        _draft.Undo(); redraw = true;
+                        if (_draft.AwaitingAnchor) _message = "Click a new START point on the level + offset XY plane.";
+                        break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
                         if (!Project(screen, out var pick, out var pickError)) _message = pickError;
                         else
@@ -167,7 +209,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             catch (ArgumentException ex) { _message = ex.Message; }
                         }
                         redraw = true; break;
-                    case ViewportOperation.Create when _draft.Points.Count >= 2:
+                    case ViewportOperation.Create when _draft.CanCommit:
                         // One explicit action commits only accepted points. Ignore queued duplicate Creates.
                         _requests.Clear();
                         _overlay.HideForApi();
@@ -207,13 +249,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             if (cursor != _lastCandidate || valid != _lastCandidateValid) redraw = true;
             _lastCandidate = cursor; _lastCandidateValid = valid;
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
-            _overlay.UpdateHud($"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
+            _overlay.UpdateHud(_draft.AwaitingAnchor ? "PLACE START POINT · XY plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
                 string.IsNullOrEmpty(cursorMessage) ? _message : cursorMessage,
-                FormattableString.Invariant($"Source {_source.PipeId} · DN{_source.DiameterMm:0.##}\n{_draft.Points.Count} clicked points · Snap {_draft.SnapMm:0} mm\nLast XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
-                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.Points.Count);
+                (_source is not null ? $"Source pipe {_source.PipeId}" : "Standalone route · no existing connection") +
+                (_options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
+                FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
+                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount);
             if (redraw)
             {
-                _server.Update(ViewportGeometry.BuildPreview(_draft.Points, cursor, valid, _draft.Plane, _source.DiameterMm, Math.Max(_draft.SnapMm, 500)));
+                _server.Update(Preview(cursor, valid));
                 uiDocument.RefreshActiveView();
             }
             if (_server.RenderError is { } renderError)
@@ -227,11 +271,20 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         finally { _executing = false; }
     }
 
+    private IReadOnlyList<PreviewLine> Preview(RoutePoint? cursor, bool valid)
+    {
+        var step = Math.Max(_draft.SnapMm, 500);
+        if (!_draft.AwaitingAnchor)
+            return ViewportGeometry.BuildPreview(_draft.Points, cursor, valid, _draft.Plane, _options.DiameterMm, step);
+        // Before the first click: grid + cursor cross only, never a segment from the seed.
+        return ViewportGeometry.BuildAnchorPreview(_draft.Anchor, cursor, valid, step);
+    }
+
     private void EnterNavigation(bool recovery)
     {
         if (recovery) _overlay.StopNavigation();
         _navigating = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
-        _server.Update(ViewportGeometry.BuildPreview(_draft.Points, null, false, _draft.Plane, _source.DiameterMm, Math.Max(_draft.SnapMm, 500)));
+        _server.Update(Preview(null, false));
         _application.ActiveUIDocument?.RefreshActiveView();
         if (recovery && !_recoveryWindow.IsVisible)
         {

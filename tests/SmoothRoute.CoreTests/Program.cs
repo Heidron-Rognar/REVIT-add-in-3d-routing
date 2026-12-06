@@ -401,4 +401,57 @@ Check("Tab-Space prefix is one-shot, timed, reversible and can be cancelled befo
     backwards.CycleDiagonalPlane(true);
     Assert(backwards.Plane == ViewportPlane.SlopeY);
 });
+Check("standalone viewport waits for a real start click and allows any initial route direction", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 3800), null, 3, awaitingAnchor: true);
+    Assert(draft.AwaitingAnchor && draft.ClickedCount == 0 && !draft.CanCommit);
+    Reject(() => draft.Accept(new RoutePoint(double.NaN, 0, 3800)));
+    Assert(draft.AwaitingAnchor && draft.ClickedCount == 0);
+    var start = new RoutePoint(125, 325, 3800);
+    draft.Accept(start);
+    Assert(!draft.AwaitingAnchor && draft.ClickedCount == 1 && !draft.CanCommit && draft.Anchor == start);
+    draft.Accept(start with { X = -1875 }); // no artificial +X source-direction restriction
+    Assert(draft.CanCommit && draft.ClickedCount == 2 && draft.Points[0] == start);
+    Reject(() => draft.Accept(start)); // real route reversal still rejected
+    Assert(draft.ClickedCount == 2);
+    Reject(() => new ViewportRouteDraft(start, new RoutePoint(1, 0, 0), 3, awaitingAnchor: true));
+});
+Check("standalone undo can repick the anchor; extensions still protect their connector", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 1800), null, 3, awaitingAnchor: true);
+    draft.Accept(new RoutePoint(500, 500, 1800)); draft.Accept(new RoutePoint(2500, 500, 1800));
+    draft.SelectPlane(ViewportPlane.SlopeX);
+    draft.Undo(); Assert(draft.ClickedCount == 1 && !draft.CanCommit);
+    draft.Undo(); Assert(draft.AwaitingAnchor && draft.ClickedCount == 0 && draft.Plane == ViewportPlane.XY);
+    draft.Undo(); Assert(draft.AwaitingAnchor && draft.Points.Count == 1);
+    var nextStart = new RoutePoint(-500000, -500000, 1800);
+    draft.Accept(nextStart); // the old visual seed does not bound the chosen start
+    draft.Accept(nextStart with { Y = -502000 });
+    Assert(draft.CanCommit && draft.Points[0] == nextStart);
+    Reject(() => draft.Accept(nextStart with { Y = -602001 })); // extent measured from the NEW start
+    var extension = new ViewportRouteDraft(nextStart, new RoutePoint(1, 0, 0), 3);
+    extension.Undo(); Assert(!extension.AwaitingAnchor && extension.ClickedCount == 1);
+    Reject(() => extension.Accept(nextStart with { X = -502000 })); // inherited reversal rule intact
+});
+Check("standalone pre-anchor preview is a plane and cursor cross, not a phantom pipe", () =>
+{
+    var seed = new RoutePoint(0, 0, 3800);
+    var start = new RoutePoint(125, 325, 3800);
+    var lines = ViewportGeometry.BuildAnchorPreview(seed, start, true, 500);
+    Assert(lines.Count == 20 && !lines.Any(line => line.Ink == PreviewInk.Route));
+    Assert(lines.Count(line => line.Ink == PreviewInk.Candidate) == 2);
+    Assert(lines.All(line => line.A.Z == 3800 && line.B.Z == 3800));
+    Assert(ViewportGeometry.BuildAnchorPreview(seed, null, false, 500).Count == 18);
+    Assert(ViewportGeometry.BuildAnchorPreview(seed, start, false, 500).Count(line => line.Ink == PreviewInk.Invalid) == 2);
+});
+Check("standalone start projection honors level plus offset without a native work plane", () =>
+{
+    var s = Math.Sqrt(0.5);
+    var elevation = 3000d + 800d;
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(1, 1), new ScreenBounds(0, 0, 2, 2),
+        new RoutePoint(-1000, -1000 * s, -1000 * s), new RoutePoint(1000, 1000 * s, 1000 * s),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, s, s), new RoutePoint(0, -s, s),
+        new RoutePoint(0, 0, elevation), ViewportPlane.XY, out var hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(0, -3800, 3800)) < 1e-8);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

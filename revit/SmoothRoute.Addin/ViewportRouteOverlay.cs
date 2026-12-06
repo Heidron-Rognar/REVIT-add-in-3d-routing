@@ -20,6 +20,7 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly TextBlock _coordinates = new() { TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 11 };
     private readonly Button _create;
     private readonly ComboBox _planes;
+    private readonly List<FrameworkElement> _anchorRequiredControls = new();
     private readonly NavigationInputLease _navigation;
     private bool _updatingPlanes;
     private readonly PlaneShortcutPrefix _planePrefix = new();
@@ -29,7 +30,7 @@ internal sealed class ViewportRouteOverlay : Window
     private ScreenBounds _bounds;
     public event Action<ScreenPosition?>? PointerChanged;
 
-    public ViewportRouteOverlay(Action<ViewportRequest> request, IntPtr mainWindow)
+    public ViewportRouteOverlay(Action<ViewportRequest> request, IntPtr mainWindow, bool extending, bool isPipe)
     {
         _request = request; _navigation = new NavigationInputLease(mainWindow);
         Title = "SmoothRoute — 3D viewport routing";
@@ -42,11 +43,11 @@ internal sealed class ViewportRouteOverlay : Window
             Width = 305, MaxHeight = 650, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(12),
             Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         root.Children.Add(border);
-        panel.Children.Add(new TextBlock { Text = "SMOOTHROUTE · 3D EXTEND", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
-        panel.Children.Add(new TextBlock { Text = "Hold SPACE → native pan / orbit / zoom. Release Space AND mouse buttons → continue routing.",
+        panel.Children.Add(new TextBlock { Text = extending ? "SMOOTHROUTE · 3D EXTEND" : "SMOOTHROUTE · NEW 3D ROUTE", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        panel.Children.Add(new TextBlock { Text = "Hold SPACE + middle-drag → PAN. Hold SPACE + SHIFT + middle-drag → ORBIT. SPACE + wheel → ZOOM. Release Space AND mouse buttons → continue routing.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 12, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);
-        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Space: 45° planes (within 1.2 s). Enter or Create real pipes commits clicked points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Space: 45° planes (within 1.2 s). Enter or Create commits accepted points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
         _planes = new ComboBox { ItemsSource = ViewportPlanes.All.Select(plane => new PlaneChoice(plane, ViewportPlanes.Label(plane))).ToArray(),
             DisplayMemberPath = nameof(PlaneChoice.Label), SelectedValuePath = nameof(PlaneChoice.Plane), SelectedValue = ViewportPlane.XY,
             Foreground = Brushes.Black, Margin = new Thickness(0, 4, 0, 6) };
@@ -54,10 +55,12 @@ internal sealed class ViewportRouteOverlay : Window
         {
             if (!_updatingPlanes && _planes.SelectedValue is ViewportPlane selected) Send(new(ViewportOperation.SelectPlane, Plane: selected));
         };
-        panel.Children.Add(_planes);
+        panel.Children.Add(_planes); _anchorRequiredControls.Add(_planes);
         var controls = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) }; panel.Children.Add(controls);
-        controls.Children.Add(Button("Main plane · Tab", () => Send(new(ViewportOperation.Cycle))));
-        controls.Children.Add(Button("45° plane · Tab + Space", () => Send(new(ViewportOperation.CycleDiagonal))));
+        var mainPlane = Button("Main plane · Tab", () => Send(new(ViewportOperation.Cycle)));
+        var diagonalPlane = Button("45° plane · Tab + Space", () => Send(new(ViewportOperation.CycleDiagonal)));
+        controls.Children.Add(mainPlane); controls.Children.Add(diagonalPlane);
+        _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
@@ -78,10 +81,10 @@ internal sealed class ViewportRouteOverlay : Window
                 _input.Focus();
             }));
         }
-        panel.Children.Add(compass); panel.Children.Add(_status); panel.Children.Add(_coordinates);
-        panel.Children.Add(new TextBlock { Text = "Create commits only cyan clicked points, excluding the gold cursor segment. No extra review/confirmation. No clash checking. Undo once after creation to remove the route.",
+        panel.Children.Add(compass); _anchorRequiredControls.Add(compass); panel.Children.Add(_status); panel.Children.Add(_coordinates);
+        panel.Children.Add(new TextBlock { Text = "Create commits only accepted points, excluding the gold cursor segment. No extra review/confirmation. No clash checking. Undo once after creation to remove the route.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 4), FontSize = 11 });
-        _create = Button("Create real pipes · Enter", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
+        _create = Button(isPipe ? "Create real pipes · Enter" : "Create real ducts · Enter", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
         panel.Children.Add(Button("Cancel entire draft · Esc", () => Send(new(ViewportOperation.Cancel))));
         panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Red: invalid\nBlue/violet: active plane axes. Wireframes are schematic; no clash or fitting-clearance checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
         _input.MouseMove += (_, e) =>
@@ -187,6 +190,7 @@ internal sealed class ViewportRouteOverlay : Window
         _updatingPlanes = true;
         try { _planes.SelectedValue = plane; } finally { _updatingPlanes = false; }
         _create.IsEnabled = pointCount >= 2;
+        foreach (var control in _anchorRequiredControls) control.IsEnabled = pointCount > 0;
     }
     public void CloseFromApi() { _allowClose = true; _autoSuspend = false; _navigation.Dispose(); Close(); }
     private sealed record PlaneChoice(ViewportPlane Plane, string Label);

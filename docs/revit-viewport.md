@@ -1,16 +1,30 @@
-# Revit 2026 in-view 3D pipe routing
+# Revit 2026 in-view 3D routing
 
 ## Latest workflow
 
-**Add-Ins → SmoothRoute → 3D Extend** extends an existing straight pipe's open end directly over an **orthographic Revit 3D view**. It does not open the original 2D routing pad.
+**Add-Ins → SmoothRoute → 3D Route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Extend** connects to an existing straight pipe's open end instead. Neither opens the original 2D pad.
 
 - DirectContext3D draws a cyan accepted draft, gold cursor segment, red invalid segment and blue/violet plane grid in the actual model viewport.
 - Left-click the model input area to accept a route point. **Tab / Shift+Tab** cycles only **XY → XZ → YZ** through the **last accepted point**. **Tab then Space**, within 1.2 seconds, cycles the four 45° diagonal/sloped presets. Shift+Tab then Space reverses that group. The dropdown selects any preset directly.
 - **Hold Space by itself** (not immediately after Tab) with the model input area focused to temporarily release the overlay for native Revit navigation. Middle-drag pans, Shift + middle-drag orbits and wheel zooms, subject to Revit's settings. **Release Space AND all mouse buttons** to resume routing automatically. This replaces the former Lock mode / Free movement buttons.
-- **Create real pipes / Enter commits the clicked route immediately.** There is no separate review state, second confirmation or success popup in 3D Extend. The unclicked gold cursor segment is never included. The original Create Route / Extend Pipe commands retain their confirmation dialogs.
+- **Create real pipes / Enter commits the clicked route immediately.** There is no separate review state, second confirmation or success popup in either 3D command. The unclicked gold cursor segment is never included. The original Create Route / Extend Pipe commands retain their confirmation dialogs.
 - Backspace / Undo point removes the last accepted point without removing the source anchor. Esc on the route input surface cancels the entire draft without model changes.
 
-**Status:** the user has built, installed and seen the earlier in-view workflow in Revit 2026. The new hold-Space input integration, diagonal/sloped planes and one-action commit still need Windows/Revit host testing. This Linux workspace cannot run Revit or the native .NET build; syntax/static checks do not validate Win32 focus/keyboard behavior, API semantics or graphics-driver behavior.
+**Status:** the user has built, installed and seen the earlier in-view workflow in Revit 2026. The new standalone 3D Route, hold-Space input integration, diagonal/sloped planes and one-action commit still need Windows/Revit host testing. This Linux workspace cannot run Revit or the native .NET build; syntax/static checks do not validate Win32 focus/keyboard behavior, API semantics or graphics-driver behavior.
+
+## Start a new route without an existing pipe
+
+1. Open an orthographic 3D view at an isometric or Top angle, then choose **3D Route**. If another viewport draft is active, either 3D command resumes it; cancel it before starting a different route.
+2. Select Pipe or Duct, segment/system type, reference level, dimensions and start elevation offset. This mode hides the old pad/XYZ/horizontal input selector. The route will be standalone, not connected merely because a point is near an existing object.
+3. Continue to the viewport. A horizontal XY grid is seeded at the screen-centre ray's intersection with the selected **level ProjectElevation + offset**, using internal coordinates. This is only a visual guide, not an accepted point or native work plane. An edge-on starting XY plane is rejected before a session starts; orbit to isometric/Top and retry.
+4. Click to choose the actual **start point**. The first pick is projected onto the chosen elevation, not snapped to existing geometry or rounded relative to the screen-centre seed. Until then, there is no draft segment, Create is disabled, and plane changes are disabled. You can still hold Space to navigate.
+5. Subsequent clicks use the same relative snap, Ortho, Tab/Tab+Space planes, preview and direct creation as an extension. There is no invented source-direction restriction; an initial run in any direction is allowed. Zero/short segments, reversing turns, point counts, coordinate/extent limits and fitting checks still apply. The 100 m extent is measured from the actual clicked start.
+6. Undo removes points; with only a standalone start left, Undo clears that start and returns to XY start placement at the same elevation. An existing extension's connector anchor remains protected.
+7. **Create real pipes / Create real ducts** commits the accepted route immediately in one transaction. Pipe diameter or duct type/profile dimensions are applied by the shared builder. Duct viewport guides remain circular and schematic. No actual pipe/duct/fitting is created until Create/Enter.
+
+## Orbit while holding Space
+
+With the model input area focused: **Space + middle-drag pans**, **Space + Shift + middle-drag orbits**, and **Space + wheel zooms** using native Revit navigation. Keep Space down, then add Shift for orbit. Shift is passed through unchanged; the add-in does not synthesize a Shift key, turn plain middle-drag into orbit, or intercept mouse messages. This applies to both new routes and extensions, before and after choosing a standalone start. Release Space and all mouse buttons to return to route input.
 
 ## Install/update
 
@@ -35,7 +49,7 @@ To roll back, close Revit and copy the backed-up `SmoothRoute.Addin.*` files int
 
 ## Working planes and diagonal routing
 
-The new presets apply to **3D Extend only**. Browser and original pad cycling are unchanged.
+The new presets apply to **3D Route and 3D Extend**. Browser and original pad cycling are unchanged.
 
 | Order | Preset | Local U direction | Local V direction |
 |---|---|---|---|
@@ -70,7 +84,7 @@ The old Free movement button is removed. The recovery palette is a safety mechan
 
 ## Direct creation and rollback
 
-After accepting at least one point beyond the source, choose **Create real pipes** or press **Enter in the model input surface**. That is the explicit commit action: it immediately runs validation and the shared transaction builder, without another preview/review/confirmation screen. There is no post-success dialog either. Duplicate queued Create requests are cleared before creation.
+After choosing a standalone start and at least one following point (or one point beyond the existing source), choose **Create real pipes** or press **Enter in the model input surface**. That is the explicit commit action: it immediately runs validation and the shared transaction builder, without another preview/review/confirmation screen. There is no post-success dialog either. Duplicate queued Create requests are cleared before creation.
 
 Only accepted cyan points are normalized and committed. A gold cursor segment does not become a point merely because Create is clicked. Source type/system/diameter/level are inherited and the open connector is revalidated. Actual fitting creation still depends on routing preferences, loaded families, angles, sizes and sufficient adjacent lengths. No clash check or clearance solver is performed. The transaction can trim the source to accommodate the fitting.
 
@@ -92,7 +106,7 @@ Cancel, switching view/document, closing the source document and shutdown end th
 
 ## Deliberate limits
 
-This is closer to Plant 3D routing, not full parity. Scope remains native straight-pipe **open-end extension**, not standalone/duct viewport input, tees/reducers or a far-end connection to another existing pipe. Original commands remain available as fallbacks.
+This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing and straight-pipe **open-end extension**, not tees/reducers, existing-duct connections or a far-end connection to another existing pipe. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
 
 Pipe-sized octagonal wireframes/centerlines are schematic, without actual elbow-family previews. No native object snaps during route capture, obstacle avoidance, collision/slope/fitting-clearance validation, or fabrication logic. Maximum 200 accepted points, offsets within 100 m of the source, Revit short-curve and model-coordinate limits apply. Camera navigation temporarily suspends point placement; the two are not simultaneous input actions.
 
@@ -100,7 +114,7 @@ Perspective views, plans, sections and templates are not supported. Graphics fol
 
 ## Required Windows/Revit smoke tests for this update (not yet executed)
 
-1. Build with actual Revit 2026 DLLs and execute all core tests, including new frame/projection/grid/local-snap, compass and navigation-state tests. Reinstall/restart; verify three ribbon commands and no Free movement or Review button in 3D Extend.
+1. Build with actual Revit 2026 DLLs and execute all core tests, including new frame/projection/grid/local-snap, compass and navigation-state tests. Reinstall/restart; verify four ribbon commands (**Create Route, Extend Pipe, 3D Route, 3D Extend**) and no Free movement or Review button in 3D Extend.
 2. In a disposable MEP project, pick an elevated open pipe endpoint. Confirm initial XY grid/route alignment, source inheritance and rejection of occupied/invalid source pipes.
 3. Accept several points, record the plane/compass/snap/XYZ values, then hold Space, middle-drag pan, release mouse then Space. Repeat releasing Space **before** mouse: routing must not reclaim the drag. Try wheel zoom and Shift+middle orbit. Confirm no accepted points or options change and the unclicked cursor segment is excluded. Check camera-adjusted projection before committing.
 4. Repeat short taps, long held Space, rapid gestures and Space autorepeat. Check that native Space shortcuts are not invoked while held, all non-Space keys pass through in native navigation, and normal native Space behavior returns after cancel/completion. Space in controls and modified shortcuts must not trigger navigation.
@@ -113,3 +127,13 @@ Perspective views, plans, sections and templates are not supported. Graphics fol
 11. Cancel/complete/restart sessions repeatedly, switch view/document, close source document, exit Revit, and change the source while navigation is released. Check cleanup of timer/events/windows/render server/native filter and no source work-plane change or saved draft. Confirm other DirectContext3D add-ins remain registered/visible.
 12. Repeat navigation, resize and alignment at 100/125/150% DPI and across mixed-DPI monitors. Do not commit if the overlay/projected cursor is misaligned with the native model area.
 13. Regression-test original Create Route pipe/duct and Extend Pipe pad/XYZ/horizontal workflows: their confirmation/result dialogs and single-transaction creation/rollback must remain intact. Browser controls are unchanged by this native-only update.
+
+## Additional standalone-route smoke tests (not yet executed)
+
+- Verify **3D Route** opens properties, not an existing-pipe picker or old 2D pad. Cancel there: no preview/server/model elements should remain. No system/type/level must produce a useful settings validation error.
+- Start from a nonzero level + offset without an active native work plane. Before the first click verify a grid/cursor cross only, zero accepted points, disabled Create/plane controls and no phantom seed-to-cursor pipe. Compare the actual clicked start Z to ProjectElevation + offset.
+- Hold Space and Shift+middle-drag to orbit **before** placing the start and after several points. Confirm native Shift arrives unchanged and plain middle-drag still pans. Test Space release before/after mouse release and the suspension/recovery paths.
+- Choose the first point far from the initial screen-centre seed, then route initially west/south/down. No artificial source-direction check should reject it; extent limits should use the clicked start. Plane changes activate only after it is chosen.
+- Undo all standalone points including the start, repick a different start, then create. The old seed/start must never become a committed segment or count toward the 200-point maximum. Regression-test protected connector anchors in 3D Extend.
+- Create standalone pipes, round ducts and rectangular/oval ducts where supported by loaded types/families. Inspect actual dimensions, system, level, start elevation, connectivity between new segments, rollback on unsupported fittings and one-step Undo. Confirm no unintended connection or edit to any existing model element.
+- Switch between the two 3D ribbon commands while a draft is active. They must resume the same session, not create overlapping overlays or discard accepted points. Cancel and then start the other mode.

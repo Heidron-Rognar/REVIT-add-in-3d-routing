@@ -59,6 +59,19 @@ public static class ViewportGeometry
         catch (ArgumentException ex) { reason = ex.Message; return false; }
     }
 
+    public static IReadOnlyList<PreviewLine> BuildAnchorPreview(RoutePoint seed, RoutePoint? cursor, bool valid, double gridStepMm)
+    {
+        var lines = BuildPreview(new[] { seed }, null, false, ViewportPlane.XY, 1, gridStepMm).ToList();
+        if (cursor is { } p && Finite(p))
+        {
+            var size = gridStepMm * 0.2;
+            var ink = valid ? PreviewInk.Candidate : PreviewInk.Invalid;
+            lines.Add(new PreviewLine(p with { X = p.X - size }, p with { X = p.X + size }, ink));
+            lines.Add(new PreviewLine(p with { Y = p.Y - size }, p with { Y = p.Y + size }, ink));
+        }
+        return lines;
+    }
+
     public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
         bool candidateValid, RoutingPlane plane, double diameterMm, double gridStepMm) =>
         BuildPreview(points, candidate, candidateValid, ViewportPlanes.FromAxis(plane), diameterMm, gridStepMm);
@@ -103,7 +116,11 @@ public static class ViewportGeometry
 public sealed class ViewportRouteDraft
 {
     private readonly List<RoutePoint> _points;
-    private readonly RoutePoint _outward;
+    private readonly RoutePoint? _outward;
+    private readonly bool _allowAnchorReset;
+    public bool AwaitingAnchor { get; private set; }
+    public int ClickedCount => AwaitingAnchor ? 0 : _points.Count;
+    public bool CanCommit => !AwaitingAnchor && _points.Count >= 2;
     private readonly double _minimum;
     public IReadOnlyList<RoutePoint> Points => _points.AsReadOnly();
     public RoutePoint Anchor => _points[^1];
@@ -134,11 +151,13 @@ public sealed class ViewportRouteDraft
     public double SnapMm { get; private set; } = 250;
     public bool Ortho { get; set; } = true;
 
-    public ViewportRouteDraft(RoutePoint start, RoutePoint outward, double minimumMm)
+    public ViewportRouteDraft(RoutePoint start, RoutePoint? outward, double minimumMm, bool awaitingAnchor = false)
     {
         if (!double.IsFinite(minimumMm) || minimumMm <= 0 || !double.IsFinite(start.X) || !double.IsFinite(start.Y) || !double.IsFinite(start.Z))
             throw new ArgumentException("Invalid route anchor or minimum length.");
         _points = new List<RoutePoint> { start }; _outward = outward; _minimum = minimumMm;
+        if (awaitingAnchor && outward is not null) throw new ArgumentException("Connected extensions already have a source anchor.");
+        AwaitingAnchor = _allowAnchorReset = awaitingAnchor;
     }
     public void SetSnap(double mm)
     {
@@ -152,12 +171,28 @@ public sealed class ViewportRouteDraft
     }
     public void Validate(RoutePoint candidate)
     {
+        if (!double.IsFinite(candidate.X) || !double.IsFinite(candidate.Y) || !double.IsFinite(candidate.Z))
+            throw new ArgumentException("Route coordinates must be finite.");
+        if (AwaitingAnchor) return;
         var delta = ViewportGeometry.Subtract(candidate, _points[0]);
         if (Math.Abs(delta.X) > 100000 || Math.Abs(delta.Y) > 100000 || Math.Abs(delta.Z) > 100000)
-            throw new ArgumentException("Keep this experimental preview within 100 m of the source.");
+            throw new ArgumentException("Keep this experimental preview within 100 m of the route start.");
         var normalized = RouteGeometry.Normalize(_points.Append(candidate).ToList(), _minimum);
-        RouteGeometry.ClassifyStartConnection(_outward, ViewportGeometry.Subtract(normalized[1], normalized[0]));
+        if (_outward is { } outward)
+            RouteGeometry.ClassifyStartConnection(outward, ViewportGeometry.Subtract(normalized[1], normalized[0]));
     }
-    public void Accept(RoutePoint candidate) { Validate(candidate); _points.Add(candidate); }
-    public void Undo() { if (_points.Count > 1) _points.RemoveAt(_points.Count - 1); }
+    public void Accept(RoutePoint candidate)
+    {
+        Validate(candidate);
+        if (AwaitingAnchor) { _points[0] = candidate; AwaitingAnchor = false; }
+        else _points.Add(candidate);
+    }
+    public void Undo()
+    {
+        if (_points.Count > 1) _points.RemoveAt(_points.Count - 1);
+        else if (_allowAnchorReset)
+        {
+            AwaitingAnchor = true; SelectPlane(ViewportPlane.XY);
+        }
+    }
 }

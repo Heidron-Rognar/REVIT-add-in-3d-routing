@@ -17,6 +17,7 @@ internal sealed class RouteOptionsWindow : Window
     private sealed record Choice(ElementId Id, string Name);
     private readonly Document _document;
     private readonly ExistingPipeConnection? _source;
+    private readonly bool _useViewport;
     private readonly ComboBox _kind = new();
     private readonly ComboBox _type = new();
     private readonly ComboBox _system = new();
@@ -34,11 +35,11 @@ internal sealed class RouteOptionsWindow : Window
 
     public RouteOptions? Options { get; private set; }
 
-    public RouteOptionsWindow(Document document, ExistingPipeConnection? source = null)
+    public RouteOptionsWindow(Document document, ExistingPipeConnection? source = null, bool useViewport = false)
     {
         _document = document;
-        _source = source;
-        Title = source is null ? "SmoothRoute — Create Route" : "SmoothRoute — Extend Existing Pipe";
+        _source = source; _useViewport = useViewport;
+        Title = useViewport ? "SmoothRoute — New 3D Route" : source is null ? "SmoothRoute — Create Route" : "SmoothRoute — Extend Existing Pipe";
         Width = 540;
         Height = 780;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -47,7 +48,9 @@ internal sealed class RouteOptionsWindow : Window
         Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         content.Children.Add(new TextBlock
         {
-            Text = source is null
+            Text = useViewport
+                ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; use 3D Extend for a connected pipe extension."
+                : source is null
                 ? "Create a standalone pipe or duct route. To connect to an existing pipe, use the Extend Pipe ribbon command."
                 : "Extend the selected open pipe end. Type, system, level, diameter and start position are inherited and locked. No tees, reducers or automatic obstacle avoidance.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
@@ -64,13 +67,18 @@ internal sealed class RouteOptionsWindow : Window
         Add(content, "Rectangular / oval duct height (mm)", _height);
         _mode.ItemsSource = new[] { "Pick horizontal route points", "3D XYZ offsets from one picked anchor", "Tab plane routing pad (XY / XZ / YZ)" };
         _mode.SelectedIndex = 2;
-        Add(content, "Route input", _mode);
-        Add(content, "3D mode: X, Y, Z offsets in mm; one row per point; first row 0, 0, 0", _offsets);
+        if (!useViewport)
+        {
+            Add(content, "Route input", _mode);
+            Add(content, "3D mode: X, Y, Z offsets in mm; one row per point; first row 0, 0, 0", _offsets);
+        }
         _offsets.IsEnabled = false;
         _mode.SelectionChanged += (_, _) => _offsets.IsEnabled = _mode.SelectedIndex == 1;
         content.Children.Add(new TextBlock
         {
-            Text = "XYZ uses Revit's internal model axes, not screen axes or shared coordinates. " +
+            Text = useViewport
+                ? "No native work plane or existing element selection is needed. First click places the start at the chosen level + offset (not an object snap or connection). Then Tab cycles XY/XZ/YZ; Tab + Space selects 45° planes. Hold Space to pan; hold Space + Shift and middle-drag to orbit. Create commits clicked points immediately, without another confirmation. Duct wireframes are nominal circular guides, not exact rectangular/oval profile previews."
+                : "XYZ uses Revit's internal model axes, not screen axes or shared coordinates. " +
                    (source is null
                        ? "Picks require an active work plane. Picked Z is replaced by the selected level elevation plus the start offset. "
                        : "The exact source connector is point 1. Horizontal picks use its elevation; 3D offsets use it as the anchor without another pick. ") +
@@ -146,7 +154,7 @@ internal sealed class RouteOptionsWindow : Window
                 _source?.DiameterMm ?? ReadNumber(_diameter, "Diameter", 1, 10000),
                 pipe ? 400 : ReadNumber(_width, "Width", 1, 10000),
                 pipe ? 200 : ReadNumber(_height, "Height", 1, 10000),
-                _mode.SelectedIndex == 1 ? RouteGeometry.ParseOffsets(_offsets.Text) : null, _mode.SelectedIndex == 2);
+                !_useViewport && _mode.SelectedIndex == 1 ? RouteGeometry.ParseOffsets(_offsets.Text) : null, !_useViewport && _mode.SelectedIndex == 2);
             if (_source is not null)
                 Options = Options with { IsPipe = true, TypeId = _source.TypeId, SystemTypeId = _source.SystemTypeId,
                     LevelId = _source.LevelId, ElevationMm = _source.ElevationMm, DiameterMm = _source.DiameterMm };
