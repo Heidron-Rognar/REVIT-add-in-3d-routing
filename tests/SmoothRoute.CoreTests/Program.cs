@@ -1033,4 +1033,39 @@ Check("BOM line endpoint stays exactly horizontal at first snapped height in rot
     Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(0, 0, 1), 100));
     Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(1, 0, 0), double.NaN));
 });
+Check("BOM notification does not reject a completely unchanged tracked fitting", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "mesh/placement/ports", "all parameters", new[] { new BomTrimLink(20, "portA->endA"), new BomTrimLink(30, "portB->endB") });
+    var after = before with { Connections = before.Connections.Reverse().ToArray() };
+    Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _));
+});
+Check("BOM retained-run ID replacement permits only the same verified port geometry", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "unchanged geometry", "unchanged parameters", new[] { new BomTrimLink(20, "fittingPort->pipeEnd") });
+    var after = before with { Connections = new[] { new BomTrimLink(99, "fittingPort->pipeEnd") } };
+    var remap = new Dictionary<long, long> { [20] = 99 };
+    Assert(BomTrimStateCheck.Unchanged(before, after, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = new[] { new BomTrimLink(99, "different port") } }, remap, out _));
+});
+Check("BOM snapshot guard rejects moved or reshaped fittings and changed native types", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", Array.Empty<BomTrimLink>());
+    foreach (var changed in new[] { before with { Geometry = "moved" }, before with { TypeId = 11 }, before with { RuntimeType = "DirectShape" } })
+        Assert(!BomTrimStateCheck.Unchanged(before, changed, new Dictionary<long, long>(), out _));
+});
+Check("BOM snapshot guard preserves parameter and schedule data", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "Mark=1;size=50", Array.Empty<BomTrimLink>());
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Parameters = "Mark=1;size=25" }, new Dictionary<long, long>(), out var reason));
+    Assert(reason.Contains("Parameter/schedule"));
+});
+Check("BOM snapshot guard rejects disconnections, extra links and unverified state", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", new[] { new BomTrimLink(20, "same port") });
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<long, long>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = before.Connections.Concat(before.Connections).ToArray() }, new Dictionary<long, long>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(null, before, new Dictionary<long, long>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, null, new Dictionary<long, long>(), out _));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

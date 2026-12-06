@@ -38,8 +38,11 @@ internal static class BomTrimOperation
         document.Application.DocumentChanged += audit.Changed;
         try
         {
-            var rows = ApplyTransaction(document, view, cut, plan, audit);
-            audit.Validate();
+            audit.TrackNeighbors(plan);
+            var changes = ApplyTransaction(document, cut, plan, audit);
+            audit.Validate(); // finish the MODEL audit before applying any optional view graphics
+            document.Application.DocumentChanged -= audit.Changed;
+            var rows = BomTrimReviewGraphics.Apply(document, view, plan, changes.Results, changes.Review);
             if (group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize the audited cut.");
             return rows;
         }
@@ -50,7 +53,7 @@ internal static class BomTrimOperation
                 throw new InvalidOperationException("Could not verify full rollback. Do not save this project; close it and reopen the saved BOM copy.");
         }
     }
-    private static IReadOnlyList<BomTrimResultRow> ApplyTransaction(Document document, View view, BomTrimCut cut, BomTrimSnapshot plan, BomTrimAudit audit)
+    private static (Dictionary<long, BomTrimResultRow> Results, Dictionary<long, string> Review) ApplyTransaction(Document document, BomTrimCut cut, BomTrimSnapshot plan, BomTrimAudit audit)
     {
         var results = new Dictionary<long, BomTrimResultRow>(); var review = new Dictionary<long, string>();
         var outside = plan.Items.Where(i => i.Action == BomTrimAction.DeleteOutside).Select(i => i.Id).ToHashSet();
@@ -71,12 +74,13 @@ internal static class BomTrimOperation
                 var element = document.GetElement(new ElementId(item.Id)) ?? throw new InvalidOperationException("Element no longer exists.");
                 if (BomTrimReader.Protected(element) || BomTrimReader.EditBlock(element) is { }) throw new InvalidOperationException("Element is now protected or not editable in this scope.");
                 List<long> deleted;
-                ElementId? addedId = null;
+                ElementId? addedId = null, retainedId = null;
                 string status;
                 string reason;
                 if (item.Action == BomTrimAction.TrimRun)
                 {
                     var retained = Split(document, (MEPCurve)element, cut, outside, out deleted, out addedId);
+                    retainedId = retained;
                     status = "Trimmed native run"; reason = $"Retained element ID {retained.Value}; open end at cut. No cap created.";
                 }
                 else
@@ -90,7 +94,12 @@ internal static class BomTrimOperation
                 if (sub.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Per-element safety check did not commit.");
                 removed.UnionWith(deleted); audit.AllowedDeleted.UnionWith(deleted);
                 if (addedId is not null) audit.AllowedAdded.Add(addedId.Value);
-                if (item.Action == BomTrimAction.TrimRun) audit.AllowedModified.Add(item.Id);
+                audit.RequiresObservation = true;
+                if (retainedId is not null)
+                {
+                    audit.AllowedModified.Add(item.Id);
+                    audit.RetainedRunIds[item.Id] = retainedId.Value;
+                }
                 results[item.Id] = Result(item, status, reason);
             }
             catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; } // document must not be read after a regeneration failure
@@ -102,37 +111,10 @@ internal static class BomTrimOperation
                 review[item.Id] = "Not changed: " + ex.Message;
             }
         }
-        using var fills = new FilteredElementCollector(document);
-        var solid = fills.OfClass(typeof(FillPatternElement)).Cast<FillPatternElement>()
-            .FirstOrDefault(f => f.GetFillPattern().IsSolidFill && f.GetFillPattern().Target == FillPatternTarget.Drafting)?.Id;
-        foreach (var item in plan.Items.Where(i => review.ContainsKey(i.Id)))
-        {
-            var element = document.GetElement(new ElementId(item.Id));
-            if (element is null) throw new InvalidOperationException("An unapproved review element was removed; the whole operation has been rolled back.");
-            using var sub = new SubTransaction(document);
-            if (sub.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start the yellow-review override.");
-            try
-            {
-                var yellow = new Color(255, 255, 0);
-                var graphics = view.GetElementOverrides(element.Id);
-                graphics.SetProjectionLineColor(yellow).SetCutLineColor(yellow).SetHalftone(false);
-                if (solid is not null)
-                    graphics.SetSurfaceForegroundPatternId(solid).SetSurfaceForegroundPatternColor(yellow).SetSurfaceForegroundPatternVisible(true)
-                        .SetCutForegroundPatternId(solid).SetCutForegroundPatternColor(yellow).SetCutForegroundPatternVisible(true);
-                view.SetElementOverrides(element.Id, graphics);
-                if (sub.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Yellow override was not committed.");
-                results[item.Id] = Result(item, "Left intact — YELLOW", review[item.Id]);
-            }
-            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
-            catch (Exception ex)
-            {
-                if (sub.GetStatus() == TransactionStatus.Started && sub.RollBack() != TransactionStatus.RolledBack)
-                    throw new InvalidOperationException("Could not roll back an individual safety check; aborting the whole operation.", ex);
-                results[item.Id] = Result(item, "Left intact — UNMARKED", review[item.Id] + " Yellow override unavailable: " + ex.Message);
-            }
-        }
         failures.Commit(transaction);
-        return plan.Items.Select(i => results[i.Id]).ToArray();
+        foreach (var item in plan.Items.Where(i => review.ContainsKey(i.Id)))
+            results[item.Id] = Result(item, "Left intact — UNMARKED", review[item.Id]);
+        return (results, review);
     }
 
     private static ElementId Split(Document document, MEPCurve original, BomTrimCut cut, HashSet<long> outside, out List<long> deleted, out ElementId? addedId)

@@ -1,0 +1,149 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using Autodesk.Revit.DB;
+
+namespace SmoothRoute;
+
+// Bounded snapshots for explicitly tracked retained MEP FamilyInstances only.
+// Unknown geometry/read errors fail closed; bounds alone are not proof of no motion.
+internal static class BomTrimStateReader
+{
+    public static bool TryRead(Element element, out BomTrimState? state, out string reason)
+    {
+        state = null;
+        try
+        {
+            if (element is not FamilyInstance family || BomTrimReader.Protected(element))
+            { reason = "Not an eligible native MEP family snapshot."; return false; }
+            var tokens = new List<string>(); var budget = 120000;
+            void Add(string token)
+            {
+                if (--budget < 0) throw new InvalidOperationException("Retained-element snapshot exceeds its geometry budget.");
+                tokens.Add(token);
+            }
+            if (family.Location is LocationPoint location) Add("placement:" + Point(location.Point) + ":" + Number(location.Rotation));
+            else if (family.Location is LocationCurve locationCurve) Add("placement:" + string.Join(";", locationCurve.Curve.Tessellate().Select(Point)));
+            else throw new InvalidOperationException("No supported family placement.");
+            var transform = family.GetTransform();
+            Add("transform:" + Point(transform.Origin) + Point(transform.BasisX) + Point(transform.BasisY) + Point(transform.BasisZ));
+            Add($"state:{family.Pinned}:{family.GroupId.Value}:{family.AssemblyInstanceId.Value}:{family.DesignOption?.Id.Value}");
+            using var options = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = true, ComputeReferences = false };
+            var geometry = family.get_Geometry(options) ?? throw new InvalidOperationException("No family geometry.");
+            void Triangle(XYZ a, XYZ b, XYZ c, Transform t) => Add("triangle:" + string.Join(";", new[] { Point(t.OfPoint(a)), Point(t.OfPoint(b)), Point(t.OfPoint(c)) }.OrderBy(x => x, StringComparer.Ordinal)));
+            void Read(GeometryElement collection, Transform t, int depth)
+            {
+                if (depth > 16) throw new InvalidOperationException("Nested family geometry exceeds the snapshot depth budget.");
+                foreach (var item in collection)
+                {
+                    switch (item)
+                    {
+                        case GeometryInstance instance:
+                            using (var symbol = instance.GetSymbolGeometry()) Read(symbol, t.Multiply(instance.Transform), depth + 1);
+                            break;
+                        case Solid solid:
+                            Add("solid:" + Number(solid.Volume) + ":" + Number(solid.SurfaceArea));
+                            foreach (Face face in solid.Faces)
+                            {
+                                Add("face-material:" + face.MaterialElementId.Value);
+                                using var faceMesh = face.Triangulate();
+                                if (faceMesh.NumTriangles > 30000) throw new InvalidOperationException("Face tessellation exceeds the snapshot budget.");
+                                for (var i = 0; i < faceMesh.NumTriangles; i++)
+                                {
+                                    var triangle = faceMesh.get_Triangle(i);
+                                    Triangle(triangle.get_Vertex(0), triangle.get_Vertex(1), triangle.get_Vertex(2), t);
+                                }
+                            }
+                            break;
+                        case Mesh mesh:
+                            if (mesh.NumTriangles > 30000) throw new InvalidOperationException("Mesh exceeds the snapshot budget.");
+                            for (var i = 0; i < mesh.NumTriangles; i++)
+                            {
+                                var triangle = mesh.get_Triangle(i);
+                                Triangle(triangle.get_Vertex(0), triangle.get_Vertex(1), triangle.get_Vertex(2), t);
+                            }
+                            break;
+                        case Curve curve:
+                            Add("curve:" + curve.GetType().FullName + ":" + string.Join(";", curve.Tessellate().Select(p => Point(t.OfPoint(p))))); break;
+                        case PolyLine polyline:
+                            Add("polyline:" + string.Join(";", polyline.GetCoordinates().Select(p => Point(t.OfPoint(p))))); break;
+                        case Autodesk.Revit.DB.Point point:
+                            Add("point:" + Point(t.OfPoint(point.Coord))); break;
+                        default: throw new InvalidOperationException("Unsupported geometry snapshot type: " + item.GetType().FullName);
+                    }
+                }
+            }
+            using (geometry) Read(geometry, Transform.Identity, 0);
+            // Include material-takeoff state, not just the tessellated envelope.
+            foreach (var material in family.GetMaterialIds(false))
+                Add($"material:{material.Value}:{Number(family.GetMaterialVolume(material))}:{Number(family.GetMaterialArea(material, false))}");
+            foreach (var material in family.GetMaterialIds(true))
+                Add($"paint:{material.Value}:{Number(family.GetMaterialArea(material, true))}");
+            var links = new List<BomTrimLink>();
+            var manager = family.MEPModel?.ConnectorManager ?? throw new InvalidOperationException("No connector manager.");
+            var connectors = manager.Connectors.Cast<Connector>().ToArray();
+            if (connectors.Length == 0 || connectors.Length > 1024) throw new InvalidOperationException("Missing or over-budget family connectors.");
+            foreach (var connector in connectors)
+            {
+                if (connector.ConnectorType == ConnectorType.Logical) continue;
+                var own = Port(connector); Add("port:" + own);
+                foreach (Connector other in connector.AllRefs)
+                {
+                    if (other.Owner.Id == family.Id || other.ConnectorType == ConnectorType.Logical) continue;
+                    if (links.Count >= 4096) throw new InvalidOperationException("Connection snapshot exceeds its budget.");
+                    links.Add(new(other.Owner.Id.Value, own + "->" + Port(other)));
+                }
+            }
+            var parameters = new List<string>();
+            foreach (Parameter parameter in family.Parameters)
+            {
+                if (parameters.Count >= 4096) throw new InvalidOperationException("Parameter snapshot exceeds its budget.");
+                var value = parameter.StorageType switch
+                {
+                    StorageType.Double => parameter.AsDouble().ToString("R", CultureInfo.InvariantCulture),
+                    StorageType.Integer => parameter.AsInteger().ToString(CultureInfo.InvariantCulture),
+                    StorageType.ElementId => parameter.AsElementId().Value.ToString(CultureInfo.InvariantCulture),
+                    StorageType.String => parameter.AsString() ?? "<null>",
+                    StorageType.None => "<none>",
+                    _ => throw new InvalidOperationException("Unknown parameter storage.")
+                };
+                parameters.Add($"{parameter.Id.Value}:{parameter.StorageType}:{parameter.HasValue}:{value}");
+            }
+            state = new(family.GetType().FullName!, family.GetTypeId().Value, Hash(tokens), Hash(parameters), links.ToArray());
+            reason = "Complete retained-family snapshot."; return true;
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception ex) { reason = "Could not verify retained state: " + ex.Message; return false; }
+    }
+    private static string Number(double value)
+    {
+        if (!double.IsFinite(value)) throw new InvalidOperationException("Non-finite snapshot coordinate.");
+        // 0.0000001 internal feet (about 0.00003 mm), not a visible-motion tolerance.
+        var rounded = Math.Round(value, 7, MidpointRounding.AwayFromZero);
+        return (rounded == 0 ? 0 : rounded).ToString("R", CultureInfo.InvariantCulture);
+    }
+    private static string Point(XYZ point) => $"({Number(point.X)},{Number(point.Y)},{Number(point.Z)})";
+    private static string Port(Connector connector)
+    {
+        var frame = connector.CoordinateSystem;
+        var shape = connector.Shape;
+        var profile = shape switch
+        {
+            ConnectorProfileType.Round => Number(connector.Radius),
+            ConnectorProfileType.Rectangular or ConnectorProfileType.Oval => Number(connector.Width) + ":" + Number(connector.Height),
+            _ => throw new InvalidOperationException("Unsupported connector profile in snapshot.")
+        };
+        return $"{connector.Domain}:{connector.ConnectorType}:{shape}:{profile}:{Point(connector.Origin)}:{Point(frame.BasisX)}:{Point(frame.BasisY)}:{Point(frame.BasisZ)}";
+    }
+    private static string Hash(IEnumerable<string> tokens)
+    {
+        // Length framing avoids collisions from arbitrary parameter strings/newlines.
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var token in tokens.OrderBy(t => t, StringComparer.Ordinal))
+        {
+            var bytes = Encoding.UTF8.GetBytes(token);
+            hash.AppendData(Encoding.ASCII.GetBytes(bytes.Length.ToString(CultureInfo.InvariantCulture) + ":")); hash.AppendData(bytes);
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+}

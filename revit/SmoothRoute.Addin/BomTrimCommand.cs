@@ -138,7 +138,11 @@ public sealed class BomTrimCommand : IExternalCommand
             var results = BomTrimOperation.Apply(document, view, cut, fresh);
             applied = true;
             RouteAnnotationDisplay.Invalidate(); ui.RefreshActiveView();
-            var resultSummary = "Cut applied. " + string.Join(" · ", results.GroupBy(r => r.Status).Select(g => $"{g.Key}: {g.Count():N0}"));
+            var changed = results.Any(r => r.Status is "Trimmed native run" or "Deleted outside");
+            var unmarked = results.Count(r => r.Status == "Left intact — UNMARKED");
+            var resultSummary = (changed ? "Audited model changes committed. " : "No model elements were cut or deleted. ") +
+                string.Join(" · ", results.GroupBy(r => r.Status).Select(g => $"{g.Key}: {g.Count():N0}")) +
+                (unmarked > 0 ? $"\nWARNING: {unmarked:N0} review objects are NOT marked yellow. Copy their IDs/reasons and review manually before using the BOM." : "");
             var resultWindow = new BomTrimWindow(resultSummary, results, false);
             _ = new WindowInteropHelper(resultWindow) { Owner = application.MainWindowHandle };
             resultWindow.ShowDialog();
