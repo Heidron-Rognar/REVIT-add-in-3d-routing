@@ -1000,4 +1000,37 @@ Check("two BOM cuts retain only a floor band without changing the original coord
     foreach (var z in new[] { -10d, 0d, 2d, 3d, 4d, 5d, 6d, 7d, 10d })
         Assert((bottom.Classify(z, z, 0) == BomTrimRegion.Keep && top.Classify(z, z, 0) == BomTrimRegion.Keep) == (z >= 3 && z <= 6));
 });
+Check("BOM MEP-only scope accepts explicit native MEP category identities", () =>
+{
+    foreach (var category in new[] { "OST_PipeCurves", "OST_DuctCurves", "OST_FlexPipeCurves", "OST_PipeFitting", "OST_DuctAccessory",
+        "OST_DuctTerminal", "OST_Conduit", "OST_CableTray", "OST_MechanicalEquipment", "OST_PlumbingFixtures", "OST_Sprinklers",
+        "OST_ElectricalEquipment", "OST_LightingFixtures", "OST_PipeInsulations", "OST_DuctLinings", "OST_FabricationPipework" })
+        Assert(BomTrimScope.Includes(category));
+});
+Check("BOM MEP-only scope excludes architecture, structure, datums, generic models and localized names", () =>
+{
+    foreach (var category in new string?[] { null, "", "OST_Walls", "OST_Floors", "OST_Roofs", "OST_Stairs", "OST_StructuralFraming",
+        "OST_StructuralColumns", "OST_GenericModel", "OST_Levels", "OST_Grids", "OST_Dimensions", "OST_RvtLinks", "OST_Assemblies",
+        "Pipes", "Tuyauterie", "ost_pipecurves", "OST_PipeCurvesSuffix", "-2000011" })
+        Assert(!BomTrimScope.Includes(category));
+});
+Check("BOM live line span maps physical screen distance in both directions", () =>
+{
+    var mapping = new BomTrimLineSpan(250, 0.01);
+    Assert(mapping.WidthAt(250) == 0 && mapping.WidthAt(350) == 1 && mapping.WidthAt(150) == -1);
+    Assert(new BomTrimLineSpan(-100, 0.5).WidthAt(-120) == -10); // monitor left of origin
+    Reject(() => new BomTrimLineSpan(0, 0).WidthAt(100));
+    Reject(() => new BomTrimLineSpan(0, double.NaN).WidthAt(100));
+    Reject(() => mapping.WidthAt(double.PositiveInfinity));
+});
+Check("BOM line endpoint stays exactly horizontal at first snapped height in rotated elevations", () =>
+{
+    var first = new RoutePoint(100, -200, 3000.125);
+    var endpoint = BomTrimLineSpan.Endpoint(first, new RoutePoint(3, 4, 0.0000001), 1000);
+    Assert(endpoint == new RoutePoint(700, 600, 3000.125));
+    endpoint = BomTrimLineSpan.Endpoint(first, new RoutePoint(0, -1, 0), -500);
+    Assert(endpoint == new RoutePoint(100, 300, first.Z));
+    Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(0, 0, 1), 100));
+    Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(1, 0, 0), double.NaN));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

@@ -12,7 +12,7 @@ Every current button in **Add-Ins → SmoothRoute** now has distinct **16×16 / 
 | ![Labels off](../revit/SmoothRoute.Addin/Resources/Ribbon/labels-off-32.png) | **Labels OFF** | Slashed eye: labels are currently hidden; click to show them. |
 | ![System family filter](../revit/SmoothRoute.Addin/Resources/Ribbon/system-families-32.png) | **System Families** | Funnel with a list: filter Family + System Type + Size, count, highlight or temporarily isolate matches. |
 
-| ![Floor BOM Trim](../revit/SmoothRoute.Addin/Resources/Ribbon/bom-trim-32.png) | **Floor BOM Trim** | Red cutting plane, retained run and yellow review object: destructive project-copy floor preparation, with unsupported geometry left yellow. |
+| ![Floor BOM Trim](../revit/SmoothRoute.Addin/Resources/Ribbon/bom-trim-32.png) | **Floor BOM Trim** | Red cutting plane, retained run and yellow review object: MEP-only project-copy floor preparation with native snaps/exact-Level input and a live horizontal line; unsupported affected MEP stays yellow. |
 
 The **Labels ON/OFF** button changes its small/large icon, tooltip illustration, text and explanatory tooltip together. The image represents the **current state**; tooltip text explains what clicking will do. The routing-panel visibility checkbox and the alternate 3D Labels menu update the same artwork. Shapes and retained button text distinguish states, not just color.
 

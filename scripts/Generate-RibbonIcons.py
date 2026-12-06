@@ -30,7 +30,7 @@ ART = {
     "labels-on": ("LABELS\nON", "Click to hide live and saved labels"),
     "labels-off": ("LABELS\nOFF", "Click to show enabled 3D labels"),
     "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
-    "bom-trim": ("FLOOR BOM\nTRIM", "Keep one side; yellow means review"),
+    "bom-trim": ("FLOOR BOM\nTRIM", "MEP only; snap and draw horizontally"),
 }
 
 

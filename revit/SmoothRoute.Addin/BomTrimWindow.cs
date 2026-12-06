@@ -19,12 +19,12 @@ internal sealed class BomTrimWindow : Window
         header.Children.Add(new TextBlock
         {
             Text = confirm
-                ? "DESTRUCTIVE: whole active project, including hidden elements, all views and phases. The drawn line represents an INFINITE HORIZONTAL PLANE, not a fence limited to its length. Use only a separate saved BOM copy. Native schedules change; some quantities/family geometry cannot be split. Review rows are left intact and colored yellow in this view where possible. Dependency/editability checks at Apply may move more rows to review."
+                ? "DESTRUCTIVE: MEP CATEGORIES ONLY across the active project, including hidden MEP, all views and phases. Architecture and structure are excluded from edits AND yellow review. The drawn line represents an INFINITE HORIZONTAL PLANE, not a fence limited to its length. Use only a separate saved BOM copy. Native schedules change; some quantities/family geometry cannot be split. Review rows are left intact and colored yellow in this view where possible. Dependency/editability checks at Apply may move more rows to review."
                 : "Yellow means manual BOM review is still required—not a completed trim. Overrides are per-element in the active view only; hidden elements may stay invisible. Unmarked rows could not receive a yellow override. Grids, levels, bubbles and annotations are never intentionally deleted. One Undo reverses the complete operation, including yellow overrides. Review before saving this BOM copy.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 12), Foreground = System.Windows.Media.Brushes.Firebrick
         });
         var footer = new StackPanel(); DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
-        var consent = new CheckBox { Content = "I am working in a separate BOM copy and understand that this modifies the entire active project.",
+        var consent = new CheckBox { Content = "I am working in a separate BOM copy and understand that this modifies MEP throughout the active project (including hidden MEP).",
             Margin = new Thickness(0, 12, 0, 6), Visibility = confirm ? Visibility.Visible : Visibility.Collapsed };
         footer.Children.Add(consent);
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right }; footer.Children.Add(buttons);

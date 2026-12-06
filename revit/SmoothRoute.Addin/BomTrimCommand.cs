@@ -24,7 +24,7 @@ public sealed class BomTrimCommand : IExternalCommand
             if (ui.ActiveView is not ViewSection view || view.IsTemplate ||
                 view.ViewType is not (ViewType.Section or ViewType.Elevation) || Math.Abs(view.ViewDirection.Z) > 1e-6 ||
                 Math.Abs(view.RightDirection.Z) > 1e-6 || !view.AreGraphicsOverridesAllowed())
-            { TaskDialog.Show(title, "Open a straight vertical elevation or section view first (not a 3D/perspective, plan, detail or tilted section). The line defines a horizontal elevation cut across the WHOLE active project."); return Result.Cancelled; }
+            { TaskDialog.Show(title, "Open a straight vertical elevation or section view first (not a 3D/perspective, plan, detail or tilted section). The line defines a horizontal elevation cut across MEP categories in the active project only."); return Result.Cancelled; }
             var document = ui.Document;
             BomTrimCut cut; BomTrimSnapshot plan;
             // A native PickPoint needs a work plane. Both its temporary SketchPlane
@@ -41,17 +41,68 @@ public sealed class BomTrimCommand : IExternalCommand
                         view.SketchPlane = SketchPlane.Create(document, Plane.CreateByNormalAndOrigin(view.ViewDirection, view.Origin));
                         failures.Commit(setup);
                     }
-                    TaskDialog.Show(title, "On a separate BOM copy: click the cut elevation, then click across the view to draw its horizontal line. The second point sets line length only; its height is projected to the FIRST click's elevation.\n\nThis is an infinite horizontal cutting plane, not a limited fence. Next choose ABOVE or BELOW to keep and review the WHOLE-PROJECT impact. Esc cancels without saving any work plane or line.");
-                    var first = ui.Selection.PickPoint(ObjectSnapTypes.None, "BOM cut: click the desired cut ELEVATION (first endpoint). Esc cancels.");
-                    var second = ui.Selection.PickPoint(ObjectSnapTypes.None, "BOM cut: click across the view; height stays at the FIRST point. Esc cancels.");
-                    var width = (second - first).DotProduct(view.RightDirection);
-                    if (!double.IsFinite(width) || Math.Abs(width) <= document.Application.ShortCurveTolerance)
-                        throw new ArgumentException("Cut-line endpoints are too close horizontally. Pick across the view, not vertically.");
+                    var source = new TaskDialog(title)
+                    {
+                        MainInstruction = "Choose the cut elevation (MEP ONLY)",
+                        MainContent = "Use a separate BOM copy. Architecture, structure, grids, levels and annotations are excluded from cuts and yellow review. The plane still affects hidden MEP throughout the active project. After the first snap, a live red horizontal line follows your mouse; click to set its span. Esc cancels.",
+                        CommonButtons = TaskDialogCommonButtons.Cancel
+                    };
+                    source.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Snap to model edge / point", "Native endpoint, midpoint, intersection and nearest-edge snaps. The first snapped height is locked.");
+                    source.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Pick an exact reference Level", "Click a native level line/bubble. Uses the level's exact project elevation, independent of shared elevation labels.");
+                    var inputChoice = source.Show();
+                    if (inputChoice is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return Result.Cancelled;
+                    XYZ first; Level? level = null;
+                    if (inputChoice == TaskDialogResult.CommandLink2)
+                    {
+                        var reference = ui.Selection.PickObject(ObjectType.Element, new LevelFilter(), "BOM cut: pick the reference LEVEL line or bubble. Esc cancels.");
+                        level = document.GetElement(reference.ElementId) as Level ?? throw new InvalidOperationException("The selected level is no longer available.");
+                        first = XYZ.Zero; // positioned at the viewport center at the level's exact Z below
+                    }
+                    else
+                    {
+                        const ObjectSnapTypes snaps = ObjectSnapTypes.Endpoints | ObjectSnapTypes.Midpoints | ObjectSnapTypes.Intersections | ObjectSnapTypes.Nearest | ObjectSnapTypes.Points;
+                        first = ui.Selection.PickPoint(snaps, "BOM cut: SNAP the first point to an edge/endpoint. Its elevation will be locked. Esc cancels.");
+                    }
+                    if (ui.ActiveView.Id != view.Id) throw new InvalidOperationException("The active view changed during the elevation pick. Restart the command.");
+                    var uiView = ui.GetOpenUIViews().FirstOrDefault(v => v.ViewId == view.Id)
+                        ?? throw new InvalidOperationException("The elevation/section viewport is no longer open.");
+                    var rectangle = uiView.GetWindowRectangle(); var corners = uiView.GetZoomCorners();
+                    var bounds = new ScreenBounds(rectangle.Left, rectangle.Top, rectangle.Right, rectangle.Bottom);
+                    var right = view.RightDirection; var up = view.UpDirection;
+                    var u0 = Math.Min(corners[0].DotProduct(right), corners[1].DotProduct(right));
+                    var u1 = Math.Max(corners[0].DotProduct(right), corners[1].DotProduct(right));
+                    var v0 = Math.Min(corners[0].DotProduct(up), corners[1].DotProduct(up));
+                    var v1 = Math.Max(corners[0].DotProduct(up), corners[1].DotProduct(up));
+                    if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top || u1 <= u0 || v1 <= v0)
+                        throw new InvalidOperationException("The view cannot be projected. Restore the elevation window and try again.");
+                    if (level is not null)
+                    {
+                        var center = (corners[0] + corners[1]) * 0.5;
+                        first = new XYZ(center.X, center.Y, level.ProjectElevation);
+                    }
+                    // A snapped 3D edge can be at another depth. Project only XY
+                    // onto the view plane, preserving its exact chosen Z.
+                    var normal = view.ViewDirection;
+                    var horizontalNormal = new XYZ(normal.X, normal.Y, 0);
+                    var depth = (first - view.Origin).DotProduct(normal) / horizontalNormal.DotProduct(normal);
+                    first = new XYZ(first.X - horizontalNormal.X * depth, first.Y - horizontalNormal.Y * depth, first.Z);
+                    var horizontalRight = new XYZ(normal.Y, -normal.X, 0).Normalize();
+                    if (horizontalRight.DotProduct(right) < 0) horizontalRight = -horizontalRight;
+                    var startScreen = new ScreenPosition(bounds.Left + (first.DotProduct(right) - u0) / (u1 - u0) * (bounds.Right - bounds.Left),
+                        bounds.Bottom - (first.DotProduct(up) - v0) / (v1 - v0) * (bounds.Bottom - bounds.Top));
+                    if (!bounds.Contains(startScreen)) throw new InvalidOperationException("The chosen elevation is outside the viewport. Zoom/pan to it and restart.");
+                    var lineInput = new BomTrimLineWindow(bounds, startScreen, (u1 - u0) / (bounds.Right - bounds.Left),
+                        document.Application.ShortCurveTolerance, level is null ? "First-point elevation (native snaps enabled)" : "Exact Level: " + level.Name);
+                    _ = new WindowInteropHelper(lineInput) { Owner = application.MainWindowHandle };
+                    if (lineInput.ShowDialog() != true) return Result.Cancelled;
+                    var endpoint = BomTrimLineSpan.Endpoint(new(first.X * 304.8, first.Y * 304.8, first.Z * 304.8),
+                        new(horizontalRight.X, horizontalRight.Y, 0), lineInput.SignedWidth * 304.8);
+                    var second = new XYZ(endpoint.X / 304.8, endpoint.Y / 304.8, first.Z);
                     using (var preview = new Transaction(document, "Temporary BOM cut line"))
                     {
                         if (preview.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not show the cut-line preview.");
                         var failures = BomTrimFailures.Configure(preview);
-                        var curve = document.Create.NewDetailCurve(view, Line.CreateBound(first, first + view.RightDirection * width));
+                        var curve = document.Create.NewDetailCurve(view, Line.CreateBound(first, second));
                         view.SetElementOverrides(curve.Id, new OverrideGraphicSettings().SetProjectionLineColor(new Color(255, 80, 80)).SetProjectionLineWeight(6));
                         failures.Commit(preview);
                     }
@@ -59,7 +110,7 @@ public sealed class BomTrimCommand : IExternalCommand
                     var side = new TaskDialog(title)
                     {
                         MainInstruction = "Which side of the red line should remain?",
-                        MainContent = "This applies to the entire active project, including hidden/cropped geometry—not only objects hit by the visible line. Repeat at the other boundary to keep one floor band. Unsupported affected objects stay intact and are marked yellow in this view where possible.",
+                        MainContent = "MEP ONLY across the active project, including hidden/cropped MEP—not only objects hit by the visible line. Architecture and structure are excluded, not trimmed or colored. Repeat at the other boundary to keep one floor band. Unsupported affected objects stay intact and are marked yellow in this view where possible.",
                         CommonButtons = TaskDialogCommonButtons.Cancel
                     };
                     side.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Keep ABOVE — remove below");
@@ -68,7 +119,7 @@ public sealed class BomTrimCommand : IExternalCommand
                     if (choice is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return Result.Cancelled;
                     cut = new(first.Z, choice == TaskDialogResult.CommandLink1 ? BomTrimSide.Above : BomTrimSide.Below);
                     plan = BomTrimReader.Read(document, cut);
-                    if (plan.Items.Count == 0) { TaskDialog.Show(title, "No affected model candidates. Nothing will be changed."); return Result.Cancelled; }
+                    if (plan.Items.Count == 0) { TaskDialog.Show(title, "No affected MEP candidates. Nothing will be changed."); return Result.Cancelled; }
                     var window = new BomTrimWindow(Summary(cut, plan), plan.Items.Select(i => new BomTrimResultRow(i.Id, i.Category, i.Name, i.Proposed, i.Reason)), true);
                     _ = new WindowInteropHelper(window) { Owner = application.MainWindowHandle };
                     if (window.ShowDialog() != true) return Result.Cancelled;
@@ -104,9 +155,14 @@ public sealed class BomTrimCommand : IExternalCommand
             message = "Floor BOM Trim did not complete: " + ex.Message; return Result.Failed;
         }
     }
+    private sealed class LevelFilter : ISelectionFilter
+    {
+        public bool AllowElement(Element element) => element is Level;
+        public bool AllowReference(Reference reference, XYZ position) => false;
+    }
     private static string Summary(BomTrimCut cut, BomTrimSnapshot plan) =>
-        $"Keep {cut.Side.ToString().ToUpperInvariant()} · cut at internal Z {cut.Elevation * 304.8:0.###} mm (not a displayed shared/project elevation). " +
+        $"MEP ONLY · Keep {cut.Side.ToString().ToUpperInvariant()} · cut at internal Z {cut.Elevation * 304.8:0.###} mm (not a displayed shared/project elevation). " +
         $"Proposed: {plan.Items.Count(i => i.Action == BomTrimAction.TrimRun):N0} native pipe/duct splits, " +
         $"{plan.Items.Count(i => i.Action == BomTrimAction.DeleteOutside):N0} outside deletions, {plan.Items.Count(i => i.Action == BomTrimAction.Review):N0} leave/yellow reviews. " +
-        $"{plan.Kept:N0} inside candidates untouched; {plan.Protected:N0} datum/annotation/nonphysical instances excluded.";
+        $"{plan.Kept:N0} inside candidates untouched; {plan.Protected:N0} protected MEP instances excluded; non-MEP categories are outside scope.";
 }

@@ -13,14 +13,18 @@ internal static class BomTrimReader
     {
         cut.Validate();
         var items = new List<BomTrimItem>(); var kept = 0; var protectedCount = 0; var visited = 0;
+        var categories = Enum.GetValues<BuiltInCategory>().Where(c => BomTrimScope.Includes(c.ToString())).Distinct().ToList();
+        if (categories.Count == 0) throw new InvalidOperationException("No supported native MEP categories could be resolved; nothing was applied.");
+        using var categoryFilter = new ElementMulticategoryFilter(categories);
         using var collector = new FilteredElementCollector(document);
-        foreach (var element in collector.WhereElementIsNotElementType())
+        foreach (var element in collector.WhereElementIsNotElementType().WherePasses(categoryFilter))
         {
-            if (++visited > MaximumElements) throw new InvalidOperationException("Project scan exceeds 100,000 instances. Nothing was applied; a partial BOM cut is not allowed.");
+            if (++visited > MaximumElements) throw new InvalidOperationException("MEP scan exceeds 100,000 instances. Nothing was applied; a partial BOM cut is not allowed.");
             // Temporary input graphics/work planes must not change scan identity.
             if (element.ViewSpecific || element is SketchPlane) continue;
             // Not a view collector: hidden/cropped/non-active-view geometry is included.
-            // Model datums/base points and nonphysical project/system data are never candidates.
+            // Explicit MEP allow-list: architectural/structural/generic objects are not
+            // deleted, split or colored yellow, even if they intersect the cut.
             if (Protected(element)) { protectedCount++; continue; }
             var box = element.get_BoundingBox(null);
             if (box is null)
@@ -50,7 +54,7 @@ internal static class BomTrimReader
     }
 
     public static bool Protected(Element element) => element.ViewSpecific || element.Category is null ||
-        element.Category.CategoryType != CategoryType.Model || element is DatumPlane or MultiSegmentGrid or BasePoint or SpatialElement or MEPSystem;
+        element.Category.CategoryType != CategoryType.Model || !BomTrimScope.Includes(((BuiltInCategory)element.Category.Id.Value).ToString()) || element is DatumPlane or MultiSegmentGrid or BasePoint or SpatialElement or MEPSystem;
 
     private static BomTrimItem Item(Element element, BomTrimAction action, string reason, double min, double max) =>
         new(element.Id.Value, element.Category?.Name ?? "", element.Name, action, reason, min, max);

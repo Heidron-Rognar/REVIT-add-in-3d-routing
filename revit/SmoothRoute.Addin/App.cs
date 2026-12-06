@@ -52,8 +52,8 @@ public sealed class App : IExternalApplication
         var bomTrim = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.FloorBomTrim", "Floor BOM\nTrim", typeof(App).Assembly.Location, typeof(BomTrimCommand).FullName!));
         RibbonImages.Apply(bomTrim, RibbonIcon.BomTrim);
-        bomTrim.ToolTip = "Draw a floor cut in elevation/section; keep one side for a BOM copy. Unsupported objects stay yellow.";
-        bomTrim.LongDescription = "DESTRUCTIVE whole-project operation: includes hidden geometry. Use only a separate BOM project copy. Draw a horizontal cut line in a straight elevation/section view, choose above/below to keep and review before Apply. Native straight pipes/ducts can be split; wholly outside model elements can be deleted only when dependency checks allow it. Other affected objects remain intact with yellow overrides in the active view where possible, and are listed for manual review. Grids, levels, bubbles and annotations are protected. No universal architectural/structural solid trimming or linked-model editing. One Undo reverses the cut and yellow overrides.";
+        bomTrim.ToolTip = "MEP-only floor cut: snap an elevation/Level, draw a live horizontal line, then keep one side. Unsupported MEP stays yellow.";
+        bomTrim.LongDescription = "DESTRUCTIVE MEP-ONLY operation: includes hidden MEP across the project, not architecture or structure. Use only a separate BOM project copy. Snap the first elevation to a model edge/point or pick an exact native Level. A live red line follows the mouse horizontally; click its endpoint, choose above/below to keep and review. Native straight pipes/ducts can be split; outside MEP deletion remains dependency-checked. Unsupported affected MEP stays intact/yellow in the active view where possible. Grids, levels, bubbles and annotations are protected; walls, floors and structure are not candidates or colored. No linked-model editing. One Undo reverses a cut.";
         RouteAnnotationDisplay.Start(application, labelsToggle);
         return Result.Succeeded;
     }

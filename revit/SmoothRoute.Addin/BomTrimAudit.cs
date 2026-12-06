@@ -41,7 +41,15 @@ internal sealed class BomTrimAudit
                         (element is DatumPlane || element.Category?.CategoryType is CategoryType.Model or CategoryType.Annotation);
                 })).Distinct().Take(20).ToArray();
         if (unexpected.Length > 0)
-            throw new InvalidOperationException("Revit changed unexpected elements/dependencies (IDs " + string.Join(", ", unexpected) +
-                "). The entire cut was rolled back. Resolve joins/hosts/constraints manually; no cut or yellow overrides were saved.");
+        {
+            string Describe(long id)
+            {
+                var kind = _deleted.Contains(id) ? "deleted" : _added.Contains(id) ? "added" : "modified";
+                var element = _document.GetElement(new ElementId(id));
+                return $"{id} [{kind}; {element?.Category?.Name ?? "unknown category"}; {element?.Name ?? "element unavailable"}]";
+            }
+            throw new InvalidOperationException("Revit changed unexpected elements/dependencies: " + string.Join("; ", unexpected.Select(Describe)) +
+                ". The entire MEP cut was rolled back; no cut or yellow overrides were saved. Copy these IDs/categories for diagnosis. The MEP-only scope does not bypass dependency protection.");
+        }
     }
 }
