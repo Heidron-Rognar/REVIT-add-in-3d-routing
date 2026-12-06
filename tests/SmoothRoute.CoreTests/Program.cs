@@ -931,6 +931,55 @@ Check("missing or invalid size remains explicitly Not available rather than gues
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
 });
+Check("finite samurai stroke cuts only projected centerline hits within its drawn span", () =>
+{
+    var stroke = new BomCutStroke(50, 10, 30);
+    Assert(stroke.Crosses(0, 100, 20, 20, out var t) && t == 0.5);
+    Assert(!stroke.Crosses(0, 100, 31, 31, out _));
+    Assert(!stroke.Crosses(0, 100, 9, 9, out _));
+    Assert(!stroke.Crosses(60, 100, 20, 20, out _));
+    Assert(!stroke.Crosses(50, 50, 0, 100, out _));
+    Assert(!stroke.Crosses(0, 0, 0, 100, out _));
+    Assert(stroke.Crosses(0, 100, -20, 60, out t) && t == 0.5); // use intersection, not endpoints/bounds
+    Assert(!stroke.Crosses(0, 100, -100, 110, out _)); // bounds overlap span, hit U=5 does not
+});
+Check("finite samurai stroke supports reverse drawing, reverse runs, endpoints and rotated-view U coordinates", () =>
+{
+    foreach (var stroke in new[] { new BomCutStroke(-50, -30, -10), new BomCutStroke(-50, -10, -30) })
+    {
+        Assert(stroke.Crosses(-100, 0, -60, 20, out var t) && t == 0.5);
+        Assert(stroke.Crosses(0, -100, 20, -60, out t) && t == 0.5);
+        Assert(stroke.Crosses(-100, 0, -30, -30, out _));
+        Assert(stroke.Crosses(-100, 0, -10, -10, out _));
+        Assert(stroke.Gap.GapLength == BomGapCut.GapFeet);
+    }
+    Reject(() => new BomCutStroke(0, 0, 0).Validate());
+    Reject(() => new BomCutStroke(double.NaN, 0, 1).Validate());
+    Reject(() => new BomCutStroke(0, 0, double.PositiveInfinity).Validate());
+    Reject(() => new BomCutStroke(0, 0, 1).Crosses(0, double.NaN, 0, 1, out _));
+});
+Check("finite samurai stroke rejects off-crop hits including nonrectangular crop corners", () =>
+{
+    var rectangle = new[] { new RoutePoint(0, 0, 0), new RoutePoint(100, 0, 0), new RoutePoint(100, 100, 0), new RoutePoint(0, 100, 0) };
+    Assert(BomCutCrop.Contains(rectangle, new(50, 50, 0)));
+    Assert(BomCutCrop.Contains(rectangle, new(0, 50, 0)));
+    Assert(!BomCutCrop.Contains(rectangle, new(101, 50, 0)));
+    var triangle = new[] { new RoutePoint(0, 0, 0), new RoutePoint(100, 0, 0), new RoutePoint(0, 100, 0) };
+    Assert(BomCutCrop.Contains(triangle, new(20, 20, 0)));
+    Assert(!BomCutCrop.Contains(triangle, new(80, 80, 0)));
+    Assert(BomCutCrop.Contains(triangle.Reverse().ToArray(), new(20, 20, 0)));
+    Reject(() => BomCutCrop.Contains(Array.Empty<RoutePoint>(), new(0, 0, 0)));
+});
+Check("finite samurai stroke respects near/far depth rather than an infinite cutting plane", () =>
+{
+    Assert(BomCutCrop.InDepth(-5, -10, 0, true));
+    Assert(!BomCutCrop.InDepth(-11, -10, 0, true));
+    Assert(!BomCutCrop.InDepth(1, -10, 0, true));
+    Assert(BomCutCrop.InDepth(-100, -10, 0, false)); // no far clipping
+    Assert(!BomCutCrop.InDepth(1, -10, 0, false)); // near bound still applies
+    Reject(() => BomCutCrop.InDepth(0, 1, -1, true));
+    Reject(() => BomCutCrop.InDepth(double.NaN, -10, 0, true));
+});
 Check("BOM gap keeps two pieces with one millimetre centered on a vertical crossing", () =>
 {
     var plan = BomGapGeometry.Plan(new(50, 1), 0, 100, 100, 3);

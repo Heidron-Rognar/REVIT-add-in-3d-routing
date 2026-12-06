@@ -14,7 +14,6 @@ internal sealed class BomTrimLineWindow : Window
 {
     private readonly Canvas _canvas = new() { Background = new SolidColorBrush(Color.FromArgb(2, 0, 0, 0)), ClipToBounds = true, Focusable = true, Cursor = Cursors.Cross };
     private readonly Line _line = new() { Stroke = Brushes.OrangeRed, StrokeThickness = 3, IsHitTestVisible = false };
-    private readonly Line _plane = new() { Stroke = Brushes.Salmon, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 7, 5 }, IsHitTestVisible = false };
     private readonly Ellipse _anchor = new() { Width = 10, Height = 10, Fill = Brushes.Cyan, Stroke = Brushes.Black, StrokeThickness = 1, IsHitTestVisible = false };
     private readonly TextBlock _span = new() { Foreground = Brushes.White, Margin = new Thickness(0, 6, 0, 0) };
     private readonly ScreenBounds _bounds;
@@ -31,10 +30,10 @@ internal sealed class BomTrimLineWindow : Window
             throw new ArgumentException("Invalid horizontal line preview.");
         Title = "SmoothRoute — Draw horizontal 1 mm gap center"; WindowStyle = WindowStyle.None;
         AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
-        Content = _canvas; _canvas.Children.Add(_plane); _canvas.Children.Add(_line); _canvas.Children.Add(_anchor);
+        Content = _canvas; _canvas.Children.Add(_line); _canvas.Children.Add(_anchor);
         var text = new StackPanel();
-        text.Children.Add(new TextBlock { Text = "1 mm GAP · KEEP BOTH · HORIZONTAL LOCK", Foreground = Brushes.LightCyan, FontWeight = FontWeights.Bold });
-        text.Children.Add(new TextBlock { Text = elevationSource + "\nMove the mouse to extend the red line; click its endpoint.\nHeight stays at the first snap. Esc/right-click cancels.\nZoom/pan before starting; this step only sets the line span.\nDashed guide = infinite gap-center plane, not a fence.", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = "1 mm GAP · VISIBLE STRAIGHTS · FINITE LINE", Foreground = Brushes.LightCyan, FontWeight = FontWeights.Bold });
+        text.Children.Add(new TextBlock { Text = elevationSource + "\nMove to extend the red line; CLICK TO CUT.\nHeight stays at the first snap. Esc/right-click cancels.\nOnly visible crossing straights inside this span are cut.\nBoth pieces stay. Zoom/pan before starting. Use a project copy.", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
         text.Children.Add(_span);
         var hud = new Border { Child = text, Background = new SolidColorBrush(Color.FromArgb(235, 22, 36, 51)), Padding = new Thickness(12), IsHitTestVisible = false, MaxWidth = 480 };
         Canvas.SetLeft(hud, 12); Canvas.SetTop(hud, 12); _canvas.Children.Add(hud);
@@ -64,7 +63,6 @@ internal sealed class BomTrimLineWindow : Window
         var start = _canvas.PointFromScreen(new Point(_start.X, _start.Y));
         var end = _canvas.PointFromScreen(new Point(screenX, _start.Y));
         _line.X1 = start.X; _line.Y1 = _line.Y2 = start.Y; _line.X2 = end.X;
-        _plane.X1 = 0; _plane.X2 = _canvas.ActualWidth; _plane.Y1 = _plane.Y2 = start.Y;
         Canvas.SetLeft(_anchor, start.X - 5); Canvas.SetTop(_anchor, start.Y - 5);
         _span.Text = $"Line span: {Math.Abs(SignedWidth) * 304.8:0.###} mm · elevation locked";
     }

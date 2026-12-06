@@ -12,7 +12,7 @@ Every current button in **Add-Ins → SmoothRoute** now has distinct **16×16 / 
 | ![Labels off](../revit/SmoothRoute.Addin/Resources/Ribbon/labels-off-32.png) | **Labels OFF** | Slashed eye: labels are currently hidden; click to show them. |
 | ![System family filter](../revit/SmoothRoute.Addin/Resources/Ribbon/system-families-32.png) | **System Families** | Funnel with a list: filter Family + System Type + Size, count, highlight or temporarily isolate matches. |
 
-| ![Split With Gap](../revit/SmoothRoute.Addin/Resources/Ribbon/bom-trim-32.png) | **Split With Gap** | Red gap-center plane and two separated blue pieces with a gray fitting: 1 mm along-run gap, keep BOTH sides of crossing straight native pipe/duct/conduit runs. Native snaps/exact-Level input and a live horizontal line; fittings/accessories stay, no yellow overrides. |
+| ![Split With Gap](../revit/SmoothRoute.Addin/Resources/Ribbon/bom-trim-32.png) | **Split With Gap** | Red finite cutting stroke and two separated blue pieces with a gray fitting: 1 mm along-run gap, keep BOTH sides of crossing straight native pipe/duct/conduit runs. Two-click native-snap input and a live horizontal segment; only visible, in-span centerline crossings qualify; fittings/accessories stay, no yellow overrides. |
 
 The **Labels ON/OFF** button changes its small/large icon, tooltip illustration, text and explanatory tooltip together. The image represents the **current state**; tooltip text explains what clicking will do. The routing-panel visibility checkbox and the alternate 3D Labels menu update the same artwork. Shapes and retained button text distinguish states, not just color.
 

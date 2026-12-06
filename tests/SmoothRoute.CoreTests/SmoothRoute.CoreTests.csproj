@@ -22,6 +22,7 @@
     <Compile Include="../../revit/SmoothRoute.Addin/RouteCommitFeedback.cs" Link="RouteCommitFeedback.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilyInventory.cs" Link="SystemFamilyInventory.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilySize.cs" Link="SystemFamilySize.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/BomCutStroke.cs" Link="BomCutStroke.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimGeometry.cs" Link="BomTrimGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimScope.cs" Link="BomTrimScope.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimState.cs" Link="BomTrimState.cs" />

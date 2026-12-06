@@ -8,28 +8,32 @@ namespace SmoothRoute;
 internal static class BomTrimReader
 {
     private const int MaximumElements = 100000;
-    public static BomTrimSnapshot Read(Document document, BomGapCut cut)
+    public static BomTrimSnapshot Read(Document document, BomCutViewScope scope)
     {
-        cut.Validate();
-        var items = new List<BomTrimItem>(); var kept = 0; var protectedCount = 0; var visited = 0;
+        var items = new List<BomTrimItem>(); var visited = 0;
         var categories = Enum.GetValues<BuiltInCategory>().Where(c => BomTrimScope.Includes(c.ToString())).Distinct().ToList();
-        if (categories.Count == 0) throw new InvalidOperationException("No supported straight-run categories could be resolved; nothing was applied.");
         using var categoryFilter = new ElementMulticategoryFilter(categories);
-        using var collector = new FilteredElementCollector(document);
+        // Never fall back to a whole-document collector: the user's stroke is
+        // finite and only candidates from this active elevation/section qualify.
+        using var collector = new FilteredElementCollector(document, scope.View.Id);
         foreach (var element in collector.WhereElementIsNotElementType().WherePasses(categoryFilter))
         {
-            if (++visited > MaximumElements) throw new InvalidOperationException("Straight-run scan exceeds 100,000 instances. Nothing was applied; a partial plan is not allowed.");
-            if (Protected(element)) { protectedCount++; continue; }
-            var line = (Line)((LocationCurve)element.Location).Curve;
-            var decision = BomGapGeometry.Plan(cut, line.GetEndPoint(0).Z, line.GetEndPoint(1).Z, line.Length, document.Application.ShortCurveTolerance * 1.01);
-            // No outside deletion or keep-side classification: both sides remain.
-            if (decision.Decision == BomGapDecision.Unchanged) { kept++; continue; }
-            var blocked = EditBlock(element);
-            var action = blocked is null && decision.Decision == BomGapDecision.Split ? BomTrimAction.SplitWithGap : BomTrimAction.Review;
-            items.Add(new(element.Id.Value, element.Category!.Name, element.Name, action, blocked ?? decision.Reason,
-                Math.Min(line.GetEndPoint(0).Z, line.GetEndPoint(1).Z), Math.Max(line.GetEndPoint(0).Z, line.GetEndPoint(1).Z)));
+            if (++visited > MaximumElements) throw new InvalidOperationException("Visible straight-run scan exceeds 100,000 instances. No partial cut was applied.");
+            if (Protected(element)) continue;
+            if (Candidate(document, scope, element) is { } candidate) items.Add(candidate);
         }
-        return new(items.OrderBy(i => i.Id).ToArray(), kept, protectedCount);
+        return new(items.OrderBy(i => i.Id).ToArray());
+    }
+    public static BomTrimItem? Candidate(Document document, BomCutViewScope scope, Element element)
+    {
+        if (Protected(element)) return null;
+        var line = (Line)((LocationCurve)element.Location).Curve;
+        if (!scope.Crosses(element, line)) return null;
+        var plan = BomGapGeometry.Plan(scope.Stroke.Gap, line.GetEndPoint(0).Z, line.GetEndPoint(1).Z, line.Length, document.Application.ShortCurveTolerance * 1.01);
+        if (plan.Decision == BomGapDecision.Unchanged) return null;
+        var blocked = EditBlock(element);
+        var action = blocked is null && plan.Decision == BomGapDecision.Split ? BomTrimAction.SplitWithGap : BomTrimAction.Skip;
+        return new(element.Id.Value, element.Category!.Name, element.Name, action, blocked ?? plan.Reason);
     }
     public static bool Protected(Element element) => !IsStraightRun(element);
     public static bool IsStraightRun(Element element) => !element.ViewSpecific && element.Category is { CategoryType: CategoryType.Model } category &&

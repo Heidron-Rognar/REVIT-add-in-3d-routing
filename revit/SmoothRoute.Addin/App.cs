@@ -52,8 +52,8 @@ public sealed class App : IExternalApplication
         var bomTrim = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.FloorBomTrim", "Split With\nGap", typeof(App).Assembly.Location, typeof(BomTrimCommand).FullName!));
         RibbonImages.Apply(bomTrim, RibbonIcon.BomTrim);
-        bomTrim.ToolTip = "Split crossing straight pipes, ducts and conduits with a centered 1 mm gap. Keep BOTH outer pieces.";
-        bomTrim.LongDescription = "Use a separate BOM copy. Snap an edge/point or pick an exact reference Level in elevation/section; draw the live horizontal gap-center line and review. Each supported crossing straight becomes two retained native pieces with 1 mm removed along its centerline, centered at the drawn elevation. No keep-side or outside deletion. Wholly above/below runs, fittings and accessories remain; original outer connections must be preserved. Inner gap ends stay open with no cap/fitting and no yellow recoloring. Includes hidden crossing straights across the project; line span is not a fence. Unsafe runs are individually rolled back/skipped. One Undo reverses successful splits.";
+        bomTrim.ToolTip = "Draw a finite horizontal line across visible straight pipes, ducts and conduits. Second click splits with a 1 mm gap; both pieces stay.";
+        bomTrim.LongDescription = "Use a project copy. Open a vertical elevation/section, pick the cutting line's start with native snaps, extend the live red horizontal segment, then click its end to cut. Only active-view visible straight native pipe/duct/conduit centerlines crossing that finite segment qualify. Hidden, cropped, beyond-depth and out-of-span crossings stay untouched. Both pieces remain with a centered 1 mm along-run gap and open inner ends; original outer connections and fittings/accessories must stay. No floor-side deletion, whole-project plane, review dialog, cap or recoloring. Unsafe runs roll back individually and report skips. Successful cuts return directly to the model with both pieces selected; one Undo reverses the stroke.";
         RouteAnnotationDisplay.Start(application, labelsToggle);
         return Result.Succeeded;
     }
