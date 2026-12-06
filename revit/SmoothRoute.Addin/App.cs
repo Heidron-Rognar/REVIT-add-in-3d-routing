@@ -49,6 +49,11 @@ public sealed class App : IExternalApplication
         RibbonImages.Apply(systemFamilies, RibbonIcon.SystemFamilies);
         systemFamilies.ToolTip = "Filter Family + System Type + Size across the project, count matches, then highlight or temporarily isolate in 3D.";
         systemFamilies.LongDescription = "Open an orthographic 3D view, choose a native piping/HVAC System Type, then filter by Family + Size and check type/size rows. Type filtering includes separate systems and disconnected native assignments, not just one connected network. Connected-system-only picking remains an explicit alternative. Highlight uses native selection; isolation is temporary and resettable. No Mark edits, renumbering or permanent graphics overrides. Linked models, electrical circuits and conduit networks are not included.";
+        var bomTrim = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.FloorBomTrim", "Floor BOM\nTrim", typeof(App).Assembly.Location, typeof(BomTrimCommand).FullName!));
+        RibbonImages.Apply(bomTrim, RibbonIcon.BomTrim);
+        bomTrim.ToolTip = "Draw a floor cut in elevation/section; keep one side for a BOM copy. Unsupported objects stay yellow.";
+        bomTrim.LongDescription = "DESTRUCTIVE whole-project operation: includes hidden geometry. Use only a separate BOM project copy. Draw a horizontal cut line in a straight elevation/section view, choose above/below to keep and review before Apply. Native straight pipes/ducts can be split; wholly outside model elements can be deleted only when dependency checks allow it. Other affected objects remain intact with yellow overrides in the active view where possible, and are listed for manual review. Grids, levels, bubbles and annotations are protected. No universal architectural/structural solid trimming or linked-model editing. One Undo reverses the cut and yellow overrides.";
         RouteAnnotationDisplay.Start(application, labelsToggle);
         return Result.Succeeded;
     }

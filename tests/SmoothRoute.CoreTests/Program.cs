@@ -931,4 +931,73 @@ Check("missing or invalid size remains explicitly Not available rather than gues
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
 });
+Check("BOM horizontal cut keeps the chosen half-space and conservatively classifies touching bounds", () =>
+{
+    var above = new BomTrimCut(3000, BomTrimSide.Above);
+    var below = new BomTrimCut(3000, BomTrimSide.Below);
+    Assert(above.Classify(3100, 5000, 1) == BomTrimRegion.Keep);
+    Assert(above.Classify(0, 2998, 1) == BomTrimRegion.Outside);
+    Assert(above.Classify(0, 4000, 1) == BomTrimRegion.Crossing);
+    Assert(below.Classify(3100, 5000, 1) == BomTrimRegion.Outside);
+    Assert(below.Classify(0, 2998, 1) == BomTrimRegion.Keep);
+    Assert(below.Classify(0, 4000, 1) == BomTrimRegion.Crossing);
+    Assert(above.Classify(3000, 3000, 1) == BomTrimRegion.Keep);
+    Assert(below.Classify(3000, 3000, 1) == BomTrimRegion.Keep);
+    Assert(above.Classify(2999.5, 3200, 1) == BomTrimRegion.Keep);
+    Assert(above.Classify(0, 2999.5, 1) == BomTrimRegion.Crossing);
+});
+Check("BOM split fractions preserve true run length for both orientations and keep sides", () =>
+{
+    foreach (var side in new[] { BomTrimSide.Above, BomTrimSide.Below })
+    {
+        var cut = new BomTrimCut(3, side);
+        Assert(cut.TrySplit(0, 10, 20, 0.1, out var t, out var keepStart));
+        Assert(Math.Abs(t - 0.3) < 1e-12 && keepStart == (side == BomTrimSide.Below));
+        Assert(cut.TrySplit(10, 0, 20, 0.1, out t, out keepStart));
+        Assert(Math.Abs(t - 0.7) < 1e-12 && keepStart == (side == BomTrimSide.Above));
+    }
+    var negative = new BomTrimCut(-3, BomTrimSide.Above);
+    Assert(negative.TrySplit(-10, 0, 10, 0.1, out var nt, out _) && Math.Abs(nt - 0.7) < 1e-12);
+});
+Check("BOM split rejects noncrossing, horizontal, endpoint and short fragments", () =>
+{
+    var cut = new BomTrimCut(3, BomTrimSide.Above);
+    Assert(!cut.TrySplit(4, 10, 20, 0.1, out _, out _));
+    Assert(!cut.TrySplit(3, 3, 20, 0.1, out _, out _));
+    Assert(!cut.TrySplit(3, 10, 20, 0.1, out _, out _));
+    Assert(!cut.TrySplit(0, 3, 20, 0.1, out _, out _));
+    Assert(!cut.TrySplit(2.999, 10, 20, 0.1, out _, out _));
+    Assert(!cut.TrySplit(0, 10, 0, 0.1, out _, out _));
+    Assert(!cut.TrySplit(double.NaN, 10, 20, 0.1, out _, out _));
+    Assert(!cut.TrySplit(0, 10, double.PositiveInfinity, 0.1, out _, out _));
+});
+Check("BOM cut rejects invalid coordinates and tolerance rather than partial classification", () =>
+{
+    var cut = new BomTrimCut(3, BomTrimSide.Above);
+    Reject(() => cut.Classify(10, 0, 1));
+    Reject(() => cut.Classify(0, double.NaN, 1));
+    Reject(() => cut.Classify(0, 10, -1));
+    Reject(() => cut.Classify(0, 10, double.NaN));
+    Reject(() => new BomTrimCut(double.NaN, BomTrimSide.Above).Validate());
+    Reject(() => new BomTrimCut(0, (BomTrimSide)99).Validate());
+});
+Check("BOM deletion closure never accepts protected or unknown dependent IDs", () =>
+{
+    var outside = new long[] { 1, 2 };
+    Assert(BomTrimSafety.AllowsDeletion(new long[] { 1 }, outside));
+    Assert(BomTrimSafety.AllowsDeletion(new long[] { 1, 2 }, outside));
+    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 1, 99 }, outside));
+    Assert(!BomTrimSafety.AllowsDeletion(Array.Empty<long>(), outside));
+    Assert(BomTrimSafety.AllowsDeletion(new long[] { 3 }, outside, 3));
+    Assert(BomTrimSafety.AllowsDeletion(new long[] { 3, 1 }, outside, 3));
+    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 3, 99 }, outside, 3));
+    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 1 }, new long[] { 2 })); // failed deletion removed from approved set
+});
+Check("two BOM cuts retain only a floor band without changing the original coordinates", () =>
+{
+    var bottom = new BomTrimCut(3, BomTrimSide.Above);
+    var top = new BomTrimCut(6, BomTrimSide.Below);
+    foreach (var z in new[] { -10d, 0d, 2d, 3d, 4d, 5d, 6d, 7d, 10d })
+        Assert((bottom.Classify(z, z, 0) == BomTrimRegion.Keep && top.Classify(z, z, 0) == BomTrimRegion.Keep) == (z >= 3 && z <= 6));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");
