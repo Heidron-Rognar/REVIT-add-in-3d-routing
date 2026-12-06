@@ -40,7 +40,7 @@ The experimental **3D Extend** command adds in-view routing for an existing pipe
 1. Open an **orthographic 3D view**, then choose **Add-Ins → SmoothRoute → 3D Extend** and select the source pipe near its open end.
 2. Move/click over the real model. DirectContext3D displays a pipe-sized wireframe and the active working-plane grid; **Tab** switches XY/XZ/YZ through the last clicked point.
 3. Press **Enter** to review clicked points, then **Create real pipes…** and confirm. Cancel removes temporary graphics without a model transaction.
-4. Use **Pause to orbit / use Revit**, navigate normally, then resume from the small palette. The input layer captures model-area clicks/keys while drawing, so continuous orbit during capture is not implemented.
+4. Use the side-by-side **Lock mode / Free movement** buttons: Lock mode captures route clicks and Tab; Free movement releases the view for native orbit, pan and zoom while the clicked draft stays visible. Choose Lock mode again to place more points. These camera/input modes do not change Ortho or direction locks. Simultaneous point placement and native navigation are not implemented.
 
 This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain available as fallbacks. Initial scope is open-end **pipe** extension in orthographic views, not standalone/duct viewport routing or a full Plant 3D replacement. New viewport code and Windows/Revit behavior are **not yet host-verified**. [Update instructions, limitations and mandatory smoke tests](docs/revit-viewport.md).
 

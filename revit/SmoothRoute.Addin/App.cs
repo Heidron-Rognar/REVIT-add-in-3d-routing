@@ -27,7 +27,7 @@ public sealed class App : IExternalApplication
         viewport.ToolTip = "Preview an extension and working plane directly in an orthographic Revit 3D view.";
         viewport.LongDescription = "Select an open pipe end in a 3D view. Click route points over your model; Tab switches planes. " +
             "DirectContext3D draws the draft and active plane without creating model elements. " +
-            "Enter reviews, Create confirms. Pause to orbit/zoom in Revit, then resume. Original commands remain available as fallbacks.";
+            "Enter reviews, Create confirms. Switch between Lock mode for route points and Free movement for native orbit/pan/zoom. Original commands remain available as fallbacks.";
         return Result.Succeeded;
     }
 

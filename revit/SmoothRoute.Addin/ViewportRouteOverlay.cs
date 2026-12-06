@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, Letter, ClearPrefix, Undo, Review, Draw, ToggleOrtho, Snap, Create, Pause, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, Letter, ClearPrefix, Undo, Review, Draw, ToggleOrtho, Snap, Create, FreeMovement, LockMode, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0);
 
@@ -23,7 +23,7 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly Action<ViewportRequest> _request;
     private bool _drawing = true;
     private bool _allowClose;
-    private bool _autoPause;
+    private bool _autoFreeMovement;
     private ScreenBounds _bounds;
     public event Action<ScreenPosition?>? PointerChanged;
 
@@ -41,6 +41,9 @@ internal sealed class ViewportRouteOverlay : Window
             Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         root.Children.Add(border);
         panel.Children.Add(new TextBlock { Text = "SMOOTHROUTE · 3D EXTEND", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        panel.Children.Add(ViewportModeSwitch.Build(false, () => { }, () => Send(new(ViewportOperation.FreeMovement))));
+        panel.Children.Add(new TextBlock { Text = "Lock mode captures route clicks. Free movement releases the view for native orbit, pan and zoom.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);
         panel.Children.Add(new TextBlock { Text = "Click in the model area to add a point. Tab changes the plane through the last point. Enter reviews; Esc cancels. Backspace removes a point.", TextWrapping = TextWrapping.Wrap });
         var controls = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) }; panel.Children.Add(controls);
@@ -69,7 +72,6 @@ internal sealed class ViewportRouteOverlay : Window
         _review = Button("Review clicked route · Enter", () => Send(new(_drawing ? ViewportOperation.Review : ViewportOperation.Draw)));
         panel.Children.Add(_review);
         _create = Button("Create real pipes…", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
-        panel.Children.Add(Button("Pause to orbit / use Revit", () => Send(new(ViewportOperation.Pause))));
         panel.Children.Add(Button("Cancel entire draft · Esc", () => Send(new(ViewportOperation.Cancel))));
         panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Red: invalid\nBlue/violet: active plane axes. Wireframes are schematic; no clash or fitting-clearance checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
         _input.MouseMove += (_, e) =>
@@ -105,8 +107,8 @@ internal sealed class ViewportRouteOverlay : Window
         };
         Deactivated += (_, _) =>
         {
-            if (!_autoPause || _allowClose) return;
-            HideForApi(); _request(new(ViewportOperation.Pause));
+            if (!_autoFreeMovement || _allowClose) return;
+            HideForApi(); _request(new(ViewportOperation.FreeMovement));
         };
         Closing += (_, e) => { if (!_allowClose) { e.Cancel = true; _request(new(ViewportOperation.Cancel)); } };
         SourceInitialized += (_, _) => Place(_bounds);
@@ -119,8 +121,10 @@ internal sealed class ViewportRouteOverlay : Window
     }
     private void Send(ViewportRequest request)
     {
+        // Release only our WPF capture surface immediately. Revit/API state changes stay queued.
+        if (request.Operation == ViewportOperation.FreeMovement) HideForApi();
         _request(request with { TimeMs = request.TimeMs == 0 ? Environment.TickCount64 : request.TimeMs });
-        if (request.Operation is not (ViewportOperation.Pause or ViewportOperation.Cancel or ViewportOperation.Create)) _input.Focus();
+        if (request.Operation is not (ViewportOperation.FreeMovement or ViewportOperation.Cancel or ViewportOperation.Create)) _input.Focus();
     }
     public void Place(ScreenBounds bounds)
     {
@@ -132,9 +136,9 @@ internal sealed class ViewportRouteOverlay : Window
     }
     public void ShowDrawing(ScreenBounds bounds)
     {
-        _autoPause = false; Place(bounds); Show(); Place(bounds); Activate(); _input.Focus(); _autoPause = true;
+        _autoFreeMovement = false; Place(bounds); Show(); Place(bounds); Activate(); _input.Focus(); _autoFreeMovement = true;
     }
-    public void HideForApi() { _autoPause = false; Hide(); }
+    public void HideForApi() { _autoFreeMovement = false; Hide(); }
     public void UpdateHud(string heading, string status, string coordinates, bool drawing, int pointCount)
     {
         _plane.Text = heading; _status.Text = status; _coordinates.Text = coordinates;
@@ -142,24 +146,49 @@ internal sealed class ViewportRouteOverlay : Window
         _review.Content = drawing ? "Review clicked route · Enter" : "Continue drawing";
         _create.IsEnabled = !drawing && pointCount >= 2;
     }
-    public void CloseFromApi() { _allowClose = true; _autoPause = false; Close(); }
+    public void CloseFromApi() { _allowClose = true; _autoFreeMovement = false; Close(); }
 }
 
-internal sealed class ViewportPauseWindow : Window
+// Both surfaces expose the same side-by-side choice. Disabled = currently selected mode.
+// This switch controls CAMERA/input capture only, never Ortho, compass locks or route points.
+internal static class ViewportModeSwitch
+{
+    public static Grid Build(bool freeMovement, Action lockMode, Action moveFreely)
+    {
+        var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        row.ColumnDefinitions.Add(new ColumnDefinition()); row.ColumnDefinitions.Add(new ColumnDefinition());
+        Add("Lock mode", !freeMovement, 0, lockMode, "Capture route clicks and Tab plane shortcuts. Camera navigation is locked.");
+        Add("Free movement", freeMovement, 1, moveFreely, "Use native Revit orbit, pan and zoom. Route placement is suspended.");
+        return row;
+
+        void Add(string label, bool selected, int column, Action choose, string tooltip)
+        {
+            var button = new Button { Content = label, IsEnabled = !selected,
+                FontWeight = selected ? FontWeights.Bold : FontWeights.Normal,
+                Padding = new Thickness(6, 9, 6, 9), Margin = new Thickness(2),
+                ToolTip = (selected ? "Current mode. " : "") + tooltip };
+            button.Click += (_, _) => choose();
+            Grid.SetColumn(button, column); row.Children.Add(button);
+        }
+    }
+}
+
+internal sealed class ViewportFreeMovementWindow : Window
 {
     private bool _allowClose;
-    public ViewportPauseWindow(Action<ViewportRequest> request)
+    public ViewportFreeMovementWindow(Action<ViewportRequest> request)
     {
-        Title = "SmoothRoute — preview paused"; Width = 350; SizeToContent = SizeToContent.Height;
+        Title = "SmoothRoute — Free movement"; Width = 350; SizeToContent = SizeToContent.Height;
         ResizeMode = ResizeMode.NoResize; WindowStyle = WindowStyle.ToolWindow; ShowInTaskbar = false;
+        // Do not take keyboard focus away from Revit when the routing layer deactivates.
+        ShowActivated = false;
         var panel = new StackPanel { Margin = new Thickness(14) }; Content = panel;
-        panel.Children.Add(new TextBlock { Text = "Draft stays visible in this 3D view. Orbit, pan or zoom in Revit, then resume. Changing the active view/document cancels this session.", TextWrapping = TextWrapping.Wrap });
-        foreach (var pair in new[] { ("Resume drawing / review", ViewportOperation.Resume), ("Cancel draft", ViewportOperation.Cancel) })
-        {
-            var operation = pair.Item2;
-            var button = new Button { Content = pair.Item1, Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(8) };
-            button.Click += (_, _) => request(new(operation)); panel.Children.Add(button);
-        }
+        panel.Children.Add(ViewportModeSwitch.Build(true, () => request(new(ViewportOperation.LockMode)), () => { }));
+        panel.Children.Add(new TextBlock { Text = "FREE MOVEMENT · No route points are placed", FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 8) });
+        panel.Children.Add(new TextBlock { Text = "Use Revit's normal navigation in the model area: middle-drag to pan, Shift + middle-drag to orbit, and wheel to zoom (subject to your Revit settings). The accepted draft and working plane stay visible. Choose Lock mode to continue drawing or review.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Mode changes keep clicked points, snap, Ortho and direction locks. Changing the active view/document cancels this session. Esc in Revit remains a native Revit shortcut; use Cancel draft here to end routing.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
+        var cancel = new Button { Content = "Cancel draft", Margin = new Thickness(0, 10, 0, 0), Padding = new Thickness(8) };
+        cancel.Click += (_, _) => request(new(ViewportOperation.Cancel)); panel.Children.Add(cancel);
         Closing += (_, e) => { if (!_allowClose) { e.Cancel = true; request(new(ViewportOperation.Cancel)); } };
     }
     public void CloseFromApi() { _allowClose = true; Close(); }

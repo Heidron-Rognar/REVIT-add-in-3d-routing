@@ -42,7 +42,7 @@ public static class ViewportGeometry
             var normal = Basis(3 - u - v);
             var denominator = Dot(viewDirection, normal);
             if (Math.Abs(denominator) < 0.06)
-            { reason = "The working plane is edge-on. Pause, orbit to an isometric view, then resume."; return false; }
+            { reason = "The working plane is edge-on. Choose Free movement, orbit to an isometric view, then choose Lock mode."; return false; }
             var span = Subtract(upperRight, lowerLeft);
             var x = (cursor.X - bounds.Left) / (bounds.Right - bounds.Left);
             var y = 1 - (cursor.Y - bounds.Top) / (bounds.Bottom - bounds.Top);

@@ -19,7 +19,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
     private readonly ViewportRouteOverlay _overlay;
-    private readonly ViewportPauseWindow _pauseWindow;
+    private readonly ViewportFreeMovementWindow _freeMovementWindow;
     private readonly Queue<ViewportRequest> _requests = new();
     private readonly ExternalEvent _event;
     private readonly DispatcherTimer _timer;
@@ -27,7 +27,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RoutePoint? _lastCandidate;
     private bool _lastCandidateValid;
     private bool _dirty = true;
-    private bool _paused;
+    private bool _freeMovement;
     private bool _drawing = true;
     private bool _stopped;
     private bool _executing;
@@ -44,9 +44,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _draft = new ViewportRouteDraft(Mm(source.Origin), Direction(source.OutwardDirection), minimum);
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue); _overlay.PointerChanged += PointerChanged;
-        _pauseWindow = new ViewportPauseWindow(Enqueue);
+        _freeMovementWindow = new ViewportFreeMovementWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
-        _ = new WindowInteropHelper(_pauseWindow) { Owner = application.MainWindowHandle };
+        _ = new WindowInteropHelper(_freeMovementWindow) { Owner = application.MainWindowHandle };
         _event = ExternalEvent.Create(this);
         _timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(50) };
         _timer.Tick += Tick;
@@ -70,7 +70,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     public void ResumeInApi(UIApplication application)
     {
-        Enqueue(new ViewportRequest(ViewportOperation.Resume)); Execute(application);
+        Enqueue(new ViewportRequest(ViewportOperation.LockMode)); Execute(application);
     }
     public string GetName() => "SmoothRoute 3D viewport route preview and commit";
 
@@ -96,18 +96,20 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         try
         {
             _lastCheck = Environment.TickCount64;
+            // Cancellation must still work when the view is minimized/has no drawable rectangle.
+            if (_requests.Any(request => request.Operation == ViewportOperation.Cancel)) { StopInApi(); return; }
             var uiDocument = application.ActiveUIDocument;
             if (!_document.IsValidObject || uiDocument is null || !uiDocument.Document.Equals(_document) ||
                 uiDocument.ActiveView.Id != _viewId || uiDocument.ActiveView is not View3D { IsPerspective: false } view)
             { StopInApi(); return; }
             if (_document.IsReadOnly || _document.IsModifiable)
                 throw new InvalidOperationException("The project is read-only or another model edit is active. The 3D draft was cancelled.");
-            _source.ResolveFreeEnd(_document); // A paused session must never attach to a changed/occupied source.
+            _source.ResolveFreeEnd(_document); // Free movement must never allow attachment to a changed/occupied source.
             var uiView = uiDocument.GetOpenUIViews().FirstOrDefault(v => v.ViewId == _viewId)
                 ?? throw new InvalidOperationException("The source 3D view is no longer open.");
             var rectangle = uiView.GetWindowRectangle();
             var bounds = new ScreenBounds(rectangle.Left, rectangle.Top, rectangle.Right, rectangle.Bottom);
-            if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top) { Pause(); return; }
+            if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top) { EnterFreeMovement(); return; }
             var corners = uiView.GetZoomCorners();
             bool Project(ScreenPosition screen, out RoutePoint candidate, out string reason)
             {
@@ -121,13 +123,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             {
                 var request = _requests.Dequeue();
                 if (request.Operation == ViewportOperation.Cancel) { StopInApi(); return; }
-                if (request.Operation == ViewportOperation.Pause) { Pause(); continue; }
-                if (request.Operation == ViewportOperation.Resume)
+                if (request.Operation == ViewportOperation.FreeMovement) { EnterFreeMovement(); continue; }
+                if (request.Operation == ViewportOperation.LockMode)
                 {
-                    _paused = false; _pauseWindow.Hide(); _pointer = null; redraw = true;
+                    _freeMovement = false; _freeMovementWindow.Hide(); _pointer = null; redraw = true;
                     _overlay.ShowDrawing(bounds); continue;
                 }
-                if (_paused) continue;
+                if (_freeMovement) continue;
                 if (request.Operation is not (ViewportOperation.Cycle or ViewportOperation.Letter)) _draft.Compass.CancelPrefix();
                 switch (request.Operation)
                 {
@@ -174,7 +176,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _overlay.ShowDrawing(bounds); redraw = true; break;
                 }
             }
-            if (_stopped || _paused) return;
+            if (_stopped || _freeMovement) return;
             if (!_overlay.IsVisible) _overlay.ShowDrawing(bounds);
             else _overlay.Place(bounds);
             RoutePoint? cursor = null;
@@ -217,15 +219,16 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         finally { _executing = false; }
     }
 
-    private void Pause()
+    private void EnterFreeMovement()
     {
-        _paused = true; _pointer = null; _lastCandidate = null; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
+        _freeMovement = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
         _server.Update(ViewportGeometry.BuildPreview(_draft.Points, null, false, _draft.Compass.Plane, _source.DiameterMm, Math.Max(_draft.SnapMm, 500)));
         _application.ActiveUIDocument?.RefreshActiveView();
-        if (!_pauseWindow.IsVisible)
+        if (!_freeMovementWindow.IsVisible)
         {
-            _pauseWindow.Left = _overlay.Left + 20; _pauseWindow.Top = _overlay.Top + 20;
-            _pauseWindow.Show();
+            _freeMovementWindow.Left = _overlay.Left + Math.Max(0, _overlay.Width - _freeMovementWindow.Width - 12);
+            _freeMovementWindow.Top = _overlay.Top + 12;
+            _freeMovementWindow.Show();
         }
     }
     private void ViewActivated(object? sender, ViewActivatedEventArgs e)
@@ -245,7 +248,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _application.Application.DocumentClosing -= DocumentClosing;
         _overlay.PointerChanged -= PointerChanged;
         try { _server.Dispose(); } catch (Exception ex) { Trace.TraceError("SmoothRoute preview cleanup: " + ex); }
-        _overlay.CloseFromApi(); _pauseWindow.CloseFromApi();
+        _overlay.CloseFromApi(); _freeMovementWindow.CloseFromApi();
         // ExternalEvent lifetime is independent of document transactions. Defer if inside its callback.
         if (_executing) _overlay.Dispatcher.BeginInvoke(new Action(() => _event.Dispose()));
         else _event.Dispose();
