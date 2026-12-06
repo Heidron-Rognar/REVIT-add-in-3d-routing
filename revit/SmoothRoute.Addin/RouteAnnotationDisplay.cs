@@ -39,6 +39,7 @@ internal static class RouteAnnotationDisplay
     private static void UpdateToggleButton()
     {
         if(_toggleButton is null)return;
+        RibbonImages.Apply(_toggleButton, Visible ? RibbonIcon.LabelsOn : RibbonIcon.LabelsOff);
         _toggleButton.ItemText=Visible?"Labels\nON":"Labels\nOFF";
         _toggleButton.ToolTip=Visible?"3D labels are ON. Click to hide all live and saved labels without deleting them.":
             "3D labels are OFF. Click to show saved labels and any enabled live routing measurements.";

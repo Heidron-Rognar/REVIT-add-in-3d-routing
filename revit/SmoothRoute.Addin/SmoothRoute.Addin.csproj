@@ -20,6 +20,12 @@
       <Private>false</Private>
     </Reference>
   </ItemGroup>
+  <ItemGroup>
+    <None Remove="Resources/Ribbon/*.png" />
+    <EmbeddedResource Include="Resources/Ribbon/*.png">
+      <LogicalName>SmoothRoute.Ribbon.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
   <Target Name="CheckRevitSdk" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(RevitInstallDir)\RevitAPI.dll') Or !Exists('$(RevitInstallDir)\RevitAPIUI.dll')"
            Text="Revit 2026 API assemblies not found. Install Revit 2026 or pass -p:RevitInstallDir=&quot;C:\path\to\Revit 2026&quot;." />
