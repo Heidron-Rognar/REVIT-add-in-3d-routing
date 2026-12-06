@@ -35,7 +35,7 @@ public sealed class App : IExternalApplication
         var labels = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.3DLabels", "3D\nLabels", typeof(App).Assembly.Location, typeof(RouteAnnotationCommand).FullName!));
         labels.ToolTip = "Add/remove saved element-linked measurements on straight pipes, ducts and conduits, or show/hide them.";
-        labels.LongDescription = "Custom screen-facing labels in orthographic 3D views. Length, level-relative centerline elevation and size follow their owning elements. Not native Revit dimensions/tags, and not a sheet/export workflow. During 3D Routing use Live dimensions and Keep labels after Create.";
+        labels.LongDescription = "Custom screen-facing labels in orthographic 3D views. A solid nearby dimension line and length-only text follow their owning elements, without a leader. Not native Revit dimensions/tags, and not a sheet/export workflow. During 3D Routing use Live dimensions and Keep labels after Create.";
         RouteAnnotationDisplay.Start(application);
         return Result.Succeeded;
     }

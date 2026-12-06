@@ -669,58 +669,59 @@ Check("broken-line guides have real gaps, finite segments and bounded drawing co
     Reject(() => NearbySnapGeometry.Dashed(start, end, 0, PreviewInk.Nearby));
     Reject(() => NearbySnapGeometry.Dashed(start, end with { Z = double.NaN }, 100, PreviewInk.Nearby));
 });
-Check("3D label values use actual 3D length, level-relative CL and invariant units", () =>
+Check("3D labels show only actual 3D length in invariant millimetres", () =>
 {
     var previous = CultureInfo.CurrentCulture;
     try
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
-        var label = new AnnotationMeasure(new(0, 0, 1200), new(300, 400, 1200), 1000, "DIA 25 MM", "PIPE #1", 12.5);
+        var label = new AnnotationMeasure(new(0, 0, 1200), new(300, 400, 1200), 12.5);
         Assert(label.Anchor == new RoutePoint(150, 200, 1200));
-        Assert(label.Text.Contains("L 500 MM") && label.Text.Contains("CL +200 MM (LEVEL)") && label.Text.Contains("DIA 25 MM"));
+        Assert(label.Text == "500 MM" && !label.Text.Contains('\n'));
         var slope = label with { End = new(300, 0, 1600) };
-        Assert(slope.Text.Contains("L 500 MM") && slope.Text.Contains("+200/+600 MM (LEVEL)"));
-        Assert((label with { End = new(500.5, 0, 1200) }).Text.Contains("500.5"));
+        Assert(slope.Text == "500 MM");
+        Assert((label with { End = new(500.5, 0, 1200) }).Text == "500.5 MM");
     }
     finally { CultureInfo.CurrentCulture = previous; }
 });
-Check("3D labels retain element anchors while strokes face an orbiting camera", () =>
+Check("3D length labels keep a solid element-parallel baseline and camera-facing text without leaders", () =>
 {
-    var label = new AnnotationMeasure(new(0, 0, 0), new(100, 0, 0), 0, "DIA 25 MM", "PIPE #1", 12.5);
+    var label = new AnnotationMeasure(new(0, 0, 0), new(100, 0, 0), 12.5);
     var front = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
     var orbit = front with { Eye = new(1000, 0, 0), Right = new(0, 1, 0), Up = new(0, 0, 1) };
     var a = AnnotationGeometry.Build(new[] { label }, front);
     var b = AnnotationGeometry.Build(new[] { label }, orbit);
-    Assert(a.Count > 6 && b.Count > 6 && a[0].A == label.Start && a[1].A == label.End);
-    Assert(b[0].A == label.Start && b[1].A == label.End);
-    // These two frames legitimately share a world-Y dimension offset: front uses
-    // screen-up, while the end-on fallback uses screen-right. It is the text's
-    // camera plane, not a necessarily different extension endpoint, that must rotate.
-    Assert(a[0].B == b[0].B);
-    Assert(a[6].A != b[6].A); // first glyph follows the changed camera basis
+    Assert(a.Count > 1 && b.Count == a.Count);
+    // One complete baseline, offset only by pipe radius + six screen pixels.
+    Assert(a[0].A == new RoutePoint(0, 18.5, 0) && a[0].B == new RoutePoint(100, 18.5, 0));
+    Assert(ViewportGeometry.Subtract(a[0].B, a[0].A) == ViewportGeometry.Subtract(label.End, label.Start));
+    Assert(a[0] == b[0]); // front normal and end-on fallback can both be world Y
+    Assert(a[1].A != b[1].A); // text, unlike that coincident baseline, rotates
     var side = front with { Eye = new(0, 1000, 0), Up = new(0, 0, 1) };
     var c = AnnotationGeometry.Build(new[] { label }, side);
-    Assert(c.Count > 6 && c[0].A == label.Start && c[1].A == label.End);
-    Assert(c[0].B != a[0].B); // this frame really does rotate the offset into world Z
-    Assert(c.Skip(6).All(l => Math.Abs(l.A.Y - l.B.Y) < 1e-8));
-    Assert(a.Skip(6).All(l => Math.Abs(l.A.Z - l.B.Z) < 1e-8));
-    Assert(b.Skip(6).All(l => Math.Abs(l.A.X - l.B.X) < 1e-8));
+    Assert(c[0].A == new RoutePoint(0, 0, 18.5) && c[0].B == new RoutePoint(100, 0, 18.5));
+    Assert(a.Skip(1).All(l => l.A.Z == label.Anchor.Z && l.B.Z == label.Anchor.Z));
+    Assert(b.Skip(1).All(l => l.A.X == label.Anchor.X && l.B.X == label.Anchor.X));
+    Assert(c.Skip(1).All(l => l.A.Y == label.Anchor.Y && l.B.Y == label.Anchor.Y));
+    // Continuous vector font: 1=3, each 0=4, each M=4 strokes. Nothing extra:
+    // one baseline + the glyph strokes for "100 MM"; no leaders/extensions/ticks.
+    Assert(a.Count == 1 + 3 + 4 + 4 + 4 + 4);
     Assert(a.All(l => l.Ink == PreviewInk.Dimension));
     Assert(AnnotationGeometry.Build(new[] { label with { Draft = true } }, front).All(l => l.Ink == PreviewInk.DimensionDraft));
 });
 Check("3D label text keeps its screen size when zooming", () =>
 {
-    var label = new AnnotationMeasure(new(-100, 0, 0), new(100, 0, 0), 0, "DIA 25 MM", "PIPE #1", 12.5);
+    var label = new AnnotationMeasure(new(-100, 0, 0), new(100, 0, 0), 12.5);
     var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
     var a = AnnotationGeometry.Build(new[] { label }, camera);
     var b = AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = 2, WidthMm = 4000, HeightMm = 4000 });
-    Assert(a.Count == b.Count && a.Count > 6);
-    for (var i = 6; i < a.Count; i++)
+    Assert(a.Count == b.Count && a.Count > 1);
+    for (var i = 1; i < a.Count; i++)
         Assert(Math.Abs(RouteGeometry.Distance(a[i].A, a[i].B) * 2 - RouteGeometry.Distance(b[i].A, b[i].B)) < 1e-7);
 });
 Check("3D label projection honors camera offsets and rejects invalid frames", () =>
 {
-    var label = new AnnotationMeasure(new(9900, 0, 0), new(10100, 0, 0), 0, "DIA 25 MM", "PIPE #1", 12.5);
+    var label = new AnnotationMeasure(new(9900, 0, 0), new(10100, 0, 0), 12.5);
     var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
     Assert(AnnotationGeometry.Build(new[] { label }, camera).Count == 0);
     Assert(AnnotationGeometry.Build(new[] { label }, camera with { OffsetXmm = 10000 }).Count > 0);
@@ -729,10 +730,11 @@ Check("3D label projection honors camera offsets and rejects invalid frames", ()
 });
 Check("3D annotation geometry is finite and bounded for crowded views and end-on legs", () =>
 {
-    var label = new AnnotationMeasure(new(0, 0, -50), new(0, 0, 50), 0, "RECT 200 X 100 MM", "DUCT #1", 112);
+    var label = new AnnotationMeasure(new(0, 0, -50), new(0, 0, 50), 112);
     var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
     var lines = AnnotationGeometry.Build(Enumerable.Repeat(label, 1000).ToArray(), camera);
     Assert(lines.Count > 0 && lines.Count <= AnnotationGeometry.MaximumLines);
+    Assert(lines.Count == AnnotationGeometry.Build(new[] { label }, camera).Count * AnnotationGeometry.MaximumVisible);
     Assert(lines.All(l => double.IsFinite(l.A.X + l.A.Y + l.A.Z + l.B.X + l.B.Y + l.B.Z)));
     Assert(AnnotationGeometry.Build(new[] { label with { EnvelopeRadiusMm = double.NaN } }, camera).Count == 0);
 });

@@ -19,7 +19,7 @@ public sealed class RouteAnnotationCommand : IExternalCommand
             var dialog=new TaskDialog(title)
             {
                 MainInstruction="Element-linked 3D measurements",
-                MainContent="Screen-facing custom add-in display in orthographic 3D views, not native Revit dimensions or tags. Length, level-relative centerline elevation, and size are read from each straight pipe, duct or conduit. Save the project to retain membership. At most 24 near-screen labels / 8,000 strokes display at once, from a bounded 512-owner snapshot. Not intended for sheets or export. " +
+                MainContent="Screen-facing custom add-in display in orthographic 3D views, not native Revit dimensions or tags. Length-only text and a solid nearby line follow each straight pipe, duct or conduit; no leader, elevation or size block. Save the project to retain membership. At most 24 near-screen labels / 8,000 strokes display at once, from a bounded 512-owner snapshot. Not intended for sheets or export. " +
                     (RouteAnnotationDisplay.LastError is { } error?"\nLast display error: "+error:""),
                 CommonButtons=TaskDialogCommonButtons.Cancel
             };

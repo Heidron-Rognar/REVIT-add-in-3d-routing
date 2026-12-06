@@ -1,15 +1,10 @@
 namespace SmoothRoute;
 
-// All coordinates and dimensions are mm. These are display snapshots, never stored values.
-public sealed record AnnotationMeasure(RoutePoint Start, RoutePoint End, double LevelElevationMm,
-    string Size, string Name, double EnvelopeRadiusMm, bool Draft = false)
+// All coordinates and dimensions are mm. Only element membership is persisted.
+public sealed record AnnotationMeasure(RoutePoint Start, RoutePoint End, double EnvelopeRadiusMm, bool Draft = false)
 {
     public RoutePoint Anchor => ViewportGeometry.Scale(ViewportGeometry.Add(Start, End), 0.5);
-    public string Text => (string.IsNullOrEmpty(Name) ? "" : Name + "\n") +
-        FormattableString.Invariant($"L {RouteGeometry.Distance(Start, End):0.#} MM\n") +
-        (Math.Abs(Start.Z - End.Z) < 0.1
-            ? FormattableString.Invariant($"CL {Start.Z - LevelElevationMm:+0.#;-0.#;0} MM (LEVEL)\n")
-            : FormattableString.Invariant($"CL {Start.Z - LevelElevationMm:+0.#;-0.#;0}/{End.Z - LevelElevationMm:+0.#;-0.#;0} MM (LEVEL)\n")) + Size;
+    public string Text => FormattableString.Invariant($"{RouteGeometry.Distance(Start, End):0.#} MM");
 }
 
 public readonly record struct AnnotationCamera(RoutePoint Eye, RoutePoint Right, RoutePoint Up,
@@ -19,39 +14,34 @@ public static class AnnotationGeometry
 {
     public const int MaximumVisible = 24;
     public const int MaximumLines = 8000;
-    // Small, locally-authored bitmap stroke font. No WPF/font objects or model reads in rendering.
-    private static readonly IReadOnlyDictionary<char, string> Font = new Dictionary<char, string>
-    {
-        ['0']="01110/10001/10011/10101/11001/10001/01110", ['1']="00100/01100/00100/00100/00100/00100/01110",
-        ['2']="01110/10001/00001/00010/00100/01000/11111", ['3']="11110/00001/00001/01110/00001/00001/11110",
-        ['4']="00010/00110/01010/10010/11111/00010/00010", ['5']="11111/10000/10000/11110/00001/00001/11110",
-        ['6']="01110/10000/10000/11110/10001/10001/01110", ['7']="11111/00001/00010/00100/01000/01000/01000",
-        ['8']="01110/10001/10001/01110/10001/10001/01110", ['9']="01110/10001/10001/01111/00001/00001/01110",
-        ['A']="01110/10001/10001/11111/10001/10001/10001", ['B']="11110/10001/10001/11110/10001/10001/11110",
-        ['C']="01111/10000/10000/10000/10000/10000/01111", ['D']="11110/10001/10001/10001/10001/10001/11110",
-        ['E']="11111/10000/10000/11110/10000/10000/11111", ['F']="11111/10000/10000/11110/10000/10000/10000",
-        ['G']="01111/10000/10000/10111/10001/10001/01111", ['H']="10001/10001/10001/11111/10001/10001/10001",
-        ['I']="11111/00100/00100/00100/00100/00100/11111", ['J']="00111/00010/00010/00010/10010/10010/01100",
-        ['K']="10001/10010/10100/11000/10100/10010/10001", ['L']="10000/10000/10000/10000/10000/10000/11111",
-        ['M']="10001/11011/10101/10101/10001/10001/10001", ['N']="10001/11001/10101/10011/10001/10001/10001",
-        ['O']="01110/10001/10001/10001/10001/10001/01110", ['P']="11110/10001/10001/11110/10000/10000/10000",
-        ['Q']="01110/10001/10001/10001/10101/10010/01101", ['R']="11110/10001/10001/11110/10100/10010/10001",
-        ['S']="01111/10000/10000/01110/00001/00001/11110", ['T']="11111/00100/00100/00100/00100/00100/00100",
-        ['U']="10001/10001/10001/10001/10001/10001/01110", ['V']="10001/10001/10001/10001/10001/01010/00100",
-        ['W']="10001/10001/10001/10101/10101/10101/01010", ['X']="10001/10001/01010/00100/01010/10001/10001",
-        ['Y']="10001/10001/01010/00100/00100/00100/00100", ['Z']="11111/00001/00010/00100/01000/10000/11111",
-        ['-']="00000/00000/00000/11111/00000/00000/00000", ['+']="00000/00100/00100/11111/00100/00100/00000",
-        ['.']="00000/00000/00000/00000/00000/00110/00110", ['/']="00001/00001/00010/00100/01000/10000/10000",
-        ['(']="00010/00100/01000/01000/01000/00100/00010", [')']="01000/00100/00010/00010/00010/00100/01000",
-        ['#']="01010/01010/11111/01010/11111/01010/01010", ['?']="01110/10001/00001/00010/00100/00000/00100"
-    };
+    // Locally-authored continuous vector strokes, not the old dotted bitmap rows.
+    // Each path joins its vertices without gaps. No font/WPF objects in rendering.
+    private static (double X, double Y)[] Stroke(params (double X, double Y)[] points) => points;
+    private static (double X, double Y)[][] Glyph(params (double X, double Y)[][] paths) => paths;
+    private static readonly IReadOnlyDictionary<char, (double X, double Y)[][]> Font =
+        new Dictionary<char, (double X, double Y)[][]>
+        {
+            ['0'] = Glyph(Stroke((0,0),(4,0),(4,7),(0,7),(0,0))),
+            ['1'] = Glyph(Stroke((1,1),(2,0),(2,7)), Stroke((0,7),(4,7))),
+            ['2'] = Glyph(Stroke((0,0),(4,0),(4,3),(0,7),(4,7))),
+            ['3'] = Glyph(Stroke((0,0),(4,0),(4,7),(0,7)), Stroke((1,3.5),(4,3.5))),
+            ['4'] = Glyph(Stroke((0,0),(0,3.5),(4,3.5)), Stroke((4,0),(4,7))),
+            ['5'] = Glyph(Stroke((4,0),(0,0),(0,3.5),(4,3.5),(4,7),(0,7))),
+            ['6'] = Glyph(Stroke((4,0),(0,0),(0,7),(4,7),(4,3.5),(0,3.5))),
+            ['7'] = Glyph(Stroke((0,0),(4,0),(1,7))),
+            ['8'] = Glyph(Stroke((0,3.5),(0,0),(4,0),(4,7),(0,7),(0,3.5),(4,3.5))),
+            ['9'] = Glyph(Stroke((4,3.5),(0,3.5),(0,0),(4,0),(4,7),(0,7))),
+            ['.'] = Glyph(Stroke((1.5,7),(2.5,7))),
+            ['M'] = Glyph(Stroke((0,7),(0,0),(2,3),(4,0),(4,7)))
+        };
     private static RoutePoint Add(RoutePoint a, RoutePoint b) => ViewportGeometry.Add(a,b);
     private static RoutePoint Scale(RoutePoint a, double s) => ViewportGeometry.Scale(a,s);
     private static double Dot(RoutePoint a, RoutePoint b) => ViewportGeometry.Dot(a,b);
 
     public static IReadOnlyList<PreviewLine> Build(IReadOnlyList<AnnotationMeasure> labels, AnnotationCamera camera)
     {
-        if (!double.IsFinite(camera.MmPerPixel) || camera.MmPerPixel <= 0 || camera.WidthMm <= 0 || camera.HeightMm <= 0)
+        if (!double.IsFinite(camera.MmPerPixel) || camera.MmPerPixel <= 0 ||
+            !double.IsFinite(camera.WidthMm) || !double.IsFinite(camera.HeightMm) || camera.WidthMm <= 0 || camera.HeightMm <= 0)
             return Array.Empty<PreviewLine>();
         (double X, double Y) Screen(AnnotationMeasure label)
         {
@@ -66,7 +56,7 @@ public static class AnnotationGeometry
         foreach (var entry in nearby)
         {
             var label = entry.Label;
-            if (!double.IsFinite(RouteGeometry.Distance(label.Start,label.End)) || !double.IsFinite(label.LevelElevationMm) ||
+            if (!double.IsFinite(RouteGeometry.Distance(label.Start,label.End)) ||
                 !double.IsFinite(label.EnvelopeRadiusMm) || label.EnvelopeRadiusMm < 0) continue;
             var lines = new List<PreviewLine>();
             var ink = label.Draft ? PreviewInk.DimensionDraft : PreviewInk.Dimension;
@@ -77,36 +67,24 @@ public static class AnnotationGeometry
             var nx = magnitude > 1e-8 ? -dy/magnitude : 1; var ny = magnitude > 1e-8 ? dx/magnitude : 0;
             if (ny < -1e-8 || (Math.Abs(ny)<1e-8 && nx<0)) { nx=-nx; ny=-ny; }
             var normal = Add(Scale(camera.Right,nx),Scale(camera.Up,ny));
-            var offset = Scale(normal,label.EnvelopeRadiusMm + 20*unit);
-            var a=Add(label.Start,offset); var b=Add(label.End,offset); var mid=Add(label.Anchor,offset);
+            var offset = Scale(normal,label.EnvelopeRadiusMm + 6*unit);
             void Line(RoutePoint x, RoutePoint y) => lines.Add(new(x,y,ink));
-            Line(label.Start,a); Line(label.End,b); Line(a,b);
-            var tick=Add(Scale(camera.Right,3*unit),Scale(camera.Up,3*unit));
-            Line(Add(a,Scale(tick,-1)),Add(a,tick)); Line(Add(b,Scale(tick,-1)),Add(b,tick));
-            var rows=label.Text.ToUpperInvariant().Split('\n');
-            var width=rows.Max(r=>r.Length)*12*unit; var height=rows.Length*18*unit;
-            var corner=Add(mid,Add(Scale(camera.Right,nx>0.7?8*unit:nx < -0.7?-width-8*unit:-width/2),
-                Scale(camera.Up,ny>0.7?height+8*unit:ny < -0.7?-8*unit:height/2)));
-            Line(mid,corner);
-            for(var row=0;row<rows.Length;row++)
-            for(var col=0;col<rows[row].Length;col++)
+            // Exactly one solid dimension baseline. No leader, extension lines or ticks.
+            Line(Add(label.Start,offset),Add(label.End,offset));
+            var text = label.Text;
+            var width = ((text.Length-1)*6+4)*2*unit; var height = 14*unit;
+            var clearance = 4*unit + Math.Abs(nx)*width/2 + Math.Abs(ny)*height/2;
+            var center = Add(Add(label.Anchor,offset),Scale(normal,clearance));
+            var corner = Add(center,Add(Scale(camera.Right,-width/2),Scale(camera.Up,height/2)));
+            for(var col=0;col<text.Length;col++)
             {
-                var ch=rows[row][col]; if(ch==' ') continue;
-                var pixels=Font.TryGetValue(ch,out var glyph)?glyph:Font['?'];
-                var bitmap=pixels.Split('/');
-                for(var y=0;y<7;y++)
-                {
-                    var x=0;
-                    while(x<5)
-                    {
-                        if(bitmap[y][x]!='1'){x++;continue;}
-                        var start=x; while(x<5 && bitmap[y][x]=='1')x++;
-                        RoutePoint P(double xx) => Add(corner,Add(Scale(camera.Right,(col*12+xx*2)*unit),Scale(camera.Up,-(row*18+y*2)*unit)));
-                        Line(P(start),P(x-0.2));
-                    }
-                }
+                if(!Font.TryGetValue(text[col],out var paths)) continue; // spaces have no strokes
+                RoutePoint P((double X,double Y) p) => Add(corner,Add(
+                    Scale(camera.Right,(col*12+p.X*2)*unit),Scale(camera.Up,-p.Y*2*unit)));
+                foreach(var path in paths)
+                    for(var i=1;i<path.Length;i++) Line(P(path[i-1]),P(path[i]));
             }
-            if(result.Count+lines.Count>MaximumLines) break; // keep whole labels, never partial glyphs
+            if(result.Count+lines.Count>MaximumLines) break; // whole labels only
             result.AddRange(lines);
         }
         return result;

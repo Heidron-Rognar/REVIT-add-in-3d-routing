@@ -46,11 +46,7 @@ internal static class RouteAnnotationStore
             ?(curve.get_Parameter(BuiltInParameter.RBS_CONDUIT_DIAMETER_PARAM)?.AsDouble()??0)*304.8
             :round?connector.Radius*2*304.8:0;
         var width=round?0:connector.Width*304.8;var height=round?0:connector.Height*304.8;
-        var size=round?FormattableString.Invariant($"DIA {diameter:0.#} MM")
-            :FormattableString.Invariant($"{(connector.Shape==ConnectorProfileType.Oval?"OVAL":"RECT")} {width:0.#} X {height:0.#} MM");
-        var category=curve is Pipe?"PIPE":curve is Conduit?"CONDUIT":"DUCT";
-        return new(Mm(line.GetEndPoint(0)),Mm(line.GetEndPoint(1)),(curve.ReferenceLevel?.ProjectElevation??0)*304.8,
-            size,$"{category} #{curve.Id}",round?diameter/2:Math.Sqrt(width*width+height*height)/2);
+        return new(Mm(line.GetEndPoint(0)),Mm(line.GetEndPoint(1)),round?diameter/2:Math.Sqrt(width*width+height*height)/2);
     }
     public static IReadOnlyList<AnnotationMeasure> Read(Document document, ElementId viewId)
     {

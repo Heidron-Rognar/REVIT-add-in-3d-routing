@@ -84,7 +84,7 @@ internal sealed class ViewportRouteOverlay : Window
         keepDimensions.Checked += (_, _) => Send(new(ViewportOperation.KeepDimensions, Value: 1));
         keepDimensions.Unchecked += (_, _) => Send(new(ViewportOperation.KeepDimensions, Value: 0));
         panel.Children.Add(keepDimensions);
-        panel.Children.Add(new TextBlock { Text = "Length · CL above reference level · size, in mm. Gold cursor measurements are not created. Saved labels use actual fitting-trimmed lengths. 3D Labels on the ribbon manages existing segments.",
+        panel.Children.Add(new TextBlock { Text = "Length only, in mm · solid nearby line · no leader. Gold cursor measurements are not created. Saved labels use actual fitting-trimmed lengths. 3D Labels on the ribbon manages existing segments.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var nearbyOn = new CheckBox { Content = "Nearby connection guides", IsChecked = true, Foreground = Brushes.PaleGreen };
         nearbyOn.Checked += (_, _) => Send(new(ViewportOperation.NearbyEnabled, Value: 1));
