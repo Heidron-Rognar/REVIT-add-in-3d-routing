@@ -44,7 +44,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
             awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null);
         if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
-        else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + " First segment must be perpendicular (90°). No split occurs during preview.";
+        else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + " First segment must be perpendicular (90°). No main edits occur during preview.";
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);

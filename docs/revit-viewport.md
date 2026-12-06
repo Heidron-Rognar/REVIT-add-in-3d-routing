@@ -1,12 +1,14 @@
 # Revit 2026 in-view 3D routing
 
+**New: pipe taps from Routing Preferences.** Interior pipe branches and finish snaps now follow the **main Pipe Type’s Preferred Junction Type**: **Tee** splits the main; **Tap** creates a real takeoff without splitting. Source taps let you choose an equal/smaller diameter; finish taps use the current route diameter (no larger than the main). No fallback tee/reducer. [Setup, limits and mandatory Revit tests](revit-pipe-taps.md). Native pipe tap behavior remains unverified here.
+
 **New: conduits + easier updates.** New routes, open-end extension and finish snaps now include conduits; same-size conduit tees are experimental and must fail safely if Revit/content cannot create them. [Conduit scope and tests](revit-conduits.md). After installing this version once, close Revit and launch **Update SmoothRoute** from Windows Start (or `%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd`) for later download/build/install updates. [Updater instructions](updating.md).
 
 **New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
 
 ## Latest workflow
 
-**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along a pipe / duct / conduit — 90° tee** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
+**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along pipe / duct / conduit — 90°** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
 
 - DirectContext3D draws a cyan accepted draft, gold cursor segment, red invalid segment and blue/violet plane grid in the actual model viewport.
 - Left-click the model input area to accept a route point. **Tab / Shift+Tab** cycles only **XY → XZ → YZ** through the **last accepted point**. **Tab then Space**, within 1.2 seconds, cycles the four 45° diagonal/sloped presets. Shift+Tab then Space reverses that group. The dropdown selects any preset directly.
@@ -147,7 +149,7 @@ Perspective views, plans, sections and templates are not supported. Graphics fol
 ## Unified entry point regression checks (not yet executed)
 
 - Ribbon must show **3D Routing**, not separate 3D Route and 3D Extend buttons. Original **Create Route** and **Extend Pipe** pad commands remain available.
-- With no active draft, the single chooser must offer New route, Connect to an open pipe / duct end, and Branch along a pipe / duct — 90° tee. Cancel/close must leave no session/preview/model changes.
+- With no active draft, the single chooser must offer New route, Connect to an open pipe / duct end, and Branch along pipe / duct / conduit — 90°. Cancel/close must leave no session/preview/model changes.
 - New route must open standalone properties followed by viewport anchor placement, without a pipe picker. Open end must go straight to the existing endpoint picker; tee must go straight to the interior-position picker, without another mode dialog. Verify all three use the same Tab/Space/Create controls.
 - Clicking 3D Routing during any active/suspended draft must resume it without showing the chooser or discarding its source/points. Cancel and invoke it again to choose a different start.
 - Prior command classes are retained as aliases to the unified flow, and the old ViewportExtend ribbon ID is retained. A shortcut bound to the removed ViewportCreate button may need rebinding to 3D Routing.

@@ -34,12 +34,12 @@ public sealed class ViewportRouteCommand : IExternalCommand
             var choice = new TaskDialog(title)
             {
                 MainInstruction = "How do you want to start the 3D route?",
-                MainContent = "All choices use the same viewport controls, preview and Create action. Pipe and round/rectangular duct connections inherit type/system/profile/dimensions. Conduits inherit type/level/diameter. A mid-run tee requires a 90° first segment and only splits the source when Create is clicked. Conduits have no system type; conduit tees are experimental and depend on Revit/content support. Cancel this dialog without changing the model.",
+                MainContent = "All choices use the same viewport controls, preview and Create action. Pipe and round/rectangular duct connections inherit type/system/profile/dimensions. Conduits inherit type/level/diameter. Interior branches require a 90° first segment. Pipes follow the main Pipe Type’s Tee/Tap preference: Tee splits the main; Tap creates a takeoff without splitting. No edits until Create. Conduits have no system type; conduit tees are experimental and depend on Revit/content support. Cancel this dialog without changing the model.",
                 CommonButtons = TaskDialogCommonButtons.Cancel
             };
             choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "New route", "Choose pipe/duct/conduit properties and click a standalone start point. No existing source required.");
             choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Connect to an open pipe / duct / conduit end", "Pick near a free endpoint; connect using a union or elbow.");
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along a pipe / duct / conduit — 90° tee", "Pick an interior point on a straight pipe, duct or conduit. Preserve both outer connections or roll back.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along pipe / duct / conduit — 90°", "Pick an interior point. Pipes: Tee/Tap from main type preferences. Ducts/conduits: tee. Preserve existing connections or roll back.");
             var selected = choice.Show();
             if (selected == TaskDialogResult.CommandLink1)
             {
@@ -51,6 +51,7 @@ public sealed class ViewportRouteCommand : IExternalCommand
             else if (selected is TaskDialogResult.CommandLink2 or TaskDialogResult.CommandLink3)
             {
                 var source = MepSourcePicker.Pick(uiDocument, branch: selected == TaskDialogResult.CommandLink3);
+                if (source is null) return Result.Cancelled;
                 ViewportRouteSession.Start(commandData.Application, source);
             }
             else return Result.Cancelled;

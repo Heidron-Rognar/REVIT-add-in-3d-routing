@@ -65,11 +65,11 @@ internal sealed class ViewportRouteOverlay : Window
         _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
-        _finish = Button("Snap finish to existing · end / tee", () => Send(new(ViewportOperation.FinishSnap)));
+        _finish = Button(isPipe ? "Snap finish · pipe end / Tee–Tap" : "Snap finish to existing · end / tee", () => Send(new(ViewportOperation.FinishSnap)));
         _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
         panel.Children.Add(_finish);
         if (!isPipe && !isConduit) panel.Children.Add(_takeoff);
-        panel.Children.Add(new TextBlock { Text = "Pick a destination without restarting. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+        panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference. " : "") + "Pick a destination without restarting. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         snapRow.Children.Add(new TextBlock { Text = "Snap (mm)  ", VerticalAlignment = VerticalAlignment.Center });
         var snap = new ComboBox { ItemsSource = new[] { 50d, 100d, 250d, 500d, 1000d }, SelectedIndex = 2, Width = 85, Foreground = Brushes.Black };

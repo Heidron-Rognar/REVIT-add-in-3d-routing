@@ -75,6 +75,8 @@ internal sealed class MidPipeConnection : IRouteSource
     {
         var pipe = ResolvePipe(document, PipeId);
         CheckProperties(pipe);
+        if (PipeJunctionPreference.UsesTap(pipe))
+            throw new InvalidOperationException("The main Pipe Type's Tee/Tap preference changed to Tap. Cancel and repick the branch; this draft will not silently split a Tap main.");
         if (((LocationCurve)pipe.Location).Curve is not Line line ||
             !((Near(line.GetEndPoint(0), _start) && Near(line.GetEndPoint(1), _end)) ||
               (Near(line.GetEndPoint(0), _end) && Near(line.GetEndPoint(1), _start))))

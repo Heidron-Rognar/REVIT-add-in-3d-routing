@@ -614,4 +614,16 @@ Check("conduit split plans reject off-line, near-end, short and non-finite input
     Reject(() => ConduitGeometry.PlanSplit(start, end, new RoutePoint(5000, 0, 0), 0));
     Reject(() => ConduitGeometry.PlanSplit(start, end, new RoutePoint(5000, 0, 0), double.PositiveInfinity));
 });
+Check("pipe taps accept equal and smaller branches without resizing the main", () =>
+{
+    PipeTapGeometry.ValidateBranchSize(100, 100);
+    PipeTapGeometry.ValidateBranchSize(100, 25);
+    PipeTapGeometry.ValidateBranchSize(150.25, 32.5);
+});
+Check("pipe taps reject oversized, nonpositive and non-finite diameters", () =>
+{
+    foreach (var (main, branch) in new[] { (100d, 101d), (100d, 0d), (100d, -25d), (0d, 25d),
+        (-100d, 25d), (double.NaN, 25d), (100d, double.NaN), (100d, double.PositiveInfinity), (double.PositiveInfinity, 25d) })
+        Reject(() => PipeTapGeometry.ValidateBranchSize(main, branch));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

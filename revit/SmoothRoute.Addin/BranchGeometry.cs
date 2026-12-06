@@ -32,6 +32,6 @@ public static class BranchGeometry
         if (!double.IsFinite(a) || !double.IsFinite(b) || a <= 1e-12 || b <= 1e-12)
             throw new ArgumentException("Tee directions must be finite and nonzero.");
         if (Math.Abs(ViewportGeometry.Dot(ViewportGeometry.Scale(runAxis, 1 / a), ViewportGeometry.Scale(branchDirection, 1 / b))) > 1e-6)
-            throw new ArgumentException("Mid-pipe tees currently require a 90° first branch segment, perpendicular to the selected run. Change the plane/direction; no inline or angled wye branch is supported.");
+            throw new ArgumentException("Interior tees/taps currently require a 90° branch segment, perpendicular to the selected run. Change the plane/direction; no inline or angled wye branch is supported.");
     }
 }

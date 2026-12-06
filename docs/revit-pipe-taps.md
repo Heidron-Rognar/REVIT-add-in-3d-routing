@@ -1,0 +1,55 @@
+# Pipe taps — use the main Pipe Type's Tee/Tap preference
+
+**Experimental Revit 2026 source update. Native compilation and fitting execution are not available in this workspace.** Test in a disposable project copy after a successful Windows install/build.
+
+## Set it once in the main Pipe Type
+
+Select the **main pipe → Edit Type → Routing Preferences**. Set **Preferred Junction Type** to **Tap** and configure suitable loaded tap/takeoff families and size rules under **Junctions**. Setting Tap alone does not load a missing family, make an unsupported size valid or guarantee fitting clearance.
+
+The add-in reads the main's preference; it does not rewrite any type/rules. The resulting takeoff type must also be listed in that main Pipe Type's Junctions rules. If Revit chooses unconfigured branch-type content, the operation rejects it and rolls back: configure compatible main/branch rules rather than accepting an unexpected family. Size selection and actual fitting placement still go through Revit.
+
+## Start a branch from the main
+
+1. **3D Routing → Branch along pipe / duct / conduit — 90°**.
+2. Pick an interior point on a native straight main pipe.
+3. If its Pipe Type prefers **Tap**, a branch diameter dialog opens. Choose a positive diameter **equal to or smaller than the main**. Branch type, piping system type and reference level remain inherited. Cancel exits without a draft or model changes.
+4. Draw the 90° branch from above, below or either side. The HUD says **PIPE TAP · preference: Tap · main not split**.
+5. **Create** requests a real pipe takeoff without breaking or resizing the main.
+
+If the main's preference is **Tee**, the existing same-size tee workflow is retained instead: no tap diameter dialog, and the main splits only at Create. Existing duct/conduit source branching is unchanged.
+
+## Finish an already-running route on a main
+
+1. Draw the route and stop one point short of the main. For a smaller tap branch, use that smaller diameter in your route properties/start source.
+2. Click **Snap finish · pipe end / Tee–Tap**.
+3. Pick near a free main endpoint for the existing union/elbow behavior, or inside the main to use its **Tee/Tap preference**.
+4. Interior **Tap** snaps permit an equal or smaller pipe branch, with the same piping system type. The branch may have a different pipe type/reference level. No reducer or main resizing is added. Interior **Tee** and open-end snaps remain matching-size only.
+5. Inspect the highlighted target and **PIPE TAP (routing preference · main not split)** finish label. **Create** commits; **Backspace** removes the finish and restores the running draft. Esc during native target picking cancels only that pick.
+
+This is explicit destination picking, not proximity/hover auto-connect. The exact perpendicular centreline foot from the last point is used, bypassing grid/plane snapping only for the final object snap. There is no hidden dogleg. See [destination snapping](revit-destination-snapping.md).
+
+## Safety and limits
+
+- No tap-to-tee fallback. A Tap request uses `NewTakeoffFitting`; **no main `BreakCurve` call** is made. The main's original ID, endpoints, centreline, type/system/level/diameter, outer physical neighbors and existing takeoffs must survive.
+- Existing taps on the main are allowed if sufficiently separated. Their positions and physical peer identities are snapshotted. Conservative endpoint/existing-tap exclusion is not a clearance guarantee.
+- The source tap, new route elbows and destination connection all share **one transaction**. Any failure rolls back the entire route and all source/destination edits. One Revit Undo restores a successful route's prior state.
+- A draft remembers whether the main preferred Tee or Tap. Changing that choice before Create requires repicking (cancel/restart a source draft, or Backspace/repick a finish), not silently changing the fitting or splitting a Tap main. Family/size content is checked at creation against the current rules; those rules must remain compatible with the selected branch.
+- Still only native straight, editable, unpinned, ungrouped round piping. No flex/linked/fabrication pipe, branches from fitting bodies, occupied fitting replacement, oversized branches, wyes, arbitrary tap angles, main resizing, inserted reducers, automatic doglegs, equipment connections or clash/fit calculation.
+- Ducts keep their separate explicit duct takeoff action. Conduit taps are not introduced. Legacy **Extend Pipe** remains open-end only. Pipe/duct/conduit cross-category connections remain disallowed.
+
+## Mandatory Windows/Revit tests
+
+Run the installer/core tests/native build first. Browser tests and C# syntax checks do not prove this functionality.
+
+1. **Preference dispatch:** on otherwise identical pipe types, set one to Tee and another to Tap. Source-first branching and finish-to-interior must respectively produce an actual split tee and an actual unsplit takeoff. Test from above/below/both sides, with horizontal, vertical, reversed and rotated mains.
+2. **Sizes:** source Tap branches at equal and smaller diameter; finish Tap branches with equal/smaller sizes, differing branch pipe types and reference levels but the same piping system type. Inspect actual pipe/fitting port sizes and connectivity. Oversized/zero/non-finite source diameter input, oversized finish branches, mixed systems/categories and reducing tee/open-end snaps must reject without model changes. Source diameter-dialog Cancel must exit cleanly without a draft.
+3. **Content:** remove/misconfigure the tap Junctions rules/family/size range, choose unsupported same-size takeoff content, and test a branch type with a different tap family. Reject failures/unconfigured returned fitting types; never insert a tee as fallback. Then load/configure compatible content and retry.
+4. **Existing connections:** use a main with both outer ends connected and multiple existing takeoffs. A new tap must add one physical main takeoff connection, preserve original endpoints/main length/ID/metadata and all prior physical neighbors, and not create a residual split. Picks too close to ends/prior taps or nearly end-on must reject safely.
+5. **Stale draft:** change the main's Tee/Tap preference, type/system/level/diameter/geometry, outer neighbors or prior taps before Create. Reject the stale request without source/destination edits. For a finish, Backspace/repick uses the new preference; a source draft can be cancelled/restarted safely.
+6. **Rollback:** force tap failure, a later source-route elbow failure after the source tap was created, or a destination failure after source connection. Compare the full model: no residual tap, split/trimmed main, moved old neighbor, orphan fitting, resized pipe or partial route. Draft failure must not be reported as success.
+7. **Undo/persistence:** after a successful source+destination tap route, Undo once restores both original mains and their prior takeoffs. Save/reopen a successful route and verify native physical connectivity remains.
+8. **Regression:** existing pipe Tee preference, pipe open-end joins, original pad/XYZ/horizontal commands, duct tee/takeoff, conduit workflows, standalone routes without finish snaps, Tab/Space navigation, point undo/cancel and browser lab behavior must remain functional.
+
+## Update
+
+Close Revit, launch **Update SmoothRoute** from Windows Start, review the commit and enter **Y**. The updater downloads this branch's latest source and runs the regular tests/build/backup/install. See [updating](updating.md). Do not bypass a failing build with SkipBuild.

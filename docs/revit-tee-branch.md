@@ -1,5 +1,7 @@
 # Experimental 3D Routing — mid-pipe tee branch
 
+**Current behavior:** this guide describes the **Tee** preference path. The shared interior branch command now reads the main Pipe Type’s **Tee/Tap** preference automatically; for **Tap**, see [pipe taps](revit-pipe-taps.md) (no split, equal/smaller branch). The tee path remains same-size. A preference change during a draft requires repicking.
+
 **Status:** the user reported the previous tee workflow working in Revit. The new unified 3D Routing chooser still requires a host test. Continue testing in a disposable project copy with matching tee families/routing rules. The original open-end source remains a separate mode; neither mode silently substitutes for the other.
 
 ## Use
@@ -9,7 +11,7 @@
 3. In the shared start dialog choose:
    - **New route**: standalone pipe/duct, without an existing connection.
    - **Connect to an open pipe end**: the previous union/elbow workflow.
-   - **Branch along a pipe — 90° tee**: the new interior branch workflow.
+   - **Branch along pipe / duct / conduit — 90°** (main Pipe Type set to Tee): the new interior branch workflow.
 4. In tee mode click the desired position **along a native straight pipe**, not on an elbow, valve, link, duct or other part. Both main-pipe ends may already be connected. Existing intermediate taps/extra connectors are rejected.
 5. The picked position is projected onto the source's true 3D centreline using the view-plane pick fraction. It inherits actual Z, type, system, level and diameter. It does not use a native work plane or flatten a sloped pipe to the view elevation. End-on/ambiguous projections are rejected: orbit first to see the pipe's length.
 6. The HUD identifies **MID-PIPE TEE**. Route the **first segment perpendicular (90°)** to the selected pipe. Inline, reversing and non-perpendicular/wye starts show an invalid candidate and cannot be accepted. For an X-directed main, use a Y or Z branch. For a rotated/sloped main, choose an actually perpendicular direction/plane. Later route segments can turn as usual.
@@ -33,7 +35,7 @@ A 45°-oriented branch can still be a 90° tee relative to a differently oriente
 
 ## Files
 
-`IRoutePipeSource.cs` is the shared property/validation/join boundary. `ExistingPipeConnection` adapts the original open-end behavior unchanged. `MidPipeConnection` owns the interior snapshot, split/tee and verification. `BranchGeometry.cs` provides pure pick projection/perpendicular validation, linked into the console tests and viewport draft validation. The shared `RouteBuilder` retains the sole creation transaction.
+`IRouteSource.cs` is the shared property/validation/join boundary. `ExistingPipeConnection` adapts the original open-end behavior unchanged. `MidPipeConnection` owns the interior snapshot, split/tee and verification. `BranchGeometry.cs` provides pure pick projection/perpendicular validation, linked into the console tests and viewport draft validation. The shared `RouteBuilder` retains the sole creation transaction.
 
 ## Required Windows/Revit smoke tests (not yet executed)
 
