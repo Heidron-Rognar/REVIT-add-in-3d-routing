@@ -11,7 +11,7 @@ namespace SmoothRoute;
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null)
+        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null, bool keepAnnotations = false)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
@@ -107,6 +107,10 @@ internal static class RouteBuilder
 
         if (source is not null && sourceFittingId is not null)
             source.VerifyConnection(document, segments[0], sourceFittingId);
+        // Membership belongs to the actual fitted segments, in the route's one transaction.
+        // A label persistence failure rolls everything back, never a half-saved route.
+        if (keepAnnotations)
+            foreach (var segment in segments) RouteAnnotationStore.Set(segment, true);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit did not commit the route. " + string.Join("; ", failures.Errors));
 

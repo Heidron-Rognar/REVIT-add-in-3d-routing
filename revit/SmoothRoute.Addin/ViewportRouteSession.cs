@@ -17,6 +17,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly IRouteSource? _source;
     private readonly RouteOptions _options;
     private RouteDestination? _destination;
+    private bool _liveDimensions = true, _keepDimensions;
+    private readonly double _annotationLevelMm, _annotationRadiusMm;
+    private readonly string _annotationSize;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private int _nearbyIndex;
@@ -49,6 +52,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
         _options = options;
+        _annotationLevelMm = (_document.GetElement(options.LevelId) as Level)?.ProjectElevation * 304.8 ?? 0;
+        var shape = !options.IsPipe && !options.IsConduit && _document.GetElement(options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
+            ? ductType.Shape : ConnectorProfileType.Round;
+        if (!options.IsPipe && !options.IsConduit && source is not null && _document.GetElement(source.SourceId) is MEPCurve sourceCurve)
+            shape = sourceCurve.ConnectorManager.Connectors.Cast<Connector>().First(c => c.ConnectorType == ConnectorType.End).Shape;
+        var round = shape == ConnectorProfileType.Round;
+        _annotationSize = round ? FormattableString.Invariant($"DIA {options.DiameterMm:0.#} MM")
+            : FormattableString.Invariant($"{(shape == ConnectorProfileType.Oval ? "OVAL" : "RECT")} {options.WidthMm:0.#} X {options.HeightMm:0.#} MM");
+        _annotationRadiusMm = round ? options.DiameterMm / 2 : Math.Sqrt(options.WidthMm * options.WidthMm + options.HeightMm * options.HeightMm) / 2;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
         _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
             awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null);
@@ -193,6 +205,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 switch (request.Operation)
                 {
                     case ViewportOperation.ClearPrefix: break;
+                    case ViewportOperation.LiveDimensions:
+                        _liveDimensions = request.Value > 0; redraw = true; break;
+                    case ViewportOperation.KeepDimensions:
+                        _keepDimensions = request.Value > 0; redraw = true; break;
                     case ViewportOperation.NearbyEnabled:
                         _nearbyEnabled = request.Value > 0; ClearNearby(); redraw = true; break;
                     case ViewportOperation.NearbyTakeoff:
@@ -247,7 +263,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
                         _requests.Clear(); _pointer = null; ClearNearby();
                         _overlay.HideForApi();
-                        _server.Update(Preview(null, false)); uiDocument.RefreshActiveView();
+                        _server.Update(Preview(null, false), Dimensions(null, false)); uiDocument.RefreshActiveView();
                         try
                         {
                             var destination = RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor),
@@ -280,8 +296,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _overlay.HideForApi();
                         try
                         {
-                            if (RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(), requireConfirmation: false, showSuccessDialog: false, destination: _destination))
-                            { StopInApi(); return; }
+                            if (RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(), requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions))
+                            { if (_keepDimensions) RouteAnnotationDisplay.SetVisible(true); StopInApi(); return; }
                             _message = "Creation was not completed. Your draft is still available.";
                         }
                         catch (Exception ex)
@@ -344,7 +360,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null);
             if (redraw)
             {
-                _server.Update(Preview(cursor, valid));
+                _server.Update(Preview(cursor, valid), Dimensions(cursor, valid));
                 uiDocument.RefreshActiveView();
             }
             if (_server.RenderError is { } renderError)
@@ -392,6 +408,19 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (!XYZ.IsWithinLengthLimits(Feet(candidate))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
     }
 
+    private IReadOnlyList<AnnotationMeasure> Dimensions(RoutePoint? cursor, bool valid)
+    {
+        if (!_liveDimensions || _draft.AwaitingAnchor) return Array.Empty<AnnotationMeasure>();
+        var result = new List<AnnotationMeasure>();
+        // Cursor first so the unaccepted leg remains visible within the label budget.
+        if (_destination is null && Highlighted is null && valid && cursor is { } p && RouteGeometry.Distance(_draft.Anchor, p) > 0.1)
+            result.Add(new(_draft.Anchor, p, _annotationLevelMm, _annotationSize, "CURSOR - NOT CREATED", _annotationRadiusMm, true));
+        for (var i = 1; i < _draft.Points.Count; i++)
+            result.Add(new(_draft.Points[i - 1], _draft.Points[i], _annotationLevelMm, _annotationSize,
+                $"LIVE SEG {i}", _annotationRadiusMm));
+        return result;
+    }
+
     private IReadOnlyList<PreviewLine> Preview(RoutePoint? cursor, bool valid)
     {
         var step = Math.Max(_draft.SnapMm, 500);
@@ -432,7 +461,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (recovery) _overlay.StopNavigation();
         ClearNearby();
         _navigating = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
-        _server.Update(Preview(null, false));
+        _server.Update(Preview(null, false), Dimensions(null, false));
         _application.ActiveUIDocument?.RefreshActiveView();
         if (recovery && !_recoveryWindow.IsVisible)
         {

@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LiveDimensions, KeepDimensions, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY);
 
@@ -72,6 +72,16 @@ internal sealed class ViewportRouteOverlay : Window
         _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
+        var liveDimensions = new CheckBox { Content = "Live 3D dimensions", IsChecked = true, Foreground = Brushes.LightCyan };
+        liveDimensions.Checked += (_, _) => Send(new(ViewportOperation.LiveDimensions, Value: 1));
+        liveDimensions.Unchecked += (_, _) => Send(new(ViewportOperation.LiveDimensions, Value: 0));
+        panel.Children.Add(liveDimensions);
+        var keepDimensions = new CheckBox { Content = "Keep labels after Create", IsChecked = false, Foreground = Brushes.LightCyan };
+        keepDimensions.Checked += (_, _) => Send(new(ViewportOperation.KeepDimensions, Value: 1));
+        keepDimensions.Unchecked += (_, _) => Send(new(ViewportOperation.KeepDimensions, Value: 0));
+        panel.Children.Add(keepDimensions);
+        panel.Children.Add(new TextBlock { Text = "Length · CL above reference level · size, in mm. Gold cursor measurements are not created. Saved labels use actual fitting-trimmed lengths. 3D Labels on the ribbon manages existing segments.",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var nearbyOn = new CheckBox { Content = "Nearby connection guides", IsChecked = true, Foreground = Brushes.PaleGreen };
         nearbyOn.Checked += (_, _) => Send(new(ViewportOperation.NearbyEnabled, Value: 1));
         nearbyOn.Unchecked += (_, _) => Send(new(ViewportOperation.NearbyEnabled, Value: 0));

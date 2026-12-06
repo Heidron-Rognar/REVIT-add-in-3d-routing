@@ -669,4 +669,61 @@ Check("broken-line guides have real gaps, finite segments and bounded drawing co
     Reject(() => NearbySnapGeometry.Dashed(start, end, 0, PreviewInk.Nearby));
     Reject(() => NearbySnapGeometry.Dashed(start, end with { Z = double.NaN }, 100, PreviewInk.Nearby));
 });
+Check("3D label values use actual 3D length, level-relative CL and invariant units", () =>
+{
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        var label = new AnnotationMeasure(new(0, 0, 1200), new(300, 400, 1200), 1000, "DIA 25 MM", "PIPE #1", 12.5);
+        Assert(label.Anchor == new RoutePoint(150, 200, 1200));
+        Assert(label.Text.Contains("L 500 MM") && label.Text.Contains("CL +200 MM (LEVEL)") && label.Text.Contains("DIA 25 MM"));
+        var slope = label with { End = new(300, 0, 1600) };
+        Assert(slope.Text.Contains("L 500 MM") && slope.Text.Contains("+200/+600 MM (LEVEL)"));
+        Assert((label with { End = new(500.5, 0, 1200) }).Text.Contains("500.5"));
+    }
+    finally { CultureInfo.CurrentCulture = previous; }
+});
+Check("3D labels retain element anchors while strokes face an orbiting camera", () =>
+{
+    var label = new AnnotationMeasure(new(0, 0, 0), new(100, 0, 0), 0, "DIA 25 MM", "PIPE #1", 12.5);
+    var front = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    var orbit = front with { Eye = new(1000, 0, 0), Right = new(0, 1, 0), Up = new(0, 0, 1) };
+    var a = AnnotationGeometry.Build(new[] { label }, front);
+    var b = AnnotationGeometry.Build(new[] { label }, orbit);
+    Assert(a.Count > 6 && b.Count > 6 && a[0].A == label.Start && a[1].A == label.End);
+    Assert(b[0].A == label.Start && b[1].A == label.End && a[0].B != b[0].B);
+    Assert(a.Skip(6).All(l => Math.Abs(l.A.Z - l.B.Z) < 1e-8));
+    Assert(b.Skip(6).All(l => Math.Abs(l.A.X - l.B.X) < 1e-8));
+    Assert(a.All(l => l.Ink == PreviewInk.Dimension));
+    Assert(AnnotationGeometry.Build(new[] { label with { Draft = true } }, front).All(l => l.Ink == PreviewInk.DimensionDraft));
+});
+Check("3D label text keeps its screen size when zooming", () =>
+{
+    var label = new AnnotationMeasure(new(-100, 0, 0), new(100, 0, 0), 0, "DIA 25 MM", "PIPE #1", 12.5);
+    var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    var a = AnnotationGeometry.Build(new[] { label }, camera);
+    var b = AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = 2, WidthMm = 4000, HeightMm = 4000 });
+    Assert(a.Count == b.Count && a.Count > 6);
+    for (var i = 6; i < a.Count; i++)
+        Assert(Math.Abs(RouteGeometry.Distance(a[i].A, a[i].B) * 2 - RouteGeometry.Distance(b[i].A, b[i].B)) < 1e-7);
+});
+Check("3D label projection honors camera offsets and rejects invalid frames", () =>
+{
+    var label = new AnnotationMeasure(new(9900, 0, 0), new(10100, 0, 0), 0, "DIA 25 MM", "PIPE #1", 12.5);
+    var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera).Count == 0);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera with { OffsetXmm = 10000 }).Count > 0);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = 0 }).Count == 0);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = double.NaN }).Count == 0);
+});
+Check("3D annotation geometry is finite and bounded for crowded views and end-on legs", () =>
+{
+    var label = new AnnotationMeasure(new(0, 0, -50), new(0, 0, 50), 0, "RECT 200 X 100 MM", "DUCT #1", 112);
+    var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    var lines = AnnotationGeometry.Build(Enumerable.Repeat(label, 1000).ToArray(), camera);
+    Assert(lines.Count > 0 && lines.Count <= AnnotationGeometry.MaximumLines);
+    Assert(lines.All(l => double.IsFinite(l.A.X + l.A.Y + l.A.Z + l.B.X + l.B.Y + l.B.Z)));
+    Assert(AnnotationGeometry.Build(new[] { label with { EnvelopeRadiusMm = double.NaN } }, camera).Count == 0);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

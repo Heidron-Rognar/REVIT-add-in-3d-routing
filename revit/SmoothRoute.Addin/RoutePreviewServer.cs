@@ -12,6 +12,9 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
     private readonly ElementId _viewId;
     private readonly object _gate = new();
     private PreviewLine[] _lines = Array.Empty<PreviewLine>();
+    private AnnotationMeasure[] _annotations = Array.Empty<AnnotationMeasure>();
+    private PreviewLine[] _renderLines = Array.Empty<PreviewLine>();
+    private AnnotationCamera? _builtCamera;
     private int _version;
     private int _builtVersion = -1;
     private VertexBuffer? _vertices;
@@ -26,8 +29,8 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
     public RoutePreviewServer(Document document, ElementId viewId) { _document = document; _viewId = viewId; }
     public Guid GetServerId() => _id;
     public ExternalServiceId GetServiceId() => ExternalServices.BuiltInExternalServices.DirectContext3DService;
-    public string GetName() => "SmoothRoute viewport draft";
-    public string GetDescription() => "Temporary pipe wireframe and routing plane, scoped to one document and 3D view.";
+    public string GetName() => "SmoothRoute 3D graphics";
+    public string GetDescription() => "Temporary route graphics and element-linked measurement display, scoped to one document and orthographic 3D view.";
     public string GetVendorId() => "SMRT";
     public string GetApplicationId() => "";
     public string GetSourceId() => "";
@@ -47,16 +50,17 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
         catch { service.RemoveServer(_id); _registered = false; throw; }
     }
 
-    public void Update(IReadOnlyList<PreviewLine> lines)
+    public void Update(IReadOnlyList<PreviewLine> lines, IReadOnlyList<AnnotationMeasure>? annotations = null)
     {
-        lock (_gate) { _lines = lines.ToArray(); _version++; }
+        lock (_gate) { _lines = lines.ToArray(); _annotations = annotations?.ToArray() ?? Array.Empty<AnnotationMeasure>(); _version++; }
     }
 
     public Outline GetBoundingBox(View view)
     {
         lock (_gate)
         {
-            var points = _lines.SelectMany(line => new[] { line.A, line.B }).ToList();
+            var points = _lines.SelectMany(line => new[] { line.A, line.B })
+                .Concat(_annotations.SelectMany(a => new[] { a.Start, a.End })).ToList();
             if (points.Count == 0) return new Outline(new XYZ(-1, -1, -1), new XYZ(1, 1, 1));
             return new Outline(new XYZ(points.Min(p => p.X) / 304.8 - 0.01, points.Min(p => p.Y) / 304.8 - 0.01, points.Min(p => p.Z) / 304.8 - 0.01),
                 new XYZ(points.Max(p => p.X) / 304.8 + 0.01, points.Max(p => p.Y) / 304.8 + 0.01, points.Max(p => p.Z) / 304.8 + 0.01));
@@ -67,13 +71,34 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
     {
         lock (_gate)
         {
-            if (_disposed || _lines.Length == 0) return;
+            if (_disposed || (_lines.Length == 0 && _annotations.Length == 0)) return;
             try
             {
-                if (_builtVersion != _version || _vertices is null || !_vertices.IsValid() || _indices is null || !_indices.IsValid() ||
-                    _format is null || !_format.IsValid() || _effect is null || !_effect.IsValid()) BuildBuffers();
-                DrawContext.FlushBuffer(_vertices!, _lines.Length * 2, _indices!, _lines.Length * IndexLine.GetSizeInShortInts(),
-                    _format!, _effect!, PrimitiveType.LineList, 0, _lines.Length);
+                AnnotationCamera? frame = null;
+                if (_annotations.Length > 0)
+                {
+                    // Camera-only rendering API: never read model elements/UIView or change the
+                    // document here. This frame follows orbit redraws without waiting for Idling.
+                    var camera = DrawContext.GetCamera(); var rectangle = DrawContext.GetViewRectangle();
+                    var width = Math.Abs(rectangle.Right - rectangle.Left);
+                    if (width <= 0 || camera.HorizontalExtent <= 0) return;
+                    var up = camera.UpDirection.Normalize();
+                    var right = camera.ViewDirection.CrossProduct(up).Normalize();
+                    frame = new AnnotationCamera(Mm(camera.EyePosition), Direction(right), Direction(up),
+                        camera.HorizontalExtent * 304.8, camera.VerticalExtent * 304.8,
+                        camera.HorizontalOffset * 304.8, camera.VerticalOffset * 304.8, camera.HorizontalExtent * 304.8 / width);
+                }
+                if (_builtVersion != _version || _builtCamera != frame || _vertices is null || !_vertices.IsValid() || _indices is null || !_indices.IsValid() ||
+                    _format is null || !_format.IsValid() || _effect is null || !_effect.IsValid())
+                {
+                    _renderLines = frame is { } cameraFrame ? _lines.Concat(AnnotationGeometry.Build(_annotations, cameraFrame)).ToArray() : _lines;
+                    _builtCamera = frame;
+                    if (_renderLines.Length == 0) { ReleaseBuffers(); _builtVersion = _version; return; }
+                    if (_renderLines.Length > 16000) throw new InvalidOperationException("The preview exceeds its bounded line-buffer budget.");
+                    BuildBuffers();
+                }
+                DrawContext.FlushBuffer(_vertices!, _renderLines.Length * 2, _indices!, _renderLines.Length * IndexLine.GetSizeInShortInts(),
+                    _format!, _effect!, PrimitiveType.LineList, 0, _renderLines.Length);
             }
             catch (Exception ex)
             {
@@ -85,22 +110,25 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
 
     private static ColorWithTransparency ColorFor(PreviewInk ink) => ink switch
     {
+        PreviewInk.Dimension => new(230, 240, 255, 0), PreviewInk.DimensionDraft => new(255, 219, 135, 0),
         PreviewInk.Nearby => new(105, 245, 155, 0), PreviewInk.NearbyBlocked => new(255, 168, 72, 0),
         PreviewInk.Route => new(54, 225, 190, 0), PreviewInk.Candidate => new(255, 208, 88, 0),
         PreviewInk.Invalid => new(255, 96, 96, 0), PreviewInk.AxisU => new(126, 180, 255, 0),
         PreviewInk.AxisV => new(184, 152, 255, 0), _ => new(74, 116, 164, 0)
     };
+    private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
+    private static RoutePoint Direction(XYZ p) => new(p.X, p.Y, p.Z);
     private static XYZ Xyz(RoutePoint p) => new(p.X / 304.8, p.Y / 304.8, p.Z / 304.8);
 
     private void BuildBuffers()
     {
         ReleaseBuffers();
-        var vertexFloats = _lines.Length * 2 * VertexPositionColored.GetSizeInFloats();
+        var vertexFloats = _renderLines.Length * 2 * VertexPositionColored.GetSizeInFloats();
         _vertices = new VertexBuffer(vertexFloats); _vertices.Map(vertexFloats);
         try
         {
             var stream = _vertices.GetVertexStreamPositionColored();
-            foreach (var line in _lines)
+            foreach (var line in _renderLines)
             {
                 var color = ColorFor(line.Ink);
                 stream.AddVertex(new VertexPositionColored(Xyz(line.A), color));
@@ -108,12 +136,12 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
             }
         }
         finally { _vertices.Unmap(); }
-        var indexCount = _lines.Length * IndexLine.GetSizeInShortInts();
+        var indexCount = _renderLines.Length * IndexLine.GetSizeInShortInts();
         _indices = new IndexBuffer(indexCount); _indices.Map(indexCount);
         try
         {
             var stream = _indices.GetIndexStreamLine();
-            for (var i = 0; i < _lines.Length; i++) stream.AddLine(new IndexLine(i * 2, i * 2 + 1));
+            for (var i = 0; i < _renderLines.Length; i++) stream.AddLine(new IndexLine(i * 2, i * 2 + 1));
         }
         finally { _indices.Unmap(); }
         _format = new VertexFormat(VertexFormatBits.PositionColored);
@@ -129,7 +157,7 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
     public void Dispose()
     {
         // Called only in a valid Revit API context (command, external event, close/shutdown event).
-        lock (_gate) { _disposed = true; _lines = Array.Empty<PreviewLine>(); ReleaseBuffers(); }
+        lock (_gate) { _disposed = true; _lines = Array.Empty<PreviewLine>(); _annotations = Array.Empty<AnnotationMeasure>(); _renderLines = Array.Empty<PreviewLine>(); ReleaseBuffers(); }
         if (_registered)
         {
             try
