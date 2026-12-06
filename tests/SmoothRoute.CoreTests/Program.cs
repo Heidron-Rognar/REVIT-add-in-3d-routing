@@ -852,4 +852,39 @@ Check("separate actual-system snapshots do not mix shared family types", () =>
     Assert(SystemFamilyInventory.Group(Array.Empty<SystemFamilyMember>()).Count == 0);
     Assert(SystemFamilyInventory.SelectedIds(systemA, Array.Empty<long>()).Count == 0);
 });
+Check("System Type scope includes separate networks and disconnected native assignments", () =>
+{
+    var candidates = new[] {
+        (Member: new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 100 }),
+        (Member: new SystemFamilyMember(2, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 100 }),
+        // Native type assignment suffices; no connected-system instance ID is required.
+        (Member: new SystemFamilyMember(3, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 100 }),
+        (Member: new SystemFamilyMember(4, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 101 }),
+        (Member: new SystemFamilyMember(5, 10, "Pipe Accessories", "Valve", "DN50"), Types: Array.Empty<long>()) };
+    var groups = SystemFamilyInventory.Group(candidates.Where(c => SystemFamilyInventory.HasSystemType(100, c.Types)).Select(c => c.Member));
+    Assert(groups.Count == 1 && groups[0].Count == 3);
+    Assert(SystemFamilyInventory.SelectedIds(groups, new long[] { 10 }).SequenceEqual(new long[] { 1, 2, 3 }));
+});
+Check("System Type filter uses exact type identity and deduplicates multi-system equipment", () =>
+{
+    Assert(SystemFamilyInventory.HasSystemType(100, new long[] { 99, 100, 100 }));
+    Assert(!SystemFamilyInventory.HasSystemType(100, new long[] { 101 }));
+    Assert(!SystemFamilyInventory.HasSystemType(100, Array.Empty<long>()));
+    var equipment = new SystemFamilyMember(1, 20, "Mechanical Equipment", "Pump", "A");
+    var groups = SystemFamilyInventory.Group(new[] { equipment, equipment });
+    Assert(groups[0].Count == 1);
+});
+Check("explicit Family filter combines with type-scoped inventory without substring leakage", () =>
+{
+    var groups = SystemFamilyInventory.Group(new[] {
+        new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50"),
+        new SystemFamilyMember(2, 11, "Pipe Accessories", "Valve", "DN25"),
+        new SystemFamilyMember(3, 12, "Pipe Accessories", "Valve actuator", "A"),
+        new SystemFamilyMember(4, 13, "Duct Accessories", "Valve", "50") });
+    var family = groups.Where(g => SystemFamilyInventory.MatchesFamily(g, "Pipe Accessories", "Valve")).ToArray();
+    Assert(family.Length == 2 && family.Sum(g => g.Count) == 2);
+    Assert(family.Count(g => SystemFamilyInventory.Matches(g, "DN50")) == 1);
+    Assert(groups.All(g => SystemFamilyInventory.MatchesFamily(g, null, null)));
+    Assert(!groups.Any(g => SystemFamilyInventory.MatchesFamily(g, "Pipe Accessories", "Missing")));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

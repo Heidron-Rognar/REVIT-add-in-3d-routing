@@ -24,32 +24,21 @@ public sealed class SystemFamilyCommand : IExternalCommand
             { TaskDialog.Show(title, "Open an orthographic 3D view first (for example {3D}), then run System Families."); return Result.Cancelled; }
             var document = ui.Document;
             if (document.IsModifiable) throw new InvalidOperationException("Finish the current model edit before inspecting a system.");
-            var selection = ui.Selection.GetElementIds();
-            var seed = selection.Count == 1 ? document.GetElement(selection.First()) : null;
-            if (seed is null || !SeedFilter.Supported(seed))
+            var scope = new SystemFamilyScopeWindow(SystemFamilyReader.SystemTypes(document));
+            _ = new WindowInteropHelper(scope) { Owner = application.MainWindowHandle };
+            if (scope.ShowDialog() != true) return Result.Cancelled;
+            SystemFamilyChoice? chosen;
+            string description;
+            if (scope.ConnectedSystem) chosen = ChooseConnectedSystem(application, out description);
+            else
             {
-                var reference = ui.Selection.PickObject(ObjectType.Element, new SeedFilter(),
-                    "Pick a native pipe, duct, fitting, terminal or equipment on the desired piping/HVAC system. Esc cancels.");
-                seed = document.GetElement(reference.ElementId);
+                chosen = scope.SystemType;
+                description = "Project-wide Family + System Type filter. Includes separate systems and disconnected native type assignments; not limited to a picked connected network.";
             }
-            var systems = SystemFamilyReader.SystemsFor(seed);
-            if (systems.Count == 0)
-            {
-                TaskDialog.Show(title, SystemFamilyReader.Describe(seed) + "\n\nNo assigned native piping/HVAC system was found. " +
-                    "A System Type alone is not an actual system membership. Unassigned elements, linked models, electrical circuits and conduit networks are not included in this tool.");
-                return Result.Cancelled;
-            }
-            var chosen = systems[0];
-            if (systems.Count > 1)
-            {
-                var choice = new SystemChoiceWindow(systems, SystemFamilyReader.Describe(seed));
-                _ = new WindowInteropHelper(choice) { Owner = application.MainWindowHandle };
-                if (choice.ShowDialog() != true || choice.SystemId is not { } id) return Result.Cancelled;
-                chosen = systems.Single(s => s.Id == id);
-            }
-            var snapshot = SystemFamilyReader.Read(document, chosen.Id);
+            if (chosen is null) return Result.Cancelled;
+            var snapshot = SystemFamilyReader.Read(document, chosen);
             var canModifyView = !document.IsReadOnly && view.CanUseTemporaryVisibilityModes();
-            var window = new SystemFamilyWindow(chosen, SystemFamilyReader.Describe(seed), snapshot, canModifyView,
+            var window = new SystemFamilyWindow(chosen, description, snapshot, canModifyView,
                 canModifyView && view.IsTemporaryHideIsolateActive());
             _ = new WindowInteropHelper(window) { Owner = application.MainWindowHandle };
             if (window.ShowDialog() != true) return Result.Cancelled;
@@ -62,9 +51,9 @@ public sealed class SystemFamilyCommand : IExternalCommand
                 ChangeTemporaryMode(document, view, null); ui.RefreshActiveView(); return Result.Succeeded;
             }
             var ids = SystemFamilyInventory.SelectedIds(snapshot.Groups, window.CheckedTypeIds);
-            // Re-read membership before applying. Never broaden to every instance of a
-            // family/system TYPE, or silently act on a stale set from the modal window.
-            var fresh = SystemFamilyReader.Read(document, chosen.Id);
+            // Re-read the SAME explicit scope before applying; never fall back from
+            // connected membership to project type matching, or vice versa.
+            var fresh = SystemFamilyReader.Read(document, chosen);
             var current = SystemFamilyInventory.SelectedIds(fresh.Groups, window.CheckedTypeIds);
             if (ids.Count == 0 || !ids.SequenceEqual(current))
                 throw new InvalidOperationException("The checked system membership/types changed or no elements were checked. Run the tool again; no selection/isolation was applied.");
@@ -97,6 +86,39 @@ public sealed class SystemFamilyCommand : IExternalCommand
             message = "System Families action failed: " + ex.Message;
             return Result.Failed;
         }
+    }
+
+    private static SystemFamilyChoice? ChooseConnectedSystem(UIApplication application, out string description)
+    {
+        const string title = "SmoothRoute — Connected system only";
+        var ui = application.ActiveUIDocument;
+        var document = ui.Document;
+        description = "Connected system only";
+        var selection = ui.Selection.GetElementIds();
+        var seed = selection.Count == 1 ? document.GetElement(selection.First()) : null;
+        if (seed is null || !SeedFilter.Supported(seed))
+        {
+            var reference = ui.Selection.PickObject(ObjectType.Element, new SeedFilter(),
+                "Pick a native pipe, duct, fitting, terminal or equipment on the desired piping/HVAC system. Esc cancels.");
+            seed = document.GetElement(reference.ElementId);
+        }
+        var systems = SystemFamilyReader.SystemsFor(seed);
+        if (systems.Count == 0)
+        {
+            TaskDialog.Show(title, SystemFamilyReader.Describe(seed) + "\n\nNo assigned native piping/HVAC system was found. " +
+                "Connected-system mode requires an actual system instance. Use Filter by System Type instead for native type assignments across networks or without connectivity. Linked models, electrical circuits and conduit networks are outside this tool.");
+            return null;
+        }
+        var chosen = systems[0];
+        if (systems.Count > 1)
+        {
+            var choice = new SystemChoiceWindow(systems, SystemFamilyReader.Describe(seed));
+            _ = new WindowInteropHelper(choice) { Owner = application.MainWindowHandle };
+            if (choice.ShowDialog() != true || choice.SystemId is not { } id) return null;
+            chosen = systems.Single(s => s.Id == id);
+        }
+        description = SystemFamilyReader.Describe(seed);
+        return chosen;
     }
 
     private static void ChangeTemporaryMode(Document document, View3D view, ICollection<ElementId>? ids)

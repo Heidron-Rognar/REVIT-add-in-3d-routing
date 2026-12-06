@@ -1,7 +1,7 @@
 namespace SmoothRoute;
 
 // Plain snapshots: UI and grouping code never read the Revit document. The caller
-// supplies members of ONE actual system instance, never a name/type-wide search.
+// supplies only members of the explicitly chosen connected-system or System Type scope.
 public sealed record SystemFamilyMember(long ElementId, long TypeId, string Category, string Family, string Type);
 public sealed record SystemFamilyGroup(long TypeId, string Category, string Family, string Type, IReadOnlyList<long> ElementIds)
 {
@@ -10,6 +10,12 @@ public sealed record SystemFamilyGroup(long TypeId, string Category, string Fami
 
 public static class SystemFamilyInventory
 {
+    public static bool HasSystemType(long selectedTypeId, IEnumerable<long> assignedTypeIds) => assignedTypeIds.Contains(selectedTypeId);
+
+    public static bool MatchesFamily(SystemFamilyGroup group, string? category, string? family) =>
+        (category is null || group.Category.Equals(category, StringComparison.Ordinal)) &&
+        (family is null || group.Family.Equals(family, StringComparison.Ordinal));
+
     public static IReadOnlyList<SystemFamilyGroup> Group(IEnumerable<SystemFamilyMember> members) => members
         .DistinctBy(m => m.ElementId)
         .GroupBy(m => m.TypeId)

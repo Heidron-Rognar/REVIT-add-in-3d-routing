@@ -48,6 +48,11 @@ internal sealed class SystemFamilyWindow : Window
         public event PropertyChangedEventHandler? PropertyChanged;
         public Row(SystemFamilyGroup group) => Group = group;
     }
+    private sealed record FamilyChoice(string? Category, string? Family)
+    {
+        public string Display => Family is null ? "All families in this scope" : $"{Category} · {Family}";
+    }
+    private readonly ComboBox _family = new() { MinHeight = 28, Margin = new Thickness(0, 4, 0, 8), IsTextSearchEnabled = true };
     private readonly List<Row> _rows;
     private Row[] _filtered = Array.Empty<Row>();
     private readonly DataGrid _grid;
@@ -67,8 +72,14 @@ internal sealed class SystemFamilyWindow : Window
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
         top.Children.Add(new TextBlock { Text = system.Display, FontSize = 18, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
         top.Children.Add(new TextBlock { Text = seed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6) });
-        top.Children.Add(new TextBlock { Text = $"{snapshot.Count:N0} typed instances in this system · {snapshot.Groups.Count:N0} family/type rows · {snapshot.Omitted:N0} untyped/uncategorized members omitted. Counts cover the system, not just visible elements.", TextWrapping = TextWrapping.Wrap });
-        top.Children.Add(new TextBlock { Text = "Search category / family / type, then CHECK rows. Check filtered rows selects every visible row in the list; clearing search keeps your checks.",
+        top.Children.Add(new TextBlock { Text = $"{snapshot.Count:N0} typed instances in this scope · {snapshot.Groups.Count:N0} family/type rows · {snapshot.Omitted:N0} untyped/uncategorized members omitted. Counts cover the selected scope, not just visible elements.", TextWrapping = TextWrapping.Wrap });
+        top.Children.Add(new TextBlock { Text = "Family filter", Margin = new Thickness(0, 10, 0, 0) });
+        var families = new[] { new FamilyChoice(null, null) }.Concat(snapshot.Groups
+            .Select(g => new FamilyChoice(g.Category, g.Family)).Distinct()
+            .OrderBy(f => f.Category, StringComparer.OrdinalIgnoreCase).ThenBy(f => f.Family, StringComparer.OrdinalIgnoreCase)).ToArray();
+        _family.ItemsSource = families; _family.DisplayMemberPath = nameof(FamilyChoice.Display); _family.SelectedIndex = 0;
+        top.Children.Add(_family);
+        top.Children.Add(new TextBlock { Text = "Choose a family and/or search category / family / type, then CHECK rows. Check filtered rows selects visible rows. Changing Family clears checks; changing text search keeps them.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) });
         top.Children.Add(_search);
         var checks = new WrapPanel(); top.Children.Add(checks);
@@ -98,6 +109,13 @@ internal sealed class SystemFamilyWindow : Window
         root.Children.Add(_grid);
         foreach (var row in _rows) row.PropertyChanged += (_, _) => { if (!_batch) UpdateSummary(); };
         _search.TextChanged += (_, _) => ApplyFilter();
+        _family.SelectionChanged += (_, _) =>
+        {
+            // Changing the explicit family filter must not act on hidden checks
+            // from a previously chosen family. Text-search changes retain checks.
+            _batch = true; foreach (var row in _rows) row.Checked = false; _batch = false;
+            ApplyFilter();
+        };
         ApplyFilter();
     }
     private readonly bool _canIsolate;
@@ -110,7 +128,9 @@ internal sealed class SystemFamilyWindow : Window
     }
     private void ApplyFilter()
     {
-        _filtered = _rows.Where(r => SystemFamilyInventory.Matches(r.Group, _search.Text)).ToArray();
+        var family = (FamilyChoice)_family.SelectedItem;
+        _filtered = _rows.Where(r => SystemFamilyInventory.MatchesFamily(r.Group, family.Category, family.Family) &&
+            SystemFamilyInventory.Matches(r.Group, _search.Text)).ToArray();
         _grid.ItemsSource = _filtered; UpdateSummary();
     }
     private void SetFiltered(bool value)
