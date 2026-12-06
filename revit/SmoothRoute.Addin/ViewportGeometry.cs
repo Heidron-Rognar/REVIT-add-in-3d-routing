@@ -117,6 +117,7 @@ public sealed class ViewportRouteDraft
 {
     private readonly List<RoutePoint> _points;
     private readonly RoutePoint? _outward;
+    private readonly RoutePoint? _branchAxis;
     private readonly bool _allowAnchorReset;
     public bool AwaitingAnchor { get; private set; }
     public int ClickedCount => AwaitingAnchor ? 0 : _points.Count;
@@ -151,12 +152,13 @@ public sealed class ViewportRouteDraft
     public double SnapMm { get; private set; } = 250;
     public bool Ortho { get; set; } = true;
 
-    public ViewportRouteDraft(RoutePoint start, RoutePoint? outward, double minimumMm, bool awaitingAnchor = false)
+    public ViewportRouteDraft(RoutePoint start, RoutePoint? outward, double minimumMm, bool awaitingAnchor = false, RoutePoint? branchAxis = null)
     {
         if (!double.IsFinite(minimumMm) || minimumMm <= 0 || !double.IsFinite(start.X) || !double.IsFinite(start.Y) || !double.IsFinite(start.Z))
             throw new ArgumentException("Invalid route anchor or minimum length.");
         _points = new List<RoutePoint> { start }; _outward = outward; _minimum = minimumMm;
-        if (awaitingAnchor && outward is not null) throw new ArgumentException("Connected extensions already have a source anchor.");
+        _branchAxis = branchAxis;
+        if (awaitingAnchor && (outward is not null || branchAxis is not null)) throw new ArgumentException("Connected extensions already have a source anchor.");
         AwaitingAnchor = _allowAnchorReset = awaitingAnchor;
     }
     public void SetSnap(double mm)
@@ -178,6 +180,7 @@ public sealed class ViewportRouteDraft
         if (Math.Abs(delta.X) > 100000 || Math.Abs(delta.Y) > 100000 || Math.Abs(delta.Z) > 100000)
             throw new ArgumentException("Keep this experimental preview within 100 m of the route start.");
         var normalized = RouteGeometry.Normalize(_points.Append(candidate).ToList(), _minimum);
+        if (_branchAxis is { } axis) BranchGeometry.ValidatePerpendicular(axis, ViewportGeometry.Subtract(normalized[1], normalized[0]));
         if (_outward is { } outward)
             RouteGeometry.ClassifyStartConnection(outward, ViewportGeometry.Subtract(normalized[1], normalized[0]));
     }

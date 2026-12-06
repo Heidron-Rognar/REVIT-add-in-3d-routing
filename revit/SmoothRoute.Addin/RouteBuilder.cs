@@ -10,7 +10,7 @@ namespace SmoothRoute;
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        ExistingPipeConnection? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true)
+        IRoutePipeSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
@@ -23,8 +23,8 @@ internal static class RouteBuilder
         if (source is not null)
         {
             normalized[0] = source.Origin;
-            source.ResolveFreeEnd(document);
-            source.FittingFor(normalized[1]); // Reject a reversal before opening a transaction.
+            source.Validate(document);
+            source.ValidateDirection(normalized[1]); // Reject a reversal/non-perpendicular tee before a transaction.
         }
 
         // Original pad commands retain their confirmation. The viewport Create button is itself
@@ -36,7 +36,7 @@ internal static class RouteBuilder
                 MainInstruction = $"Create {normalized.Count - 1} {(options.IsPipe ? "pipe" : "duct")} segment(s)?",
                 MainContent = "Elbows will be created at turns using this project's routing preferences. " +
                     (source is null ? "The route will not be connected to existing elements. " :
-                        $"The route will connect to pipe {source.PipeId} using a union or elbow. " +
+                        source.CommitDescription + " " +
                         "Revit may trim the source pipe to accommodate the fitting. Its type, system and diameter are inherited. ") +
                     "No clash checking is performed. If any segment or fitting fails, all route and source-pipe changes are rolled back.",
                 CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,

@@ -31,8 +31,8 @@ public sealed class App : IExternalApplication
             "Create commits accepted points immediately, without an extra confirmation. Duct wireframes are nominal round guides only.";
         var viewport = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.ViewportExtend", "3D\nExtend", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
-        viewport.ToolTip = "Preview an extension and working plane directly in an orthographic Revit 3D view.";
-        viewport.LongDescription = "Select an open pipe end in a 3D view. Click route points over your model; Tab switches planes. " +
+        viewport.ToolTip = "Route from an open pipe end or create a 90-degree mid-pipe tee in an orthographic 3D view.";
+        viewport.LongDescription = "Choose open-end extension or mid-pipe 90-degree tee, then pick a straight pipe in a 3D view. Click route points over your model; Tab switches planes. " +
             "DirectContext3D draws the draft and active plane without creating model elements. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Release Space and mouse buttons to keep routing. Tab cycles XY/XZ/YZ; Tab then Space cycles 45-degree diagonal/sloped planes. Create commits clicked points immediately, without an extra review or confirmation. Original commands remain available as fallbacks.";
         return Result.Succeeded;

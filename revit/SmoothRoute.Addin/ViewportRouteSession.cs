@@ -14,7 +14,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly UIApplication _application;
     private readonly Document _document;
     private readonly ElementId _viewId;
-    private readonly ExistingPipeConnection? _source;
+    private readonly IRoutePipeSource? _source;
     private readonly RouteOptions _options;
     private readonly ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
@@ -34,15 +34,16 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string _message = "Click the model area to place the first point. Create real pipes commits clicked points immediately; no extra confirmation.";
 
     private ViewportRouteSession(UIApplication application, RouteOptions options, XYZ start,
-        ExistingPipeConnection? source = null)
+        IRoutePipeSource? source = null)
     {
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
         _options = options;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
-        _draft = new ViewportRouteDraft(Mm(start), source is null ? null : Direction(source.OutwardDirection), minimum,
-            awaitingAnchor: source is null);
+        _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
+            awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null);
         if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
+        else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + " First segment must be perpendicular (90°). No split occurs during preview.";
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
@@ -53,7 +54,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _timer.Tick += Tick;
     }
 
-    public static void Start(UIApplication application, ExistingPipeConnection source)
+    public static void Start(UIApplication application, IRoutePipeSource source)
     {
         var options = new RouteOptions(true, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
             source.DiameterMm, 400, 200, null);
@@ -82,7 +83,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         StartSession(application, options, Feet(seed));
     }
 
-    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, ExistingPipeConnection? source = null)
+    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRoutePipeSource? source = null)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
@@ -137,7 +138,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             { StopInApi(); return; }
             if (_document.IsReadOnly || _document.IsModifiable)
                 throw new InvalidOperationException("The project is read-only or another model edit is active. The 3D draft was cancelled.");
-            _source?.ResolveFreeEnd(_document); // Navigation must never allow attachment to a changed/occupied source.
+            _source?.Validate(_document); // Navigation must never allow attachment to a changed/occupied source.
             var uiView = uiDocument.GetOpenUIViews().FirstOrDefault(v => v.ViewId == _viewId)
                 ?? throw new InvalidOperationException("The source 3D view is no longer open.");
             var rectangle = uiView.GetWindowRectangle();
@@ -251,7 +252,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
             _overlay.UpdateHud(_draft.AwaitingAnchor ? "PLACE START POINT · XY plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
                 string.IsNullOrEmpty(cursorMessage) ? _message : cursorMessage,
-                (_source is not null ? $"Source pipe {_source.PipeId}" : "Standalone route · no existing connection") +
+                (_source is not null ? _source.Label : "Standalone route · no existing connection") +
                 (_options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
                 (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount);

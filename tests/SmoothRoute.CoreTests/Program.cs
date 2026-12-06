@@ -454,4 +454,52 @@ Check("standalone start projection honors level plus offset without a native wor
         new RoutePoint(0, 0, elevation), ViewportPlane.XY, out var hit, out _));
     Assert(RouteGeometry.Distance(hit, new RoutePoint(0, -3800, 3800)) < 1e-8);
 });
+Check("tee picking projects to the interior centreline and preserves the pipe's real elevation", () =>
+{
+    var hit = BranchGeometry.ProjectPick(new RoutePoint(0, 0, 3800), new RoutePoint(10000, 0, 3800),
+        new RoutePoint(3500, 50, 0), new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200);
+    Assert(hit == new RoutePoint(3500, 0, 3800)); // surface offset/pick Z do not move the centreline
+    hit = BranchGeometry.ProjectPick(new RoutePoint(0, 0, 1800), new RoutePoint(0, 0, 11800),
+        new RoutePoint(100, 0, 6300), new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1), 200);
+    Assert(hit == new RoutePoint(0, 0, 6300)); // vertical pipe, seen in elevation
+    hit = BranchGeometry.ProjectPick(new RoutePoint(0, 0, 1000), new RoutePoint(10000, 0, 2000),
+        new RoutePoint(2500, 50, 0), new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200);
+    Assert(hit == new RoutePoint(2500, 0, 1250)); // slope is inherited at the selected fraction
+});
+Check("tee picking rejects endpoints, near-end/short pipes and end-on/invalid picks", () =>
+{
+    var a = new RoutePoint(0, 0, 1800); var b = new RoutePoint(10000, 0, 1800);
+    foreach (var x in new[] { -100d, 0d, 100d, 9900d, 10000d, 10100d })
+        Reject(() => BranchGeometry.ProjectPick(a, b, new RoutePoint(x, 0, 0),
+            new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, a with { X = 399 }, a, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, b, a, new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, b, a with { X = double.NaN }, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, b, a, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 0));
+});
+Check("tee starts require true 90-degree branches, not inline/reverse/wye directions", () =>
+{
+    BranchGeometry.ValidatePerpendicular(new RoutePoint(10, 0, 0), new RoutePoint(0, 10, 10));
+    BranchGeometry.ValidatePerpendicular(new RoutePoint(1, 0, 1), new RoutePoint(-1, 0, 1));
+    foreach (var direction in new[] { new RoutePoint(1, 0, 0), new RoutePoint(-1, 0, 0), new RoutePoint(1, 1, 0),
+        new RoutePoint(0, 0, 0), new RoutePoint(double.NaN, 1, 0) })
+        Reject(() => BranchGeometry.ValidatePerpendicular(new RoutePoint(1, 0, 0), direction));
+    Reject(() => BranchGeometry.ValidatePerpendicular(new RoutePoint(0, 0, 0), new RoutePoint(0, 1, 0)));
+});
+Check("tee draft validates first direction atomically but permits later route turns", () =>
+{
+    var anchor = new RoutePoint(5000, 0, 1800);
+    var draft = new ViewportRouteDraft(anchor, null, 3, branchAxis: new RoutePoint(1, 0, 0));
+    Assert(!draft.AwaitingAnchor && draft.ClickedCount == 1 && !draft.CanCommit);
+    Reject(() => draft.Accept(anchor with { X = 7000 }));
+    Reject(() => draft.Accept(anchor with { X = 3000, Y = 2000 }));
+    Assert(draft.ClickedCount == 1);
+    draft.Accept(anchor with { Y = 2000 });
+    draft.Accept(anchor with { X = 7000, Y = 2000 });
+    Assert(draft.CanCommit && draft.ClickedCount == 3);
+    draft.Undo(); draft.Undo(); draft.Undo();
+    Assert(draft.Anchor == anchor && draft.ClickedCount == 1 && !draft.AwaitingAnchor);
+    Reject(() => draft.Accept(anchor with { X = 7000 }));
+    Reject(() => new ViewportRouteDraft(anchor, null, 3, awaitingAnchor: true, branchAxis: new RoutePoint(1, 0, 0)));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

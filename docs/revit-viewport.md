@@ -2,7 +2,7 @@
 
 ## Latest workflow
 
-**Add-Ins → SmoothRoute → 3D Route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Extend** connects to an existing straight pipe's open end instead. Neither opens the original 2D pad.
+**Add-Ins → SmoothRoute → 3D Route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Extend** offers **Open end** (union/elbow) or **Branch along a pipe — 90° tee** (same-size interior branch on a straight pipe). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
 
 - DirectContext3D draws a cyan accepted draft, gold cursor segment, red invalid segment and blue/violet plane grid in the actual model viewport.
 - Left-click the model input area to accept a route point. **Tab / Shift+Tab** cycles only **XY → XZ → YZ** through the **last accepted point**. **Tab then Space**, within 1.2 seconds, cycles the four 45° diagonal/sloped presets. Shift+Tab then Space reverses that group. The dropdown selects any preset directly.
@@ -10,7 +10,7 @@
 - **Create real pipes / Enter commits the clicked route immediately.** There is no separate review state, second confirmation or success popup in either 3D command. The unclicked gold cursor segment is never included. The original Create Route / Extend Pipe commands retain their confirmation dialogs.
 - Backspace / Undo point removes the last accepted point without removing the source anchor. Esc on the route input surface cancels the entire draft without model changes.
 
-**Status:** the user has built, installed and seen the earlier in-view workflow in Revit 2026. The new standalone 3D Route, hold-Space input integration, diagonal/sloped planes and one-action commit still need Windows/Revit host testing. This Linux workspace cannot run Revit or the native .NET build; syntax/static checks do not validate Win32 focus/keyboard behavior, API semantics or graphics-driver behavior.
+**Status:** the user has built, installed and seen the earlier in-view workflow in Revit 2026. The new standalone 3D Route, mid-pipe tee, hold-Space input integration, diagonal/sloped planes and one-action commit still need Windows/Revit host testing. This Linux workspace cannot run Revit or the native .NET build; syntax/static checks do not validate Win32 focus/keyboard behavior, API semantics or graphics-driver behavior.
 
 ## Start a new route without an existing pipe
 
@@ -106,7 +106,7 @@ Cancel, switching view/document, closing the source document and shutdown end th
 
 ## Deliberate limits
 
-This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing and straight-pipe **open-end extension**, not tees/reducers, existing-duct connections or a far-end connection to another existing pipe. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
+This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight-pipe **open-end extension** and explicit **same-size 90° mid-pipe tee branching**. Reducing/wye/cross/tap branches, branches from fitting bodies, existing-duct connections and a far-end connection to another existing pipe are not implemented. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
 
 Pipe-sized octagonal wireframes/centerlines are schematic, without actual elbow-family previews. No native object snaps during route capture, obstacle avoidance, collision/slope/fitting-clearance validation, or fabrication logic. Maximum 200 accepted points, offsets within 100 m of the source, Revit short-curve and model-coordinate limits apply. Camera navigation temporarily suspends point placement; the two are not simultaneous input actions.
 

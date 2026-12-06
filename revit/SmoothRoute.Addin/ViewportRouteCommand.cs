@@ -33,7 +33,18 @@ public sealed class ViewportRouteCommand : IExternalCommand
             }
             if (extendExistingPipe)
             {
-                var source = ExistingPipeConnection.Pick(uiDocument);
+                var choice = new TaskDialog("3D Extend — connection mode")
+                {
+                    MainInstruction = "Where should the new route connect?",
+                    MainContent = "Open end preserves the existing union/elbow workflow. Mid-pipe tee splits a straight pipe only when Create is clicked; the first branch segment must be perpendicular (90°). Same diameter/type/system are inherited. Existing fitting bodies, links and angled wyes are not supported.",
+                    CommonButtons = TaskDialogCommonButtons.Cancel
+                };
+                choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Extend an open pipe end", "Union or elbow; click near the open endpoint.");
+                choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Branch along a pipe — 90° tee", "Click an interior position. Splits the main and preserves both outer connections, or rolls everything back.");
+                var selected = choice.Show();
+                if (selected is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return Result.Cancelled;
+                IRoutePipeSource source = selected == TaskDialogResult.CommandLink2
+                    ? MidPipeConnection.Pick(uiDocument) : ExistingPipeConnection.Pick(uiDocument);
                 ViewportRouteSession.Start(commandData.Application, source);
             }
             else

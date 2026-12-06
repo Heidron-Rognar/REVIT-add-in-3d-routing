@@ -35,14 +35,14 @@ The self-contained `dist/index.html` can also be deployed to a static host. Font
 
 ## New: preview directly in Revit's 3D view
 
-Choose **3D Route** to start a new standalone pipe/duct, or **3D Extend** to connect to an existing pipe's open end:
+Choose **3D Route** to start a new standalone pipe/duct, or **3D Extend** to connect at an existing pipe's open end or create a same-size **90° mid-pipe tee branch**:
 
-1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For a connected extension, choose **3D Extend** and select a source pipe near its open end instead.
+1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For an existing-pipe connection, choose **3D Extend → Open end** or **Branch along a pipe — 90° tee**, then select the source at the desired position.
 2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **only XY/XZ/YZ** through the last clicked point. **Tab then Space** (within 1.2 s) cycles the four **45° diagonal/sloped planes**, not navigation. The dropdown selects any preset directly.
 3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
 4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.
 
-This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. Both modes require orthographic views. Standalone 3D Route does not auto-connect to existing elements; existing-element connections remain pipe open-end extensions only. Duct wireframes are nominal round guides, not exact rectangular/oval profiles. This is not a full Plant 3D replacement. The earlier viewport version was built and tried by the user; the **new standalone 3D Route and updated interaction still require Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
+This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. Both modes require orthographic views. Standalone 3D Route does not auto-connect to existing elements; existing-element connections are pipe open-end extensions or explicit same-size 90° interior tees. Duct wireframes are nominal round guides, not exact rectangular/oval profiles. This is not a full Plant 3D replacement. The earlier viewport version was built and tried by the user; the **new standalone/tee modes and updated interaction still require Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
 
 ## Install on your Revit computer
 
@@ -83,6 +83,7 @@ See [the Revit guide](revit/README.md) for usage, first-run checks, troubleshoot
 - A native **Tab plane routing pad**, with plane-local clicking, live segment preview, snapping, Ortho, and point undo. Tab changes planes only in the focused WPF pad, **not** the Revit model viewport. Native-pad compass locks use **Tab then N/S/E/W/U/D** (within 1.2s), mapped to internal ±Y/±X/±Z; repeat to unlock or use Tab then F. These are not Project/True North directions.
 - Revit pipe/duct creation and elbows using the project's routing preferences.
 - Existing-pipe open-end extension: inherited type/system/diameter, union or elbow connection, and physical-connection verification.
+- Experimental **3D Extend → Mid-pipe tee**: pick along a straight pipe, route a perpendicular same-size branch, then split/create/verify the tee only at Create. [Tee limits and mandatory host tests](docs/revit-tee-branch.md).
 - One undoable transaction; errors roll back the whole route and any source-pipe changes.
 - Validation for short/duplicate points, exact reversals, invalid coordinates and point count; straight-run simplification.
 - Per-user build/install/uninstall PowerShell scripts and Revit-independent geometry test source.
@@ -99,11 +100,11 @@ Close Revit and run `.\scripts\Install-Revit.ps1` again to rebuild/reinstall the
 5. Confirm creation. A straight extension requires a compatible **union**; a turn requires a compatible **elbow** in the type's routing preferences. Revit may trim the selected pipe end for the fitting.
 6. Check the physical connection in Revit. Undo once to remove the route and restore the source pipe.
 
-This is open-end extension only, not tee insertion or routing between two existing pipes. More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
+The original **Extend Pipe** command is open-end only. For experimental tee insertion use **3D Extend → Branch along a pipe — 90° tee**; routing between two existing pipes is not implemented. More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
 
 ## What is NOT implemented
 
-Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, tees/branches, connections to a second existing pipe at the route end, existing-duct/equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
+Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, connections to a second existing pipe at the route end, existing-duct/equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
 
 The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior.
 

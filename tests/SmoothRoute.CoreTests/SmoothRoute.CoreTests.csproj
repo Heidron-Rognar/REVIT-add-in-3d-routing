@@ -12,5 +12,6 @@
     <Compile Include="../../revit/SmoothRoute.Addin/ViewportGeometry.cs" Link="ViewportGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ViewportPlanes.cs" Link="ViewportPlanes.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/HoldNavigationState.cs" Link="HoldNavigationState.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/BranchGeometry.cs" Link="BranchGeometry.cs" />
   </ItemGroup>
 </Project>
