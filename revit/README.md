@@ -1,5 +1,7 @@
 # Revit 2026 build, deployment and usage
 
+**New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](../docs/revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
+
 **New: existing round/rectangular duct connections.** The unified open-end and tee choices now accept ducts with inherited profile/dimensions and rectangular roll preservation checks. [Scope and mandatory Revit tests](../docs/revit-duct-connections.md). Experimental: no native compile/host test was possible here.
 
 ## Prerequisites
@@ -49,7 +51,7 @@ Use **Add-Ins → SmoothRoute → 3D Routing → New route** from an **orthograp
 
 Rendering uses DirectContext3D temporary wireframes and a nearly transparent modeless WPF input/HUD overlay. No model element or SketchPlane is created for preview. Mouse/key callbacks only enqueue data; ExternalEvent handles Revit API access. Hold-Space navigation uses physical input polling and a short-lived **current-UI-thread-only Space keyboard filter** to suppress native Space autorepeat while the overlay is hidden; it is not a global/mouse hook or synthetic input. See [the full viewport guide](../docs/revit-viewport.md) for input scope, cleanup, limitations and required Windows/Revit tests.
 
-Scope includes standalone pipe/duct viewport routes, **open-end native pipe/duct extension** and experimental **same-size 90° mid-run tees in 3D Routing** (round/rectangular existing ducts only). Duct preview wireframes are nominal circular guides, not exact rectangular/oval profile envelopes. Perspective views, native object snaps, collision/fitting-clearance checking and real fitting preview are not implemented. The working pad/XYZ/horizontal commands remain as fallbacks. The earlier viewport version was user-built and tried in Revit; the user reported all prior routing choices working, but the **new duct connection support has not yet been host-verified here**.
+Scope includes standalone pipe/duct viewport routes, **open-end native pipe/duct extension** and experimental **same-size 90° mid-run tees in 3D Routing** (round/rectangular existing ducts only). Duct preview wireframes are nominal circular guides, not exact rectangular/oval profile envelopes. Perspective views, general hover/object snaps, collision/fitting-clearance checking and real fitting preview are not implemented. The working pad/XYZ/horizontal commands remain as fallbacks. The earlier viewport version was user-built and tried in Revit; the user reported all prior routing choices working, but the **new duct finish-snap/takeoff support has not yet been host-verified here**.
 
 The installer now backs up known prior installation files and manifest under `%LOCALAPPDATA%\SmoothRoute\Backups\2026\<timestamp>\` before replacing a successfully built update. See the viewport guide for rollback instructions.
 
@@ -147,7 +149,7 @@ To update an existing installation, close Revit and rerun `scripts\Install-Revit
 
 A source with no valid piping system type/reference level is rejected. Exact reversal back into the source is rejected before model changes. Unsupported angles, fittings, clearance or source edit restrictions abort the entire transaction.
 
-**The original Extend Pipe command is open-end only.** For experimental interior tee insertion/splitting use [3D Routing → Mid-pipe tee](../docs/revit-tee-branch.md). **Not implemented:** reducing/wye branches, replacing an occupied end's fitting, connections to a second pipe at the route's far end, equipment connectors, existing oval/flex/fabrication/linked duct connections, reducers or clash avoidance. Merely ending the route near another existing element does not connect it.
+**The original Extend Pipe command is open-end only.** For experimental interior tee insertion/splitting use [3D Routing → Mid-pipe tee](../docs/revit-tee-branch.md). **Not implemented:** reducing/wye branches, replacing an occupied end's fitting, equipment connectors, existing oval/flex/fabrication/linked duct connections, reducers or clash avoidance. Merely ending the route near another existing element does not connect it.
 
 ## Transaction and failure behavior
 

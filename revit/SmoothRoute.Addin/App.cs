@@ -31,7 +31,7 @@ public sealed class App : IExternalApplication
             "Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Space cycles 45-degree planes. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. " +
             "Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
-            "Round/rectangular ducts inherit profile/dimensions. No reducers, oval-duct connections or automatic far-end connection to another existing run.";
+            "Round/rectangular ducts inherit profile/dimensions. Use Snap finish to existing to finish on a second run without restarting; true duct takeoffs have a separate action. No reducers, oval-duct connections or automatic proximity-based connection.";
         return Result.Succeeded;
     }
 

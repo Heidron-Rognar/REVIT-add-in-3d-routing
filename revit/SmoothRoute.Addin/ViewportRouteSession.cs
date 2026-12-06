@@ -16,6 +16,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly ElementId _viewId;
     private readonly IRouteSource? _source;
     private readonly RouteOptions _options;
+    private RouteDestination? _destination;
     private readonly ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
     private readonly ViewportRouteOverlay _overlay;
@@ -194,10 +195,27 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.ToggleOrtho: _draft.Ortho = !_draft.Ortho; redraw = true; break;
                     case ViewportOperation.Snap: _draft.SetSnap(request.Value); redraw = true; break;
                     case ViewportOperation.Undo:
+                        if (_destination is not null) { _destination = null; _message = "Finish snap removed. Continue routing or pick another destination."; }
                         _draft.Undo(); redraw = true;
                         if (_draft.AwaitingAnchor) _message = "Click a new START point on the level + offset XY plane.";
                         break;
+                    case ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
+                        _requests.Clear(); _pointer = null;
+                        _overlay.HideForApi();
+                        try
+                        {
+                            var destination = RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor),
+                                request.Operation == ViewportOperation.FinishTakeoff, _source?.SourceId);
+                            var point = Mm(destination.Point);
+                            ValidateCandidate(point);
+                            _draft.Accept(point); _destination = destination;
+                            _message = destination.Label + ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
+                        }
+                        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
+                        catch (Exception ex) { _message = "Finish not snapped; draft unchanged. " + ex.Message; }
+                        _requests.Clear(); _overlay.ShowDrawing(bounds); redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
+                        if (_destination is not null) { _message = "Finish is locked. Create to connect, or Backspace to remove the finish and keep drawing."; break; }
                         if (!Project(screen, out var pick, out var pickError)) _message = pickError;
                         else
                         {
@@ -216,7 +234,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _overlay.HideForApi();
                         try
                         {
-                            if (RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(), requireConfirmation: false, showSuccessDialog: false))
+                            if (RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(), requireConfirmation: false, showSuccessDialog: false, destination: _destination))
                             { StopInApi(); return; }
                             _message = "Creation was not completed. Your draft is still available.";
                         }
@@ -232,7 +250,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             else _overlay.Place(bounds);
             RoutePoint? cursor = null;
             var valid = false; var cursorMessage = "";
-            if (_pointer is { } pointer)
+            if (_destination is null && _pointer is { } pointer)
             {
                 if (Project(pointer, out var projected, out var reason))
                 {
@@ -252,9 +270,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _overlay.UpdateHud(_draft.AwaitingAnchor ? "PLACE START POINT · XY plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
                 string.IsNullOrEmpty(cursorMessage) ? _message : cursorMessage,
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +
+                (_destination is not null ? "\n" + _destination.Label : "") +
                 (_options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
-                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount);
+                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null);
             if (redraw)
             {
                 _server.Update(Preview(cursor, valid));
@@ -282,7 +301,17 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     {
         var step = Math.Max(_draft.SnapMm, 500);
         if (!_draft.AwaitingAnchor)
-            return ViewportGeometry.BuildPreview(_draft.Points, cursor, valid, _draft.Plane, _options.DiameterMm, step);
+        {
+            var lines = ViewportGeometry.BuildPreview(_draft.Points, cursor, valid, _draft.Plane, _options.DiameterMm, step).ToList();
+            if (_destination is { } target)
+            {
+                lines.Add(new PreviewLine(Mm(target.MainStart), Mm(target.MainEnd), PreviewInk.Candidate));
+                var p = Mm(target.Point); var radius = Math.Max(100, _options.DiameterMm / 2);
+                foreach (var axis in new[] { new RoutePoint(radius, 0, 0), new RoutePoint(0, radius, 0), new RoutePoint(0, 0, radius) })
+                    lines.Add(new PreviewLine(ViewportGeometry.Subtract(p, axis), ViewportGeometry.Add(p, axis), PreviewInk.Candidate));
+            }
+            return lines;
+        }
         // Before the first click: grid + cursor cross only, never a segment from the seed.
         return ViewportGeometry.BuildAnchorPreview(_draft.Anchor, cursor, valid, step);
     }

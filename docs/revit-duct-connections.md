@@ -2,6 +2,8 @@
 
 Use **Add-Ins → SmoothRoute → 3D Routing** in an orthographic 3D view. The existing open-end and tee choices now accept **native straight pipes or round/rectangular HVAC ducts**. Pipe routing and the original Create Route / Extend Pipe pad commands remain available; Extend Pipe remains pipe-only.
 
+For the newer **finish-on-existing** workflow and real duct takeoffs without restarting a draft, see [destination snapping](revit-destination-snapping.md). The source-first modes described below remain union/elbow/tee modes, not source takeoffs.
+
 ## Duct workflow
 
 - **Connect to an open pipe / duct end**: pick near the desired free duct endpoint. An occupied or ambiguous end is rejected. The first segment must continue straight (union) or turn 90° (elbow), not reverse or make an angled transition.
@@ -14,7 +16,7 @@ Use **Add-Ins → SmoothRoute → 3D Routing** in an orthographic 3D view. The e
 
 Configure same-size union, 90° elbow and tee families/routing rules for the source duct type and dimensions. Unsupported families, fitting take-off lengths and rectangular branch orientations can still cause Revit to reject a route; the conservative endpoint exclusion of max(100 mm, twice the largest cross-section dimension, short-curve tolerance) is not a fitting-clearance guarantee. Start with long segments.
 
-Existing sources must be editable, unpinned, ungrouped native straight two-end ducts, without intermediate taps. No existing oval/flex/fabrication/linked duct, fitting-body branch, reducer, transition, wye, cross, tap, occupied fitting replacement or far-end auto-connect is included. Standalone oval ducts remain available where the project's content supports them.
+Existing sources must be editable, unpinned, ungrouped native straight two-end ducts, without intermediate taps. No existing oval/flex/fabrication/linked duct, fitting-body branch, reducer, transition, wye, cross, occupied fitting replacement or automatic proximity-based far-end connection is included. Standalone oval ducts remain available where the project's content supports them.
 
 The wireframe is a **nominal circular guide**, using the largest rectangular dimension; it is not the actual rectangular envelope, fitting preview or clash/clearance check.
 

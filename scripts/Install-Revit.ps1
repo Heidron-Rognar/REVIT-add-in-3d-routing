@@ -60,4 +60,4 @@ $manifestPath = Join-Path $manifestDirectory 'SmoothRoute.addin'
 Write-Host "Installed: $manifestPath"
 Write-Host "Assembly:  $(Join-Path $destination 'SmoothRoute.Addin.dll')"
 Write-Host 'Start Revit 2026, allow this unsigned add-in only if you trust the source, then open a COPY of a project.'
-Write-Host 'Run Add-Ins > SmoothRoute > 3D Routing (new pipe/duct route, open end or mid-run tee), Create Route or Extend Pipe. See revit/README.md and docs/revit-duct-connections.md for smoke tests and known limits.'
+Write-Host 'Run Add-Ins > SmoothRoute > 3D Routing (new pipe/duct route, open end or mid-run tee), Create Route or Extend Pipe. See revit/README.md and docs/revit-destination-snapping.md for finish snaps/takeoffs and smoke tests and known limits.'

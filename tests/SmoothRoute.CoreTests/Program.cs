@@ -543,4 +543,53 @@ Check("duct roll angles have the right handedness and preserve half-turn symmetr
     Assert(Math.Abs(DuctGeometry.RollAngle(new RoutePoint(Math.Sqrt(0.5), Math.Sqrt(0.5), 0), y, z) - Math.PI / 4) < 1e-10);
     Reject(() => DuctGeometry.RollAngle(z, y, z));
 });
+Check("destination snap finds perpendicular centreline finishes above, below and on both sides", () =>
+{
+    var a = new RoutePoint(0, 0, 0); var b = new RoutePoint(10000, 0, 0);
+    foreach (var anchor in new[] { new RoutePoint(5000, 2000, 0), new RoutePoint(5000, -2000, 0), new RoutePoint(5000, 0, 2000), new RoutePoint(5000, 0, -2000) })
+    {
+        var foot = DestinationGeometry.PerpendicularFoot(a, b, anchor, new RoutePoint(5010, 0, 0), 500, 20);
+        Assert(RouteGeometry.Distance(foot, new RoutePoint(5000, 0, 0)) < 1e-8);
+    }
+});
+Check("destination snaps respect reversed, vertical and oblique main directions", () =>
+{
+    var vertical = DestinationGeometry.PerpendicularFoot(new RoutePoint(0, 0, 10000), new RoutePoint(0, 0, 0),
+        new RoutePoint(2000, 0, 4000), new RoutePoint(0, 0, 4000), 500, 10);
+    Assert(RouteGeometry.Distance(vertical, new RoutePoint(0, 0, 4000)) < 1e-8);
+    var oblique = DestinationGeometry.PerpendicularFoot(new RoutePoint(10000, 10000, 0), new RoutePoint(0, 0, 0),
+        new RoutePoint(6000, 4000, 0), new RoutePoint(5000, 5000, 0), 500, 10);
+    Assert(RouteGeometry.Distance(oblique, new RoutePoint(5000, 5000, 0)) < 1e-8);
+});
+Check("destination snap refuses hidden relocation, short mains and near-end or inline branches", () =>
+{
+    var a = new RoutePoint(0, 0, 0); var b = new RoutePoint(10000, 0, 0);
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(5000, 2000, 0), new RoutePoint(6000, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(100, 2000, 0), new RoutePoint(100, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(9900, 2000, 0), new RoutePoint(9900, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(5000, 0, 0), new RoutePoint(5000, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, new RoutePoint(1000, 0, 0), new RoutePoint(500, 2000, 0), new RoutePoint(500, 0, 0), 500, 20));
+});
+Check("destination snap rejects non-finite and invalid tolerances", () =>
+{
+    var a = new RoutePoint(0, 0, 0); var b = new RoutePoint(10000, 0, 0); var anchor = new RoutePoint(5000, 2000, 0); var pick = new RoutePoint(5000, 0, 0);
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick, -1, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick, 500, 0));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick, 500, double.NaN));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor with { X = double.NaN }, pick, 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick with { Z = double.PositiveInfinity }, 500, 20));
+});
+Check("exact destination finishes bypass grid without moving earlier points; point undo restores draft", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 0), null, 3);
+    draft.Accept(new RoutePoint(1000, 0, 0));
+    var finish = new RoutePoint(1000, 1234.56, 2000);
+    draft.Accept(finish);
+    Assert(draft.CanCommit && draft.Points.Count == 3 && draft.Anchor == finish);
+    Assert(draft.Points[0] == new RoutePoint(0, 0, 0) && draft.Points[1] == new RoutePoint(1000, 0, 0));
+    draft.Undo();
+    Assert(draft.Points.Count == 2 && draft.Anchor == new RoutePoint(1000, 0, 0));
+    draft.Accept(new RoutePoint(1000, -2000, 0));
+    Assert(draft.Points.Count == 3);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

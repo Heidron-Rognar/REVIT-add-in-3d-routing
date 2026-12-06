@@ -17,7 +17,7 @@
 8. **Create** immediately creates the branch, splits the main and inserts a tee in one transaction. There is no second confirmation, matching the other viewport workflows. No split, pipe or fitting exists merely to preview.
 9. Inspect physical connections, both original outer ends and system/size. **Undo once** restores the unsplit original main and removes the branch/tee. Cancel before Create leaves the main untouched.
 
-A 45°-oriented branch can still be a 90° tee relative to a differently oriented main; validation uses the actual 3D vector dot product, not a world-axis name. Initial scope is a **same-type, same-system, same-diameter, 90° tee**, not a reducing/wye/tap/cross branch or a far-end connection from an independently started route.
+A 45°-oriented branch can still be a 90° tee relative to a differently oriented main; validation uses the actual 3D vector dot product, not a world-axis name. Initial scope is a **same-type, same-system, same-diameter, 90° tee**, not a reducing/wye/tap/cross branch. For the separate finish-from-a-running-route workflow and true duct takeoffs, see [destination snapping](revit-destination-snapping.md).
 
 ## Guardrails and fitting requirements
 

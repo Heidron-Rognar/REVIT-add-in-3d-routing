@@ -1,5 +1,7 @@
 # SmoothRoute — Revit 2026 routing prototype
 
+**New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](docs/revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
+
 This repository includes **source for a native Revit 2026 add-in**, including a unified in-view **3D Routing** command for new routes, pipe/duct open-end extensions and mid-run tees. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
 
 **Status: experimental, not Revit-host verified.** No precompiled installer or DLL is included. The source must be built on Windows against your installed Revit 2026 API. Compile and run the smoke tests below before trusting it with a real project. Always begin with a disposable copy.
@@ -102,11 +104,11 @@ Close Revit and run `.\scripts\Install-Revit.ps1` again to rebuild/reinstall the
 5. Confirm creation. A straight extension requires a compatible **union**; a turn requires a compatible **elbow** in the type's routing preferences. Revit may trim the selected pipe end for the fitting.
 6. Check the physical connection in Revit. Undo once to remove the route and restore the source pipe.
 
-The original **Extend Pipe** command is open-end only. For experimental tee insertion use **3D Routing → Branch along a pipe / duct — 90° tee**; routing between two existing pipes is not implemented. More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
+The original **Extend Pipe** command is open-end only. For experimental tee insertion use **3D Routing → Branch along a pipe / duct — 90° tee**; finish a running route with **Snap finish to existing** without restarting ([guide](docs/revit-destination-snapping.md)). More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
 
 ## What is NOT implemented
 
-Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, connections to a second existing pipe at the route end, existing oval/flex/fabrication/linked duct or equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
+Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, existing oval/flex/fabrication/linked duct or equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
 
 The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior.
 

@@ -1,5 +1,7 @@
 # Revit 2026 in-view 3D routing
 
+**New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
+
 ## Latest workflow
 
 **Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along a pipe / duct — 90° tee** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
@@ -108,9 +110,9 @@ Cancel, switching view/document, closing the source document and shutdown end th
 
 ## Deliberate limits
 
-This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight pipe and round/rectangular duct **open-end extension** and explicit **same-size 90° mid-run tee branching**. Reducing/wye/cross/tap branches, branches from fitting bodies, existing oval/flex/fabrication/linked duct connections and a far-end connection to another existing run are not implemented. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
+This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight pipe and round/rectangular duct **open-end extension** and explicit **same-size 90° mid-run tee branching**. Reducing/wye/cross branches, branches from fitting bodies and existing oval/flex/fabrication/linked duct connections are not implemented. Explicit end-of-route snaps now support an open-end join, split tee, or true duct takeoff; mere proximity still does not connect anything. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
 
-Pipe-sized octagonal wireframes/centerlines are schematic, without actual elbow-family previews. No native object snaps during route capture, obstacle avoidance, collision/slope/fitting-clearance validation, or fabrication logic. Maximum 200 accepted points, offsets within 100 m of the source, Revit short-curve and model-coordinate limits apply. Camera navigation temporarily suspends point placement; the two are not simultaneous input actions.
+Pipe-sized octagonal wireframes/centerlines are schematic, without actual elbow-family previews. No general hover/object snaps during ordinary route capture (use the explicit finish-snap action), obstacle avoidance, collision/slope/fitting-clearance validation, or fabrication logic. Maximum 200 accepted points, offsets within 100 m of the source, Revit short-curve and model-coordinate limits apply. Camera navigation temporarily suspends point placement; the two are not simultaneous input actions.
 
 Perspective views, plans, sections and templates are not supported. Graphics follow native view occlusion/clipping; display style, section boxes, DPI and graphics drivers affect visibility. Multi-monitor alignment and native input behavior must be checked in Revit, not inferred from browser tests.
 

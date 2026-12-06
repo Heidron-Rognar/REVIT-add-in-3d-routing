@@ -10,7 +10,7 @@ namespace SmoothRoute;
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true)
+        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
@@ -28,6 +28,15 @@ internal static class RouteBuilder
             source.ValidateDirection(normalized[1]); // Reject a reversal/non-perpendicular tee before a transaction.
         }
 
+        if (destination is not null)
+        {
+            if (source?.SourceId == destination.TargetId)
+                throw new ArgumentException("Connecting back to the same source run is not supported. Choose a different destination.");
+            destination.ValidateRouteOptions(document, options);
+            normalized[^1] = destination.Point;
+            destination.Validate(document, normalized[^2]);
+        }
+
         // Original pad commands retain their confirmation. The viewport Create button is itself
         // the explicit commit action, as requested; no review screen or second confirmation there.
         if (requireConfirmation)
@@ -36,7 +45,7 @@ internal static class RouteBuilder
             {
                 MainInstruction = $"Create {normalized.Count - 1} {(options.IsPipe ? "pipe" : "duct")} segment(s)?",
                 MainContent = "Elbows will be created at turns using this project's routing preferences. " +
-                    (source is null ? "The route will not be connected to existing elements. " :
+                    (source is null ? (destination is null ? "The route will not be connected to existing elements. " : destination.Label + ". ") :
                         source.CommitDescription + " " +
                         "Revit may trim the source to accommodate the fitting. Its type, system, profile and dimensions are inherited. ") +
                     "No clash checking is performed. If any segment or fitting fails, all route and source changes are rolled back.",
@@ -65,6 +74,7 @@ internal static class RouteBuilder
             segments.Add(curve);
         }
         document.Regenerate();
+        destination?.PrepareSegments(document, segments, source is not null);
         // Connect the source first; subsequent bends must leave this connection intact.
         var sourceFittingId = source?.Join(document, segments[0], normalized[1]);
         for (var i = 0; i < segments.Count - 1; i++)
@@ -86,14 +96,20 @@ internal static class RouteBuilder
                     "and that adjacent segments leave enough space for the fitting. " + ex.Message, ex);
             }
         }
+        var destinationFittingId = destination?.Join(document, segments[^1], normalized[^2]);
         foreach (var segment in segments) source?.VerifySegment(segment);
+        destination?.VerifySegments(segments);
+        if (destination is not null && destinationFittingId is not null)
+            destination.Verify(document, segments[^1], destinationFittingId);
+
         if (source is not null && sourceFittingId is not null)
             source.VerifyConnection(document, segments[0], sourceFittingId);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit did not commit the route. " + string.Join("; ", failures.Errors));
 
         if (showSuccessDialog) TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
-            (source is null ? "\n\n" : " Connected to the existing source with one additional fitting.\n\n") +
+            (source is null ? "" : " Connected to the existing source with one additional fitting.") +
+            (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
             "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;
     }

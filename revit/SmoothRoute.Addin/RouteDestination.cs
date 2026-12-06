@@ -1,0 +1,335 @@
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.Plumbing;
+using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Selection;
+
+namespace SmoothRoute;
+
+internal enum DestinationKind { OpenEnd, Tee, DuctTakeoff }
+
+// Identity/geometry snapshot only. Pick and preview never transact. All fitting work is
+// performed by RouteBuilder inside its one rollback boundary, including a true duct takeoff.
+internal sealed class RouteDestination
+{
+    private sealed record Peer(ElementId OwnerId, int PortId);
+    private sealed record TapState(XYZ Point, IReadOnlyList<Peer> Peers);
+    private sealed record Profile(ConnectorProfileType Shape, double A, double B);
+    private sealed record EndState(int Id, XYZ Point, XYZ Width, XYZ Outward, IReadOnlyList<Peer> Peers);
+    private readonly EndState[] _ends;
+    private readonly TapState[] _taps;
+    private readonly ElementId _typeId, _systemId, _levelId;
+    private readonly bool _pipe;
+    private readonly ConnectorProfileType _shape;
+    private readonly double _width, _height, _diameter;
+    private readonly int _endId;
+    private readonly XYZ _widthAxis, _outward;
+    private readonly Dictionary<ElementId, Profile> _routeProfiles = new();
+    private readonly Dictionary<ElementId, XYZ> _routeWidths = new();
+    private readonly Dictionary<ElementId, (XYZ Direction, XYZ Start)> _routeLines = new();
+    private ElementId _splitId = ElementId.InvalidElementId;
+    public ElementId TargetId { get; }
+    public XYZ Point { get; }
+    public XYZ MainStart { get; }
+    public XYZ MainEnd { get; }
+    public DestinationKind Kind { get; }
+    public string Label => $"FINISH → {(_pipe ? "PIPE" : "DUCT")} {TargetId} · " + (Kind switch
+    {
+        DestinationKind.OpenEnd => "OPEN END (union / elbow)",
+        DestinationKind.Tee => "SPLIT + TEE",
+        _ => "TAKEOFF (main not split)"
+    });
+
+    private RouteDestination(MEPCurve main, List<Connector> ends, XYZ point, DestinationKind kind, Connector? selected)
+    {
+        TargetId = main.Id; Point = point; Kind = kind; _pipe = main is Pipe;
+        var line = (Line)((LocationCurve)main.Location).Curve;
+        MainStart = line.GetEndPoint(0); MainEnd = line.GetEndPoint(1);
+        _typeId = main.GetTypeId(); _systemId = SystemId(main); _levelId = main.ReferenceLevel.Id;
+        var profile = selected ?? ends[0]; _shape = profile.Shape;
+        _diameter = _shape == ConnectorProfileType.Round ? profile.Radius * 2 : 0;
+        _width = _shape == ConnectorProfileType.Rectangular ? profile.Width : 0;
+        _height = _shape == ConnectorProfileType.Rectangular ? profile.Height : 0;
+        _widthAxis = profile.CoordinateSystem.BasisX;
+        _outward = selected?.CoordinateSystem.BasisZ ?? line.Direction;
+        _endId = selected?.Id ?? -1;
+        _taps = Taps(main).Select(c => new TapState(c.Origin, Peers(c))).ToArray();
+        _ends = ends.Select(c => new EndState(c.Id, c.Origin, c.CoordinateSystem.BasisX, c.CoordinateSystem.BasisZ, Peers(c))).ToArray();
+    }
+
+    public static RouteDestination Pick(UIDocument uiDocument, RouteOptions options, XYZ anchor, bool takeoff, ElementId? sourceId)
+    {
+        var reference = uiDocument.Selection.PickObject(ObjectType.Element, new TargetFilter(options.IsPipe, sourceId),
+            takeoff ? "Pick a straight DUCT near the perpendicular finish. True takeoff, not a split tee. Esc keeps the draft."
+                : "Pick near an OPEN pipe/duct end, or inside a straight run for a perpendicular TEE. Esc keeps the draft.");
+        var main = Resolve(uiDocument.Document, reference.ElementId);
+        var ends = Ends(main, takeoff);
+        if (main.ReferenceLevel is null || SystemId(main) != options.SystemTypeId)
+            throw new ArgumentException("The destination must have a reference level and the same system type as your route. Route settings are not changed automatically.");
+        if (ends.Any(c => c.Shape is not (ConnectorProfileType.Round or ConnectorProfileType.Rectangular)))
+            throw new ArgumentException("Only round pipe and round/rectangular duct destinations are supported.");
+        var view = uiDocument.ActiveView;
+        var uiView = uiDocument.GetOpenUIViews().First(v => v.ViewId == view.Id);
+        var rect = uiView.GetWindowRectangle(); var corners = uiView.GetZoomCorners();
+        // Pixel tolerance is converted on both screen axes; no hidden depth/nearest-element search.
+        var span = corners[1] - corners[0];
+        var unitsPerPixel = Math.Max(Math.Abs(span.DotProduct(view.RightDirection)) / Math.Max(1, rect.Right - rect.Left),
+            Math.Abs(span.DotProduct(view.UpDirection)) / Math.Max(1, rect.Bottom - rect.Top));
+        double ViewDistance(XYZ a, XYZ b)
+        {
+            var d = a - b; return Math.Sqrt(Math.Pow(d.DotProduct(view.RightDirection), 2) + Math.Pow(d.DotProduct(view.UpDirection), 2));
+        }
+        var ordered = ends.OrderBy(c => ViewDistance(c.Origin, reference.GlobalPoint)).ToList();
+        Connector? selected = null;
+        if (!takeoff && ViewDistance(ordered[0].Origin, reference.GlobalPoint) <= unitsPerPixel * 18)
+        {
+            if (Math.Abs(ViewDistance(ordered[0].Origin, reference.GlobalPoint) - ViewDistance(ordered[1].Origin, reference.GlobalPoint)) < unitsPerPixel * 2)
+                throw new ArgumentException("Destination ends overlap in this view. Orbit and pick again.");
+            selected = ordered[0];
+            if (selected.IsConnected) throw new ArgumentException("The picked destination end is occupied. No fitting replacement is performed.");
+        }
+        XYZ point;
+        var kind = selected is not null ? DestinationKind.OpenEnd : takeoff ? DestinationKind.DuctTakeoff : DestinationKind.Tee;
+        if (selected is not null) point = selected.Origin;
+        else
+        {
+            if (takeoff && main is not Duct) throw new ArgumentException("Takeoff requires a duct destination.");
+            var profile = ends[0];
+            var size = profile.Shape == ConnectorProfileType.Round ? profile.Radius * 2 : Math.Max(profile.Width, profile.Height);
+            var clearance = Math.Max(100, Math.Max(size * 304.8 * 2, uiDocument.Document.Application.ShortCurveTolerance * 304.8 * 1.01));
+            var line = (Line)((LocationCurve)main.Location).Curve;
+            var picked = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(reference.GlobalPoint),
+                V(view.RightDirection), V(view.UpDirection), clearance);
+            var axis = line.Direction;
+            var visibleFraction = Math.Sqrt(Math.Pow(axis.DotProduct(view.RightDirection), 2) + Math.Pow(axis.DotProduct(view.UpDirection), 2));
+            var foot = DestinationGeometry.PerpendicularFoot(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(anchor), picked,
+                clearance, Math.Max(1, unitsPerPixel * 24 * 304.8 / visibleFraction));
+            point = new XYZ(foot.X / 304.8, foot.Y / 304.8, foot.Z / 304.8);
+        }
+        if (takeoff)
+        {
+            var profile = ends[0];
+            var clearance = Math.Max(100 / 304.8, 2 * (profile.Shape == ConnectorProfileType.Round ? profile.Radius * 2 : Math.Max(profile.Width, profile.Height)));
+            if (Taps(main).Any(c => c.Origin.DistanceTo(point) < clearance))
+                throw new ArgumentException("The finish is too close to an existing takeoff. Move the last route point along the main and pick again.");
+        }
+        var result = new RouteDestination(main, ends, point, kind, selected);
+        result.ValidateRouteOptions(uiDocument.Document, options);
+        result.Validate(uiDocument.Document, anchor);
+        return result;
+    }
+
+    public void ValidateRouteOptions(Document document, RouteOptions options)
+    {
+        if (_pipe != options.IsPipe) throw new ArgumentException("Pipe and duct cannot be connected to each other.");
+        // A real takeoff may have a smaller/different-profile duct branch. Tees/end joins
+        // are deliberately matching-profile and matching-size, never implicit reducers.
+        var type = document.GetElement(options.TypeId) as MEPCurveType;
+        if (!_pipe && (type is not DuctType ductType || ductType.Shape is not (ConnectorProfileType.Round or ConnectorProfileType.Rectangular)))
+            throw new ArgumentException("Destination connections require a round or rectangular duct route.");
+        if (Kind == DestinationKind.DuctTakeoff) return;
+        if (!_pipe && ((DuctType)type!).Shape != _shape)
+            throw new ArgumentException("The route and destination profiles must match; no transition is inserted.");
+        if ((_shape == ConnectorProfileType.Round && Math.Abs(options.DiameterMm - _diameter * 304.8) > 0.001) ||
+            (_shape == ConnectorProfileType.Rectangular && (Math.Abs(options.WidthMm - _width * 304.8) > 0.001 || Math.Abs(options.HeightMm - _height * 304.8) > 0.001)))
+            throw new ArgumentException("End/tee snaps require matching dimensions. Use a duct takeoff for a different branch size where the project's content supports it.");
+    }
+
+    public void Validate(Document document, XYZ previous)
+    {
+        var main = Resolve(document, TargetId); CheckMainProperties(main);
+        var line = (Line)((LocationCurve)main.Location).Curve;
+        if (!Near(line.GetEndPoint(0), MainStart) || !Near(line.GetEndPoint(1), MainEnd))
+            throw new InvalidOperationException("The destination moved. Undo the finish snap and pick it again.");
+        CheckOuter(Ends(main, Kind == DestinationKind.DuctTakeoff), false);
+        CheckTaps(main, false);
+        if (Kind == DestinationKind.OpenEnd)
+        {
+            var end = main.ConnectorManager.Lookup(_endId);
+            if (end is null || end.IsConnected || !Near(end.Origin, Point))
+                throw new InvalidOperationException("The snapped destination end is no longer open.");
+            // The fitting's outward branch direction is opposite the route's final direction.
+            if (_pipe) RouteGeometry.ClassifyStartConnection(V(_outward), V(previous - Point));
+            else DuctGeometry.ValidateEndDirection(V(_outward), V(previous - Point));
+        }
+        else BranchGeometry.ValidatePerpendicular(V(MainEnd - MainStart), V(previous - Point));
+    }
+
+    public void PrepareSegments(Document document, IReadOnlyList<MEPCurve> segments, bool hasSource)
+    {
+        _routeWidths.Clear(); _routeLines.Clear(); _routeProfiles.Clear();
+        // A standalone rectangular route can be roll-aligned backwards from its finish.
+        // A source-connected route keeps its source frame; incompatible targets fail safely.
+        var tangent = _outward; var width = _widthAxis;
+        for (var i = segments.Count - 1; i >= 0; i--)
+        {
+            var segment = segments[i]; var line = (Line)((LocationCurve)segment.Location).Curve;
+            if (segment is Duct && !hasSource && _shape == ConnectorProfileType.Rectangular && Kind != DestinationKind.DuctTakeoff)
+            {
+                var backwards = line.Direction.Negate();
+                var desired = DuctGeometry.TransportWidth(V(width), V(tangent), V(backwards));
+                var end = Ends(segment, false)[0];
+                var angle = DuctGeometry.RollAngle(V(end.CoordinateSystem.BasisX), desired, V(line.Direction));
+                if (Math.Abs(angle) > 1e-8) ElementTransformUtils.RotateElement(document, segment.Id, line, angle);
+                document.Regenerate();
+                line = (Line)((LocationCurve)segment.Location).Curve;
+                tangent = backwards; width = new XYZ(desired.X, desired.Y, desired.Z);
+            }
+            var profile = Ends(segment, false)[0];
+            _routeProfiles[segment.Id] = ReadProfile(profile);
+            if (profile.Shape == ConnectorProfileType.Rectangular) _routeWidths[segment.Id] = profile.CoordinateSystem.BasisX;
+            _routeLines[segment.Id] = (line.Direction, line.GetEndPoint(0));
+        }
+    }
+
+    public ElementId Join(Document document, MEPCurve lastSegment, XYZ previous)
+    {
+        Validate(document, previous); _splitId = ElementId.InvalidElementId;
+        var main = Resolve(document, TargetId);
+        var branchEnd = Ends(lastSegment, false).SingleOrDefault(c => !c.IsConnected && Near(c.Origin, Point))
+            ?? throw new InvalidOperationException("The route has no free endpoint at the snapped finish.");
+        FamilyInstance fitting;
+        if (Kind == DestinationKind.DuctTakeoff)
+            fitting = document.Create.NewTakeoffFitting(branchEnd, main);
+        else if (Kind == DestinationKind.Tee)
+        {
+            _splitId = _pipe ? PlumbingUtils.BreakCurve(document, TargetId, Point) : MechanicalUtils.BreakCurve(document, TargetId, Point);
+            if (_splitId == ElementId.InvalidElementId) throw new InvalidOperationException("Could not split the destination for a tee.");
+            document.Regenerate();
+            Connector Free(MEPCurve curve) => Ends(curve, false).Single(c => !c.IsConnected && Near(c.Origin, Point));
+            fitting = document.Create.NewTeeFitting(Free(Resolve(document, TargetId)), Free(Resolve(document, _splitId)), Free(lastSegment));
+        }
+        else
+        {
+            var end = main.ConnectorManager.Lookup(_endId) ?? throw new InvalidOperationException("Destination port was lost.");
+            fitting = RouteGeometry.ClassifyStartConnection(V(_outward), V(previous - Point)) == StartFittingKind.Union
+                ? document.Create.NewUnionFitting(end, branchEnd) : document.Create.NewElbowFitting(end, branchEnd);
+        }
+        if (fitting is null) throw new InvalidOperationException("Revit did not return the destination fitting. Check routing preferences and loaded content.");
+        document.Regenerate(); Verify(document, lastSegment, fitting.Id);
+        return fitting.Id;
+    }
+
+    public void Verify(Document document, MEPCurve lastSegment, ElementId fittingId)
+    {
+        var main = Resolve(document, TargetId); CheckMainProperties(main);
+        var runs = new List<MEPCurve> { main };
+        if (Kind == DestinationKind.Tee)
+        {
+            var split = Resolve(document, _splitId); CheckMainProperties(split); runs.Add(split);
+        }
+        foreach (var run in runs)
+        {
+            var line = (Line)((LocationCurve)run.Location).Curve;
+            if (Math.Abs(line.Direction.DotProduct((MainEnd - MainStart).Normalize())) < 1 - 1e-8 ||
+                (line.GetEndPoint(0) - MainStart).CrossProduct((MainEnd - MainStart).Normalize()).GetLength() > 1e-6)
+                throw new InvalidOperationException("The destination main moved off its centreline.");
+        }
+        CheckOuter(runs.SelectMany(r => Ends(r, Kind == DestinationKind.DuctTakeoff)).ToList(), Kind == DestinationKind.OpenEnd);
+        var fitting = document.GetElement(fittingId) as FamilyInstance;
+        var ports = fitting?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Where(c => c.ConnectorType != ConnectorType.Logical).ToList()
+            ?? throw new InvalidOperationException("The destination fitting was lost.");
+        var owners = runs.Select(r => r.Id).Append(lastSegment.Id).ToHashSet();
+        if (owners.Count != (Kind == DestinationKind.Tee ? 3 : 2) || ports.Count != owners.Count)
+            throw new InvalidOperationException("The destination fitting has unexpected ports or owners.");
+        foreach (var id in owners)
+        {
+            var curve = (MEPCurve)document.GetElement(id);
+            var physical = curve.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType != ConnectorType.Logical).ToList();
+            var pairs = (from p in ports from c in physical where p.IsConnectedTo(c) select (Port: p, Curve: c)).ToList();
+            if (pairs.Count != 1) throw new InvalidOperationException("The finish fitting is not physically connected to every required owner.");
+            var pair = pairs[0];
+            if (!SameProfile(pair.Port, pair.Curve) || (pair.Port.Shape == ConnectorProfileType.Rectangular && Math.Abs(pair.Port.CoordinateSystem.BasisX.DotProduct(pair.Curve.CoordinateSystem.BasisX)) < 1 - 1e-6))
+                throw new InvalidOperationException("A finish fitting has mismatched dimensions/profile or rectangular roll.");
+            if (Kind != DestinationKind.DuctTakeoff && !MatchesMain(pair.Port))
+                throw new InvalidOperationException("A reducing finish fitting was created instead of a same-size join/tee.");
+        }
+        if (Kind == DestinationKind.DuctTakeoff)
+        {
+            CheckTaps(main, true);
+            var line = (Line)((LocationCurve)main.Location).Curve;
+            if (!Near(line.GetEndPoint(0), MainStart) || !Near(line.GetEndPoint(1), MainEnd))
+                throw new InvalidOperationException("The takeoff trimmed or split the destination main.");
+        }
+    }
+
+    public void VerifySegments(IReadOnlyList<MEPCurve> segments)
+    {
+        foreach (var segment in segments)
+        {
+            var line = (Line)((LocationCurve)segment.Location).Curve; var expected = _routeLines[segment.Id];
+            if (line.Direction.DotProduct(expected.Direction) < 1 - 1e-8 || (line.GetEndPoint(0) - expected.Start).CrossProduct(expected.Direction).GetLength() > 1e-6)
+                throw new InvalidOperationException("A finish fitting changed a route segment's direction or centreline.");
+            foreach (var end in Ends(segment, false))
+            {
+                var profile = ReadProfile(end); var saved = _routeProfiles[segment.Id];
+                if (profile.Shape != saved.Shape || Math.Abs(profile.A - saved.A) > 1e-6 || Math.Abs(profile.B - saved.B) > 1e-6)
+                    throw new InvalidOperationException("A finish fitting resized or changed the profile of a route segment.");
+                if (_routeWidths.TryGetValue(segment.Id, out var width) && Math.Abs(end.CoordinateSystem.BasisX.DotProduct(width)) < 1 - 1e-6)
+                    throw new InvalidOperationException("A finish fitting changed the rectangular route roll.");
+                foreach (var peer in end.AllRefs.Cast<Connector>().Where(c => c.Owner.Id != segment.Id && c.ConnectorType != ConnectorType.Logical && end.IsConnectedTo(c)))
+                    if (!SameProfile(end, peer)) throw new InvalidOperationException("A route fitting changed the branch profile/dimensions.");
+            }
+        }
+    }
+
+    private static List<Connector> Taps(MEPCurve main) => main.ConnectorManager.Connectors.Cast<Connector>()
+        .Where(c => c.ConnectorType is not (ConnectorType.End or ConnectorType.Logical)).ToList();
+    private void CheckTaps(MEPCurve main, bool joined)
+    {
+        var taps = Taps(main);
+        if (taps.Count != _taps.Length + (joined ? 1 : 0))
+            throw new InvalidOperationException("Unexpected intermediate destination connectors were added or removed.");
+        foreach (var saved in _taps)
+        {
+            var matches = taps.Where(c => Near(c.Origin, saved.Point)).ToList();
+            if (matches.Count != 1 || !Peers(matches[0]).ToHashSet().SetEquals(saved.Peers))
+                throw new InvalidOperationException("An existing takeoff moved or its physical neighbors changed.");
+        }
+    }
+
+    private void CheckMainProperties(MEPCurve main)
+    {
+        if (main.GetTypeId() != _typeId || SystemId(main) != _systemId || main.ReferenceLevel?.Id != _levelId ||
+            Ends(main, true).Any(c => !MatchesMain(c)))
+            throw new InvalidOperationException("Destination type, system, level or dimensions changed. Undo the finish snap and repick.");
+    }
+    private void CheckOuter(IReadOnlyList<Connector> ends, bool joined)
+    {
+        foreach (var saved in _ends.Where(e => !joined || e.Id != _endId))
+        {
+            var found = ends.Where(c => c.ConnectorType == ConnectorType.End && Near(c.Origin, saved.Point)).ToList();
+            if (found.Count != 1 || !Peers(found[0]).ToHashSet().SetEquals(saved.Peers) ||
+                found[0].CoordinateSystem.BasisZ.DotProduct(saved.Outward) < 1 - 1e-8 ||
+                (_shape == ConnectorProfileType.Rectangular && Math.Abs(found[0].CoordinateSystem.BasisX.DotProduct(saved.Width)) < 1 - 1e-8))
+                throw new InvalidOperationException("An original destination outer end, roll or physical neighbor changed.");
+        }
+    }
+    private bool MatchesMain(Connector c) => c.Shape == _shape && (_shape == ConnectorProfileType.Round
+        ? Math.Abs(c.Radius * 2 - _diameter) < 1e-6 : Math.Abs(c.Width - _width) < 1e-6 && Math.Abs(c.Height - _height) < 1e-6);
+    private static Profile ReadProfile(Connector c) => c.Shape == ConnectorProfileType.Round
+        ? new(c.Shape, c.Radius, 0) : new(c.Shape, c.Width, c.Height);
+    private static bool SameProfile(Connector a, Connector b) => a.Domain == b.Domain && a.Shape == b.Shape && (a.Shape == ConnectorProfileType.Round
+        ? Math.Abs(a.Radius - b.Radius) < 1e-6 : Math.Abs(a.Width - b.Width) < 1e-6 && Math.Abs(a.Height - b.Height) < 1e-6);
+    private static ElementId SystemId(MEPCurve main) => main.get_Parameter(main is Pipe ? BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM : BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
+    private static List<Connector> Ends(MEPCurve curve, bool allowTakeoff)
+    {
+        var all = curve.ConnectorManager.Connectors.Cast<Connector>().ToList();
+        var ends = all.Where(c => c.ConnectorType == ConnectorType.End).ToList();
+        if (ends.Count != 2 || (!allowTakeoff && all.Count != 2)) throw new ArgumentException("Use a straight two-end run without existing intermediate taps.");
+        return ends;
+    }
+    private static MEPCurve Resolve(Document document, ElementId id) => document.GetElement(id) is MEPCurve main && main is Pipe or Duct &&
+        main.Location is LocationCurve { Curve: Line } && !main.Pinned && main.GroupId == ElementId.InvalidElementId ? main :
+        throw new InvalidOperationException("Choose an editable, unpinned, ungrouped native straight pipe/duct.");
+    private static IReadOnlyList<Peer> Peers(Connector c) => c.AllRefs.Cast<Connector>().Where(p => p.ConnectorType != ConnectorType.Logical && p.Owner.Id != c.Owner.Id && c.IsConnectedTo(p))
+        .Select(p => new Peer(p.Owner.Id, p.Id)).Distinct().ToList();
+    private static bool Near(XYZ a, XYZ b) => a.DistanceTo(b) <= 1e-6;
+    private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
+    private static RoutePoint V(XYZ p) => new(p.X, p.Y, p.Z);
+    private sealed class TargetFilter(bool pipe, ElementId? excluded) : ISelectionFilter
+    {
+        public bool AllowElement(Element e) => (excluded is null || e.Id != excluded) && (pipe ? e is Pipe : e is Duct) && e.Location is LocationCurve { Curve: Line };
+        public bool AllowReference(Reference reference, XYZ position) => false;
+    }
+}

@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY);
 
@@ -19,6 +19,8 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 10, 0, 10) };
     private readonly TextBlock _coordinates = new() { TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 11 };
     private readonly Button _create;
+    private readonly Button _finish;
+    private readonly Button _takeoff;
     private readonly ComboBox _planes;
     private readonly List<FrameworkElement> _anchorRequiredControls = new();
     private readonly NavigationInputLease _navigation;
@@ -63,6 +65,11 @@ internal sealed class ViewportRouteOverlay : Window
         _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
+        _finish = Button("Snap finish to existing · end / tee", () => Send(new(ViewportOperation.FinishSnap)));
+        _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
+        panel.Children.Add(_finish);
+        if (!isPipe) panel.Children.Add(_takeoff);
+        panel.Children.Add(new TextBlock { Text = "Pick a destination without restarting. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         snapRow.Children.Add(new TextBlock { Text = "Snap (mm)  ", VerticalAlignment = VerticalAlignment.Center });
         var snap = new ComboBox { ItemsSource = new[] { 50d, 100d, 250d, 500d, 1000d }, SelectedIndex = 2, Width = 85, Foreground = Brushes.Black };
@@ -184,12 +191,13 @@ internal sealed class ViewportRouteOverlay : Window
     }
     public void StopNavigation() => _navigation.Stop();
     public bool CanResumeNavigation => _navigation.CanResume;
-    public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount)
+    public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false)
     {
         _plane.Text = heading; _status.Text = status; _coordinates.Text = coordinates;
         _updatingPlanes = true;
         try { _planes.SelectedValue = plane; } finally { _updatingPlanes = false; }
         _create.IsEnabled = pointCount >= 2;
+        _finish.IsEnabled = _takeoff.IsEnabled = pointCount > 0 && !finished;
         foreach (var control in _anchorRequiredControls) control.IsEnabled = pointCount > 0;
     }
     public void CloseFromApi() { _allowClose = true; _autoSuspend = false; _navigation.Dispose(); Close(); }
