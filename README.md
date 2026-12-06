@@ -1,0 +1,156 @@
+# SmoothRoute — Revit 2026 routing prototype
+
+**Updated: Split With Gap — 1 mm, keep BOTH sides (experimental).** In a **separate BOM project copy**, snap an edge/point or pick an exact Level in elevation/section, draw the live horizontal gap-center line and review. Crossing **straight native pipes, ducts and conduits** become two retained native pieces separated by **1 mm along the centerline**, centered at that elevation. No above/below keep-side choice or outside-run deletion. Wholly above/below runs, fittings/accessories and all excluded objects stay; original outer-end connections must be retained. Gap ends remain open, with no new cap/fitting and **no yellow overrides**. Unsafe runs roll back/skip independently; one Undo reverses the invocation. Keeping both pieces does **not** create a floor-filtered BOM—delete/filter unwanted sides separately. [Workflow, scope and mandatory native tests](docs/revit-floor-bom-trim.md). **Native compilation and in-Revit gap behavior have not been verified here.**
+
+**New: visual ribbon buttons.** All seven SmoothRoute commands now have distinct icons and illustrated hover tooltips. The label switch uses an eye/check for ON and a slashed eye for OFF. Artwork is embedded in the add-in DLL—no extra image-folder installation. [Icon legend, packaging and required native checks](docs/revit-ribbon-icons.md).
+
+**New: Family + System Type + Size filter.** In **System Families**, choose a native Piping/HVAC **System Type**, then a **Family**, **Size** and type/size rows to count, highlight or temporarily isolate. This project-wide filter includes separate networks and disconnected native type assignments—not only one connected system. **Connected system only** remains an explicit alternative. No Mark edits or permanent graphics overrides. [Workflow, scope and required native tests](docs/revit-system-families.md). Experimental: native compilation/host validation remains required.
+
+**New: live + saved 3D labels.** **3D Routing** now offers **Live 3D dimensions** and **Keep labels after Create**; the new **3D Labels** ribbon command adds/removes measurements on existing straight pipes, ducts and conduits. A solid nearby dimension line and camera-facing **length only** follow their owning elements while orbiting—no leader, extension lines or elevation/size block. Custom add-in graphics, not native Revit dimensions/tags; orthographic 3D only. [Workflow, persistence, display budgets and required host tests](docs/revit-3d-annotations.md). Experimental: native compilation/persistence/orbit behavior still needs Windows/Revit 2026 validation. Use **Labels ON/OFF** on the ribbon or **Show 3D labels** in the routing panel to hide/show all labels without deleting them; OFF is respected by Add/Create. Existing-element Add/Remove now uses normal Revit selection and **Enter in the focused Apply labels panel**—no blocking native Finish step or extra success dialog.
+
+**New: nearby dashed connection guides.** Hover near a same-category pipe, duct or conduit for a target ring, broken-line final-leg preview, actual 3D cursor gap and target ID. Green passes the initial snap checks; amber explains a block. **Next target** cycles nearby candidates; **Use highlighted snap** locks the selected finish before Create. Ordinary clicks still do not connect. [Reach, safety limits and mandatory host tests](docs/revit-nearby-snapping.md). Experimental: native build/display/input/fitting tests remain required.
+
+**New: pipe taps from Routing Preferences.** Interior pipe branches and finish snaps now follow the **main Pipe Type’s Preferred Junction Type**: **Tee** splits the main; **Tap** creates a real takeoff without splitting. Source taps let you choose an equal/smaller diameter; finish taps use the current route diameter (no larger than the main). No fallback tee/reducer. [Setup, limits and mandatory Revit tests](docs/revit-pipe-taps.md). Native pipe tap behavior remains unverified here.
+
+**New: conduits + easier updates.** New routes, open-end extension and finish snaps now include conduits; same-size conduit tees are experimental and must fail safely if Revit/content cannot create them. [Conduit scope and tests](docs/revit-conduits.md). After installing this version once, close Revit and launch **Update SmoothRoute** from Windows Start (or `%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd`) for later download/build/install updates. [Updater instructions](docs/updating.md).
+
+**New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](docs/revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
+
+This repository includes **source for a native Revit 2026 add-in**, including a unified in-view **3D Routing** command for new routes, pipe/duct open-end extensions and mid-run tees. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
+
+**Status: experimental, not Revit-host verified.** No precompiled installer or DLL is included. The source must be built on Windows against your installed Revit 2026 API. Compile and run the smoke tests below before trusting it with a real project. Always begin with a disposable copy.
+
+## Try the browser simulator
+
+A working standalone **React + Three.js browser lab** is included alongside the native add-in. It uses sample pipes, not your Revit model. Install Node.js **22.18+** (or Node.js 24 LTS), then from this repository folder:
+
+```bash
+npm ci
+npm run dev
+```
+
+Open the address printed by Vite (usually `http://localhost:5173`). In Arena, use the running **SmoothRoute browser simulator** live preview.
+
+1. Select an open endpoint in the model panel or click a green endpoint in the 3D view.
+2. Click **Draw route** above the viewport, then click to place points. With the viewport focused, press **Tab** to cycle **XY → XZ → YZ** through your last point. Press **Enter** to finish or **Esc** to restore the previous draft. XYZ entry, presets and Step builder are still available.
+3. Review the draft and click **Create simulated route**. Its new free end becomes the next source.
+4. Undo a complete route, reset the scene, or export simulation geometry as JSON.
+
+Orbit with left-drag, pan with right-drag, zoom with the scroll wheel, and use Top / Front / Isometric and Fit model for navigation. On touchscreens, use one finger to orbit and two fingers to pan/zoom. Without WebGL, the coordinate workflow remains usable but the 3D viewport is unavailable.
+
+**Browser limits:** fittings are schematic markers; no Revit API/family, fitting-clearance, clash, slope, or actual connector checks are performed. No `.rvt` loading, Revit connection, or JSON-to-Revit importer exists. Type/system/diameter are inherited from the selected sample pipe (DN100 or DN150), not independently editable. State is local to the tab and resets on reload; JSON export is for inspection only, not project persistence.
+
+For a production browser build:
+
+```bash
+npm run build
+npm run preview -- --port 4173
+```
+
+The self-contained `dist/index.html` can also be deployed to a static host. Fonts are bundled locally; there are no external runtime services. [Browser testing details](docs/browser-demo.md).
+
+## New: preview directly in Revit's 3D view
+
+Choose **Add-Ins → SmoothRoute → 3D Routing**, then select **New route**, **Connect to an open pipe / duct / conduit end**, or **Branch along pipe / duct / conduit — 90°**. The former separate 3D Route / 3D Extend buttons are now one entry point:
+
+1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Routing → New route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For an existing pipe/duct connection, choose **3D Routing → Open end** or **Branch along pipe / duct / conduit — 90°**, then select the source at the desired position.
+2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **only XY/XZ/YZ** through the last clicked point. **Tab then Space** (within 1.2 s) cycles the four **45° diagonal/sloped planes**, not navigation. The dropdown selects any preset directly.
+3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
+4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.
+
+This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. All starting choices require orthographic views. Standalone 3D Routing → New route does not auto-connect to existing elements; existing-element connections accept native straight pipes/conduits and round/rectangular ducts. Interior pipe branches use the main type’s Tee/Tap preference; end/tee joins remain matching-size while pipe taps may have a smaller branch. Duct wireframes are nominal round guides, not exact rectangular/oval profiles. This is not a full Plant 3D replacement. The user reported the prior new-route, extension and tee workflows working in Revit; the **new duct connection support still needs Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
+
+**New: existing round/rectangular duct connections.** The unified open-end and tee choices now accept ducts with inherited profile/dimensions and rectangular roll preservation checks. [Scope and mandatory Revit tests](docs/revit-duct-connections.md). Experimental: no native compile/host test was possible here.
+
+## Install on another Revit computer
+
+1. Install **Windows x64, Revit 2026 and the [.NET 8 SDK (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)**. The runtime alone is not enough. Reopen PowerShell and check `dotnet --list-sdks` includes **8.0.xxx**.
+2. [Download the latest source ZIP from **main**](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/archive/refs/heads/main.zip). Right-click → **Extract All**. Open the extracted folder containing `scripts`, `revit` and `Update-SmoothRoute.cmd`; do not run from inside the ZIP.
+3. **Close all Revit windows.** In that extracted folder, type `powershell` into File Explorer's address bar and press Enter.
+4. Review the source, then run these commands if you trust it and your IT policy permits:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
+   .\scripts\Install-Revit.ps1 -RevitInstallDir 'C:\Program Files\Autodesk\Revit 2026'
+   ```
+
+   **Replace the Revit path if needed.** Use the Revit 2026 folder containing `RevitAPI.dll` and `RevitAPIUI.dll`, not this extracted source folder. A custom-path example is `D:\Games\revit\Revit 2026`.
+5. Wait for successful geometry tests, **0 build errors**, and the **Installed:** / **Assembly:** messages. If a test/build fails, stop and copy the error; **do not bypass it with `-SkipBuild`**.
+6. Start Revit 2026, allow the unsigned add-in only if you trust it, and open a **disposable project copy**. Under **Add-Ins → SmoothRoute**, verify **3D Routing**, **3D Labels**, **System Families** and **Split With Gap** appear.
+
+Installation is per Windows user; use the account that runs Revit. Administrator access is normally unnecessary for the add-in deployment. No Git, Node.js or Visual Studio installation is required. Internet access may be needed to restore .NET framework reference packs. Native builds and in-Revit behavior still need verification; test before relying on this experimental tool for work.
+
+### Later updates
+
+Close Revit, press **Win+R**, and run:
+
+```text
+%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd
+```
+
+Review the source/commit, type **Y**, wait for **Update installed successfully**, then reopen Revit. New installations follow **main**. An older installed updater may still show the development branch: installing the current main ZIP once replaces that launcher/feed configuration.
+
+See [the Revit guide](revit/README.md) for usage, troubleshooting and uninstall steps, and [updater details](docs/updating.md) for backups and update behavior. There is no precompiled DLL/installer download; the scripts build locally against your installed Revit 2026 API.
+
+## What is implemented
+
+- Native Revit **Create Route**, **Extend Pipe**, and unified **3D Routing** ribbon command and WPF settings dialog.
+- Project pipe/duct types, matching system categories, reference levels, and millimetre sizing.
+- Horizontal route picking on the active work plane at a fixed elevation.
+- 3D routes using XYZ millimetre offsets relative to a picked anchor.
+- A native **Tab plane routing pad**, with plane-local clicking, live segment preview, snapping, Ortho, and point undo. Tab changes planes only in the focused WPF pad, **not** the Revit model viewport. Native-pad compass locks use **Tab then N/S/E/W/U/D** (within 1.2s), mapped to internal ±Y/±X/±Z; repeat to unlock or use Tab then F. These are not Project/True North directions.
+- Revit pipe/duct creation and elbows using the project's routing preferences.
+- Existing-pipe open-end extension: inherited type/system/diameter, union or elbow connection, and physical-connection verification.
+- Experimental **3D Routing → Mid-pipe tee**: pick along a straight pipe, route a perpendicular same-size branch, then split/create/verify the tee only at Create. [Tee limits and mandatory host tests](docs/revit-tee-branch.md).
+- One undoable transaction; errors roll back the whole route and any source-pipe changes.
+- Validation for short/duplicate points, exact reversals, invalid coordinates and point count; straight-run simplification.
+- Per-user build/install/uninstall PowerShell scripts and Revit-independent geometry test source.
+
+## Extend an existing pipe (update)
+
+Close Revit and run `.\scripts\Install-Revit.ps1` again to rebuild/reinstall the updated source. Then, in a disposable project copy:
+
+1. Choose **Add-Ins → SmoothRoute → Extend Pipe**.
+2. Select a straight, editable pipe **near its open end**, not its midpoint. The nearer end is used; if it is occupied the command rejects it rather than silently choosing the other end.
+3. The source type, system, diameter, level and start position are inherited. Choose the **Tab plane routing pad** (default), horizontal picking or 3D XYZ offsets.
+4. For horizontal mode, the source connector is already point 1. Pick the next point(s), then press Esc after at least one additional point. For 3D mode, offsets are anchored at the connector; no additional anchor pick is needed.
+   For the native pad: click points, Tab cycles XY/XZ/YZ at the last point, Enter finishes, and Esc cancels. Then the existing model-creation confirmation appears.
+5. Confirm creation. A straight extension requires a compatible **union**; a turn requires a compatible **elbow** in the type's routing preferences. Revit may trim the selected pipe end for the fitting.
+6. Check the physical connection in Revit. Undo once to remove the route and restore the source pipe.
+
+The original **Extend Pipe** command is open-end only. For experimental tee insertion use **3D Routing → Branch along pipe / duct / conduit — 90°**; finish a running route with **Snap finish to existing** without restarting ([guide](docs/revit-destination-snapping.md)). More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
+
+## What is NOT implemented
+
+Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, existing oval/flex/fabrication/linked duct or equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
+
+The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior.
+
+## Developer commands
+
+Browser checks:
+
+```bash
+npm test
+npm run typecheck
+npm run build
+# For browser integration tests (one-time Chromium installation):
+npx playwright install chromium
+npm run test:e2e
+```
+
+
+On Windows with Revit 2026 installed:
+
+```powershell
+.\scripts\Build-Revit.ps1
+.\scripts\Install-Revit.ps1 -SkipBuild
+```
+
+Geometry-only tests require the .NET 8 SDK but not Revit:
+
+```text
+dotnet run --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj
+```
+
+The repository's Linux authoring environment has neither the .NET SDK nor Autodesk assemblies, so compilation, execution of these .NET tests, and Revit behavior have not been verified there. See [the manual test checklist](revit/README.md#first-run-smoke-test) for required integration validation.

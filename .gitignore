@@ -1,0 +1,22 @@
+# JavaScript build output
+node_modules/
+dist/
+
+# .NET / Visual Studio
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+
+# Local deployment and machine-specific configuration
+artifacts/
+*.local.props
+
+# Browser test and local validation artifacts
+.cache/
+playwright-report/
+test-results/
+
+# Source provenance written by the Windows updater
+.smoothroute-update.json

@@ -1,0 +1,1094 @@
+using System.Globalization;
+using SmoothRoute;
+
+// No test packages or Autodesk installation required: dotnet run --project tests/SmoothRoute.CoreTests
+var passed = 0;
+IEnumerable<SystemFamilyKey> UnknownSizeKeys(params long[] types) => types.Select(id => new SystemFamilyKey(id, SystemFamilySize.Unknown));
+void Check(string name, Action test)
+{
+    test();
+    Console.WriteLine($"PASS {name}");
+    passed++;
+}
+void Assert(bool condition)
+{
+    if (!condition) throw new Exception("Assertion failed.");
+}
+void Reject(Action action)
+{
+    try { action(); }
+    catch (ArgumentException) { return; }
+    throw new Exception("Expected validation to reject the input.");
+}
+
+Check("parses 3D offsets and blank lines", () =>
+{
+    var points = RouteGeometry.ParseOffsets("0,0,0\r\n\n3000,0,0\n3000,0,1500");
+    Assert(points.Count == 3 && points[2].Z == 1500);
+});
+Check("uses invariant decimals even on comma-decimal machines", () =>
+{
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        Assert(RouteGeometry.ParseOffsets("0,0,0\n1000.5,0,-250.25")[1].X == 1000.5);
+    }
+    finally { CultureInfo.CurrentCulture = previous; }
+});
+Check("rejects invalid coordinates", () =>
+{
+    foreach (var text in new[] { "", "0,0,0", "1,0,0\n1000,0,0", "0,0,0\nNaN,0,0", "0,0,0\nInfinity,0,0", "0,0,0\n1,2", "0,0,0\n1,2,3,4" })
+        Reject(() => RouteGeometry.ParseOffsets(text));
+});
+Check("limits point count", () => Reject(() => RouteGeometry.ParseOffsets(
+    string.Join('\n', Enumerable.Repeat("0,0,0", RouteGeometry.MaxPoints + 1)))));
+Check("merges straight runs", () =>
+{
+    var route = RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0), new RoutePoint(2000, 0, 0) }, 3);
+    Assert(route.Count == 2 && route[1].X == 2000);
+});
+Check("keeps horizontal bends and vertical risers", () =>
+{
+    var route = RouteGeometry.Normalize(RouteGeometry.ParseOffsets("0,0,0\n3000,0,0\n3000,3000,0\n3000,3000,1500"), 3);
+    Assert(route.Count == 4);
+});
+Check("rejects zero length and short segments", () =>
+{
+    Reject(() => RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0) }, 3));
+    Reject(() => RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(2, 0, 0) }, 3));
+});
+Check("rejects reversing routes", () => Reject(() => RouteGeometry.Normalize(
+    RouteGeometry.ParseOffsets("0,0,0\n3000,0,0\n1500,0,0"), 3)));
+Check("rejects nonfinite coordinates and invalid tolerance", () =>
+{
+    Reject(() => RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(double.NaN, 0, 0) }, 3));
+    Reject(() => RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0) }, 0));
+});
+Check("straight extension uses a union in either model direction", () =>
+{
+    Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(3000, 0, 0)) == StartFittingKind.Union);
+    Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(-1, 0, 0), new RoutePoint(-3000, 0, 0)) == StartFittingKind.Union);
+});
+Check("turns and vertical risers use elbows", () =>
+{
+    Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(0, 3000, 0)) == StartFittingKind.Elbow);
+    Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1500)) == StartFittingKind.Elbow);
+    Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(3000, 3000, 0)) == StartFittingKind.Elbow);
+});
+Check("rejects extending back into the source pipe", () =>
+    Reject(() => RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(-3000, 0, 0))));
+Check("rejects invalid connection directions", () =>
+{
+    Reject(() => RouteGeometry.ClassifyStartConnection(new RoutePoint(0, 0, 0), new RoutePoint(3000, 0, 0)));
+    Reject(() => RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 0)));
+    Reject(() => RouteGeometry.ClassifyStartConnection(new RoutePoint(double.NaN, 0, 0), new RoutePoint(3000, 0, 0)));
+});
+Check("connection classification is independent of direction magnitude", () =>
+    Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(10, 10, 0), new RoutePoint(3000, 3000, 0)) == StartFittingKind.Union));
+Check("routing plane cycling wraps in both directions", () =>
+{
+    Assert(PlaneRouting.Cycle(RoutingPlane.XY) == RoutingPlane.XZ);
+    Assert(PlaneRouting.Cycle(RoutingPlane.XZ) == RoutingPlane.YZ);
+    Assert(PlaneRouting.Cycle(RoutingPlane.YZ) == RoutingPlane.XY);
+    Assert(PlaneRouting.Cycle(RoutingPlane.XY, true) == RoutingPlane.YZ);
+});
+Check("plane projection keeps locked coordinate and uses latest anchor", () =>
+{
+    var anchor = new RoutePoint(125, 325, 1800);
+    Assert(PlaneRouting.Constrain(new RoutePoint(1000, 500, 9000), anchor, RoutingPlane.XY, 250, false) == new RoutePoint(1125, 575, 1800));
+    Assert(PlaneRouting.Constrain(new RoutePoint(1000, 9999, 3800), anchor, RoutingPlane.XZ, 250, true) == new RoutePoint(125, 325, 3800));
+    Assert(PlaneRouting.Constrain(new RoutePoint(9999, 2325, 3800), anchor, RoutingPlane.YZ, 250, false) == new RoutePoint(125, 2325, 3800));
+});
+Check("plane snap rounds negative ties away from zero and rejects invalid snap", () =>
+{
+    Assert(PlaneRouting.Constrain(new RoutePoint(-125, -125, 0), new RoutePoint(0, 0, 0), RoutingPlane.XY, 250, false) == new RoutePoint(-250, -250, 0));
+    Reject(() => PlaneRouting.Constrain(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0), RoutingPlane.XY, 0, true));
+});
+Check("compass directions mean internal axes and choose a compatible vertical plane", () =>
+{
+    Assert(CompassRouting.Axis(CompassDirection.North) == (1, 1));
+    Assert(CompassRouting.Axis(CompassDirection.South) == (1, -1));
+    Assert(CompassRouting.Axis(CompassDirection.East) == (0, 1));
+    Assert(CompassRouting.Axis(CompassDirection.West) == (0, -1));
+    Assert(CompassRouting.Axis(CompassDirection.Up) == (2, 1));
+    Assert(CompassRouting.Axis(CompassDirection.Down) == (2, -1));
+    Assert(CompassRouting.PlaneFor(CompassDirection.North, RoutingPlane.XY) == RoutingPlane.YZ);
+    Assert(CompassRouting.PlaneFor(CompassDirection.East, RoutingPlane.YZ) == RoutingPlane.XZ);
+    Assert(CompassRouting.PlaneFor(CompassDirection.Up, RoutingPlane.XY) == RoutingPlane.XZ);
+    Assert(CompassRouting.PlaneFor(CompassDirection.Down, RoutingPlane.YZ) == RoutingPlane.YZ);
+});
+Check("compass picks preserve the latest anchor and selected signed axis", () =>
+{
+    var anchor = new RoutePoint(125, -325, 1800);
+    Assert(CompassRouting.Constrain(new RoutePoint(9000, 1675, 9900), anchor, CompassDirection.North) == new RoutePoint(125, 1675, 1800));
+    Assert(CompassRouting.Constrain(new RoutePoint(9000, -2325, 9900), anchor, CompassDirection.South) == new RoutePoint(125, -2325, 1800));
+    Assert(CompassRouting.Constrain(new RoutePoint(2125, 9900, 9900), anchor, CompassDirection.East) == new RoutePoint(2125, -325, 1800));
+    Assert(CompassRouting.Constrain(new RoutePoint(-1875, 9900, 9900), anchor, CompassDirection.West) == new RoutePoint(-1875, -325, 1800));
+    Assert(CompassRouting.Constrain(new RoutePoint(9000, 9900, 3800), anchor, CompassDirection.Up) == new RoutePoint(125, -325, 3800));
+    Assert(CompassRouting.Constrain(new RoutePoint(9000, 9900, -200), anchor, CompassDirection.Down) == new RoutePoint(125, -325, -200));
+    foreach (var direction in Enum.GetValues<CompassDirection>())
+    {
+        var (axis, sign) = CompassRouting.Axis(direction);
+        var values = new[] { anchor.X, anchor.Y, anchor.Z }; values[axis] -= sign * 1000;
+        Assert(CompassRouting.Constrain(new RoutePoint(values[0], values[1], values[2]), anchor, direction) == anchor);
+    }
+    Reject(() => CompassRouting.Constrain(new RoutePoint(double.NaN, 0, 0), anchor, CompassDirection.North));
+});
+Check("Tab prefix selects and toggles each direction without modifying route points", () =>
+{
+    foreach (var pair in new[] { ('N', CompassDirection.North), ('S', CompassDirection.South), ('E', CompassDirection.East),
+        ('W', CompassDirection.West), ('U', CompassDirection.Up), ('D', CompassDirection.Down) })
+    {
+        var keys = new CompassShortcuts();
+        keys.Cycle(false, 1000);
+        Assert(keys.TryLetter(pair.Item1, 1100) && keys.Direction == pair.Item2);
+        keys.Cycle(false, 2000);
+        Assert(keys.TryLetter(pair.Item1, 2100) && keys.Direction is null);
+    }
+});
+Check("Tab prefix is timed, one-shot, case-insensitive and cancelled on unrelated input", () =>
+{
+    var keys = new CompassShortcuts();
+    Assert(!keys.TryLetter('N', 1000)); // No Tab, no direction change.
+    keys.Cycle(false, 1000);
+    Assert(!keys.TryLetter('N', 1000 + CompassShortcuts.PrefixTimeoutMs + 1));
+    keys.Cycle(false, 3000);
+    Assert(!keys.TryLetter('Q', 3100) && !keys.TryLetter('N', 3200));
+    keys.Cycle(false, 4000);
+    Assert(keys.TryLetter('n', 4100) && keys.Direction == CompassDirection.North);
+    Assert(!keys.TryLetter('S', 4200) && keys.Direction == CompassDirection.North);
+    keys.Cycle(false, 5000); keys.CancelPrefix();
+    Assert(!keys.TryLetter('N', 5100));
+});
+Check("plain Tab clears a persistent lock; buttons do not arm a prefix; F releases a lock", () =>
+{
+    var keys = new CompassShortcuts();
+    keys.Select(CompassDirection.East);
+    Assert(keys.Direction == CompassDirection.East && keys.Plane == RoutingPlane.XZ);
+    keys.Cycle(false, 1000);
+    Assert(keys.Direction is null && keys.Plane == RoutingPlane.YZ);
+    keys.Select(CompassDirection.North);
+    keys.Cycle(false, 2000);
+    Assert(keys.TryLetter('F', 2100) && keys.Direction is null);
+    keys.Cycle(false, 3000, armPrefix: false);
+    Assert(!keys.TryLetter('N', 3100));
+    keys.Select(CompassDirection.West);
+    keys.Select(null);
+    Assert(keys.Direction is null);
+});
+Check("orthographic projection maps physical screen coordinates onto the last-point plane", () =>
+{
+    var bounds = new ScreenBounds(100, 200, 1100, 1200);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(850, 450), bounds,
+        new RoutePoint(0, 0, 0), new RoutePoint(1000, 1000, 0),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1),
+        new RoutePoint(500, 500, 3300), RoutingPlane.XY, out var hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(750, 750, 3300)) < 1e-8);
+    // Same normalized screen point on a DPI-scaled and repositioned rectangle.
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(1500, 1750), new ScreenBounds(0, 1000, 2000, 4000),
+        new RoutePoint(0, 0, 0), new RoutePoint(1000, 1000, 0),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1),
+        new RoutePoint(500, 500, 3300), RoutingPlane.XY, out var scaledHit, out _));
+    Assert(RouteGeometry.Distance(scaledHit, hit) < 1e-8);
+});
+Check("projection respects rotated view axes and vertical routing planes", () =>
+{
+    var bounds = new ScreenBounds(0, 0, 1000, 1000);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(750, 250), bounds,
+        new RoutePoint(1000, 0, 0), new RoutePoint(0, 1000, 0),
+        new RoutePoint(0, 1, 0), new RoutePoint(-1, 0, 0), new RoutePoint(0, 0, 1),
+        new RoutePoint(0, 0, 1800), RoutingPlane.XY, out var hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(250, 750, 1800)) < 1e-8);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(500, 500), bounds,
+        new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 1000),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1), new RoutePoint(0, 1, 0),
+        new RoutePoint(3000, 2000, 1800), RoutingPlane.XZ, out hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(500, 2000, 500)) < 1e-8);
+});
+Check("projection refuses edge-on planes, outside picks and invalid screen rectangles", () =>
+{
+    bool Project(ScreenPosition cursor, ScreenBounds bounds, RoutingPlane plane, out string reason) =>
+        ViewportGeometry.TryProject(cursor, bounds, new RoutePoint(0, 0, 0), new RoutePoint(1000, 1000, 0),
+            new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1),
+            new RoutePoint(0, 0, 1800), plane, out _, out reason);
+    Assert(!Project(new ScreenPosition(500, 500), new ScreenBounds(0, 0, 1000, 1000), RoutingPlane.XZ, out var reason) && reason.Contains("edge-on"));
+    Assert(!Project(new ScreenPosition(1500, 500), new ScreenBounds(0, 0, 1000, 1000), RoutingPlane.XY, out _));
+    Assert(!Project(new ScreenPosition(0, 0), new ScreenBounds(0, 0, 0, 0), RoutingPlane.XY, out _));
+});
+Check("viewport draft rejects invalid candidates atomically and protects its anchor", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(125, 325, 1800), new RoutePoint(1, 0, 0), 3);
+    Reject(() => draft.Accept(new RoutePoint(125, 325, 1800)));
+    Reject(() => draft.Accept(new RoutePoint(-1875, 325, 1800)));
+    Assert(draft.Points.Count == 1);
+    draft.Accept(new RoutePoint(2125, 325, 1800));
+    draft.Compass.Select(CompassDirection.Up);
+    var rise = draft.Constrain(new RoutePoint(9999, 9999, 3800));
+    Assert(rise == new RoutePoint(2125, 325, 3800));
+    draft.Accept(rise);
+    Assert(draft.Points.Count == 3 && draft.Anchor == rise);
+    draft.Undo(); draft.Undo(); draft.Undo();
+    Assert(draft.Points.Count == 1 && draft.Anchor == new RoutePoint(125, 325, 1800));
+    Reject(() => draft.SetSnap(0));
+});
+Check("viewport draft bounds and point limits fail without partial acceptance", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), 3);
+    Reject(() => draft.Accept(new RoutePoint(100001, 0, 0)));
+    for (var i = 1; i < RouteGeometry.MaxPoints; i++) draft.Accept(new RoutePoint(i * 250, 0, 0));
+    Assert(draft.Points.Count == 200);
+    Reject(() => draft.Accept(new RoutePoint(50000, 0, 0)));
+    Assert(draft.Points.Count == 200);
+});
+Check("preview contains a last-point plane, pipe wireframe and separate candidate ink", () =>
+{
+    var points = new[] { new RoutePoint(0, 0, 1800), new RoutePoint(2000, 0, 1800) };
+    var lines = ViewportGeometry.BuildPreview(points, new RoutePoint(2000, 0, 3800), true, RoutingPlane.XZ, 100, 500);
+    var grid = lines.Where(line => line.Ink is PreviewInk.Plane or PreviewInk.AxisU or PreviewInk.AxisV).ToList();
+    Assert(grid.Count == 18 && grid.All(line => line.A.Y == 0 && line.B.Y == 0));
+    Assert(lines.Any(line => line.Ink == PreviewInk.Route) && lines.Any(line => line.Ink == PreviewInk.Candidate));
+    Assert(ViewportGeometry.BuildPreview(points, new RoutePoint(-2000, 0, 1800), false, RoutingPlane.XY, 100, 500)
+        .Any(line => line.Ink == PreviewInk.Invalid));
+    Assert(!ViewportGeometry.BuildPreview(points, null, false, RoutingPlane.XY, 100, 500)
+        .Any(line => line.Ink is PreviewInk.Candidate or PreviewInk.Invalid));
+    Reject(() => ViewportGeometry.BuildPreview(points, null, false, RoutingPlane.XY, 0, 500));
+});
+Check("maximum preview stays safely inside the short-index buffer vertex range", () =>
+{
+    var points = Enumerable.Range(0, 200).Select(i => new RoutePoint(i * 250, 0, 1800)).ToList();
+    var lines = ViewportGeometry.BuildPreview(points, new RoutePoint(50000, 0, 1800), true, RoutingPlane.XY, 100, 500);
+    Assert(lines.Count * 2 < ushort.MaxValue);
+});
+Check("all viewport plane frames are orthonormal and cycle without altering legacy pad planes", () =>
+{
+    foreach (var plane in ViewportPlanes.All)
+    {
+        var f = ViewportPlanes.Frame(plane);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.U, f.U) - 1) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.V, f.V) - 1) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.Normal) - 1) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.U, f.V)) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.U)) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.V)) < 1e-10);
+        if (!ViewportPlanes.IsDiagonal(plane)) Assert(ViewportPlanes.Cycle(ViewportPlanes.Cycle(plane), true) == plane);
+        else Assert(ViewportPlanes.CycleDiagonal(ViewportPlanes.CycleDiagonal(plane), true) == plane);
+        Assert(!string.IsNullOrWhiteSpace(ViewportPlanes.Label(plane)));
+    }
+    var current = ViewportPlane.XY;
+    var visited = new HashSet<ViewportPlane>();
+    for (var i = 0; i < 3; i++) { visited.Add(current); current = ViewportPlanes.Cycle(current); }
+    Assert(visited.Count == 3 && current == ViewportPlane.XY);
+    current = ViewportPlane.VerticalNE; visited.Clear();
+    for (var i = 0; i < 4; i++) { visited.Add(current); current = ViewportPlanes.CycleDiagonal(current); }
+    Assert(visited.Count == 4 && current == ViewportPlane.VerticalNE);
+    Assert(ViewportPlanes.Cycle(ViewportPlane.SlopeX) == ViewportPlane.XY);
+    Assert(ViewportPlanes.Cycle(ViewportPlane.SlopeX, true) == ViewportPlane.YZ);
+    Assert(PlaneRouting.Cycle(RoutingPlane.YZ) == RoutingPlane.XY);
+    Reject(() => ViewportPlanes.Frame((ViewportPlane)100));
+});
+Check("projection and grid agree on every diagonal/sloped plane through an elevated anchor", () =>
+{
+    var anchor = new RoutePoint(10000, -5000, 3800);
+    foreach (var plane in ViewportPlanes.All)
+    {
+        var f = ViewportPlanes.Frame(plane);
+        var lower = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(ViewportGeometry.Add(f.U, f.V), -1000));
+        var upper = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(ViewportGeometry.Add(f.U, f.V), 1000));
+        Assert(ViewportGeometry.TryProject(new ScreenPosition(750, 250), new ScreenBounds(0, 0, 1000, 1000),
+            lower, upper, f.U, f.V, f.Normal, anchor, plane, out var hit, out _));
+        var expected = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(ViewportGeometry.Add(f.U, f.V), 500));
+        Assert(RouteGeometry.Distance(hit, expected) < 1e-8);
+        var grid = ViewportGeometry.BuildPreview(new[] { anchor }, null, false, plane, 100, 500);
+        Assert(grid.Count == 18);
+        Assert(grid.SelectMany(line => new[] { line.A, line.B }).All(p =>
+            Math.Abs(ViewportGeometry.Dot(ViewportGeometry.Subtract(p, anchor), f.Normal)) < 1e-8));
+        // Looking along U makes this same plane edge-on: reject instead of unstable division.
+        Assert(!ViewportGeometry.TryProject(new ScreenPosition(500, 500), new ScreenBounds(0, 0, 1000, 1000),
+            lower, upper, f.V, f.Normal, f.U, anchor, plane, out _, out var reason) && reason.Contains("edge-on"));
+    }
+});
+Check("viewport snapping and Ortho use local plane axes, not world XYZ", () =>
+{
+    var anchor = new RoutePoint(125, 325, 1800);
+    foreach (var plane in ViewportPlanes.All)
+    {
+        var f = ViewportPlanes.Frame(plane);
+        var hit = ViewportGeometry.Add(anchor, ViewportGeometry.Add(ViewportGeometry.Scale(f.U, 1234),
+            ViewportGeometry.Add(ViewportGeometry.Scale(f.V, 740), ViewportGeometry.Scale(f.Normal, 99))));
+        var snapped = ViewportPlanes.Constrain(hit, anchor, plane, 250, false);
+        var expected = ViewportGeometry.Add(anchor, ViewportGeometry.Add(ViewportGeometry.Scale(f.U, 1250), ViewportGeometry.Scale(f.V, 750)));
+        Assert(RouteGeometry.Distance(snapped, expected) < 1e-8);
+        Assert(RouteGeometry.Distance(ViewportPlanes.Constrain(hit, anchor, plane, 250, true),
+            ViewportGeometry.Add(anchor, ViewportGeometry.Scale(f.U, 1250))) < 1e-8);
+    }
+    var run = ViewportPlanes.Constrain(new RoutePoint(1000, 1000, 99), new RoutePoint(0, 0, 0), ViewportPlane.VerticalNE, 1000, true);
+    Assert(Math.Abs(run.X - Math.Sqrt(0.5) * 1000) < 1e-8 && Math.Abs(run.X - run.Y) < 1e-8 && run.Z == 0);
+    Reject(() => ViewportPlanes.Constrain(anchor, anchor, ViewportPlane.SlopeX, 0, true));
+    Reject(() => ViewportPlanes.Constrain(anchor with { Z = double.NaN }, anchor, ViewportPlane.SlopeY, 250, false));
+});
+Check("diagonal plane selection, Tab and compass locks preserve clicked points", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(125, 325, 1800), new RoutePoint(1, 0, 0), 3);
+    draft.Accept(new RoutePoint(2125, 325, 1800));
+    var before = draft.Points.ToArray();
+    draft.SelectPlane(ViewportPlane.VerticalNE);
+    Assert(draft.Plane == ViewportPlane.VerticalNE && draft.Compass.Direction is null);
+    draft.CyclePlane(false, 100);
+    Assert(draft.Plane == ViewportPlane.XY);
+    Assert(draft.TryLetter('E', 101) && draft.Compass.Direction == CompassDirection.East && draft.Plane == ViewportPlane.XZ);
+    draft.CyclePlane(false, 200);
+    Assert(draft.TryLetter('E', 201) && draft.Compass.Direction is null && draft.Plane == ViewportPlane.XZ);
+    draft.SelectPlane(ViewportPlane.SlopeX);
+    var rise = draft.Constrain(new RoutePoint(4000, 325, 3675));
+    Assert(Math.Abs((rise.X - draft.Anchor.X) - (rise.Z - draft.Anchor.Z)) < 1e-8);
+    Assert(draft.Points.SequenceEqual(before));
+    draft.CyclePlane(false, 300);
+    Assert(draft.TryLetter('F', 301) && draft.Plane == ViewportPlane.XY);
+    draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.SlopeY); // remembered diagonal, not reset by Tab's main-plane step
+    draft.CyclePlane(false, 400); draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.VerticalNE && draft.Points.SequenceEqual(before));
+});
+Check("Space navigation resumes only after Space and all drag buttons release", () =>
+{
+    var state = new HoldNavigationState();
+    Assert(state.Update(false, false, true) == HoldNavigationAction.None);
+    state.Begin();
+    Assert(state.Update(true, false, true) == HoldNavigationAction.None && state.IsHolding);
+    Assert(state.Update(true, true, true) == HoldNavigationAction.None);
+    Assert(state.Update(false, true, true) == HoldNavigationAction.None && state.IsHolding);
+    Assert(state.Update(false, false, true) == HoldNavigationAction.ResumeRouting && !state.IsHolding);
+    Assert(state.Update(false, false, true) == HoldNavigationAction.None); // no repeated resumes
+});
+Check("Space navigation never resumes over another app/dialog and cancellation disarms it", () =>
+{
+    var state = new HoldNavigationState();
+    foreach (var space in new[] { true, false })
+    foreach (var mouse in new[] { true, false })
+    {
+        state.Begin();
+        Assert(state.Update(space, mouse, false) == HoldNavigationAction.Suspend && !state.IsHolding);
+        Assert(state.Update(false, false, true) == HoldNavigationAction.None); // returning focus alone is insufficient
+    }
+    state.Begin(); state.Stop();
+    Assert(state.Update(false, false, true) == HoldNavigationAction.None);
+    state.Begin();
+    Assert(state.Update(false, false, true) == HoldNavigationAction.ResumeRouting); // next session/gesture works
+});
+Check("Tab-Space prefix is one-shot, timed, reversible and can be cancelled before navigation", () =>
+{
+    var prefix = new PlaneShortcutPrefix();
+    Assert(!prefix.TrySpace(100, out _)); // plain Space starts navigation
+    prefix.Arm(100, false);
+    Assert(prefix.TrySpace(101, out var reverse) && !reverse); // no navigation
+    Assert(!prefix.TrySpace(102, out _)); // consumed
+    prefix.Arm(200, true);
+    Assert(prefix.TrySpace(200 + CompassShortcuts.PrefixTimeoutMs, out reverse) && reverse);
+    prefix.Arm(200, false);
+    Assert(!prefix.TrySpace(201 + CompassShortcuts.PrefixTimeoutMs, out _));
+    prefix.Arm(300, false); prefix.Cancel();
+    Assert(!prefix.TrySpace(301, out _)); // click, letter, control focus or unrelated key cancelled
+    Assert(prefix.TrySpace(99999, out reverse, tabHeld: true, shiftDown: true) && reverse);
+    Assert(prefix.TrySpace(100000, out reverse, tabHeld: true) && !reverse); // literal held Tab+Space chord
+    prefix.Arm(400, false);
+    Assert(!prefix.TrySpace(399, out _)); // clock rollback cannot arm navigation shortcut
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), 3);
+    draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.VerticalNE);
+    draft.CyclePlane(false, 500); draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.VerticalSE);
+    var backwards = new ViewportRouteDraft(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), 3);
+    backwards.CycleDiagonalPlane(true);
+    Assert(backwards.Plane == ViewportPlane.SlopeY);
+});
+Check("standalone viewport waits for a real start click and allows any initial route direction", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 3800), null, 3, awaitingAnchor: true);
+    Assert(draft.AwaitingAnchor && draft.ClickedCount == 0 && !draft.CanCommit);
+    Reject(() => draft.Accept(new RoutePoint(double.NaN, 0, 3800)));
+    Assert(draft.AwaitingAnchor && draft.ClickedCount == 0);
+    var start = new RoutePoint(125, 325, 3800);
+    draft.Accept(start);
+    Assert(!draft.AwaitingAnchor && draft.ClickedCount == 1 && !draft.CanCommit && draft.Anchor == start);
+    draft.Accept(start with { X = -1875 }); // no artificial +X source-direction restriction
+    Assert(draft.CanCommit && draft.ClickedCount == 2 && draft.Points[0] == start);
+    Reject(() => draft.Accept(start)); // real route reversal still rejected
+    Assert(draft.ClickedCount == 2);
+    Reject(() => new ViewportRouteDraft(start, new RoutePoint(1, 0, 0), 3, awaitingAnchor: true));
+});
+Check("standalone undo can repick the anchor; extensions still protect their connector", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 1800), null, 3, awaitingAnchor: true);
+    draft.Accept(new RoutePoint(500, 500, 1800)); draft.Accept(new RoutePoint(2500, 500, 1800));
+    draft.SelectPlane(ViewportPlane.SlopeX);
+    draft.Undo(); Assert(draft.ClickedCount == 1 && !draft.CanCommit);
+    draft.Undo(); Assert(draft.AwaitingAnchor && draft.ClickedCount == 0 && draft.Plane == ViewportPlane.XY);
+    draft.Undo(); Assert(draft.AwaitingAnchor && draft.Points.Count == 1);
+    var nextStart = new RoutePoint(-500000, -500000, 1800);
+    draft.Accept(nextStart); // the old visual seed does not bound the chosen start
+    draft.Accept(nextStart with { Y = -502000 });
+    Assert(draft.CanCommit && draft.Points[0] == nextStart);
+    Reject(() => draft.Accept(nextStart with { Y = -602001 })); // extent measured from the NEW start
+    var extension = new ViewportRouteDraft(nextStart, new RoutePoint(1, 0, 0), 3);
+    extension.Undo(); Assert(!extension.AwaitingAnchor && extension.ClickedCount == 1);
+    Reject(() => extension.Accept(nextStart with { X = -502000 })); // inherited reversal rule intact
+});
+Check("standalone pre-anchor preview is a plane and cursor cross, not a phantom pipe", () =>
+{
+    var seed = new RoutePoint(0, 0, 3800);
+    var start = new RoutePoint(125, 325, 3800);
+    var lines = ViewportGeometry.BuildAnchorPreview(seed, start, true, 500);
+    Assert(lines.Count == 20 && !lines.Any(line => line.Ink == PreviewInk.Route));
+    Assert(lines.Count(line => line.Ink == PreviewInk.Candidate) == 2);
+    Assert(lines.All(line => line.A.Z == 3800 && line.B.Z == 3800));
+    Assert(ViewportGeometry.BuildAnchorPreview(seed, null, false, 500).Count == 18);
+    Assert(ViewportGeometry.BuildAnchorPreview(seed, start, false, 500).Count(line => line.Ink == PreviewInk.Invalid) == 2);
+});
+Check("standalone start projection honors level plus offset without a native work plane", () =>
+{
+    var s = Math.Sqrt(0.5);
+    var elevation = 3000d + 800d;
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(1, 1), new ScreenBounds(0, 0, 2, 2),
+        new RoutePoint(-1000, -1000 * s, -1000 * s), new RoutePoint(1000, 1000 * s, 1000 * s),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, s, s), new RoutePoint(0, -s, s),
+        new RoutePoint(0, 0, elevation), ViewportPlane.XY, out var hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(0, -3800, 3800)) < 1e-8);
+});
+Check("tee picking projects to the interior centreline and preserves the pipe's real elevation", () =>
+{
+    var hit = BranchGeometry.ProjectPick(new RoutePoint(0, 0, 3800), new RoutePoint(10000, 0, 3800),
+        new RoutePoint(3500, 50, 0), new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200);
+    Assert(hit == new RoutePoint(3500, 0, 3800)); // surface offset/pick Z do not move the centreline
+    hit = BranchGeometry.ProjectPick(new RoutePoint(0, 0, 1800), new RoutePoint(0, 0, 11800),
+        new RoutePoint(100, 0, 6300), new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1), 200);
+    Assert(hit == new RoutePoint(0, 0, 6300)); // vertical pipe, seen in elevation
+    hit = BranchGeometry.ProjectPick(new RoutePoint(0, 0, 1000), new RoutePoint(10000, 0, 2000),
+        new RoutePoint(2500, 50, 0), new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200);
+    Assert(hit == new RoutePoint(2500, 0, 1250)); // slope is inherited at the selected fraction
+});
+Check("tee picking rejects endpoints, near-end/short pipes and end-on/invalid picks", () =>
+{
+    var a = new RoutePoint(0, 0, 1800); var b = new RoutePoint(10000, 0, 1800);
+    foreach (var x in new[] { -100d, 0d, 100d, 9900d, 10000d, 10100d })
+        Reject(() => BranchGeometry.ProjectPick(a, b, new RoutePoint(x, 0, 0),
+            new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, a with { X = 399 }, a, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, b, a, new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, b, a with { X = double.NaN }, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
+    Reject(() => BranchGeometry.ProjectPick(a, b, a, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 0));
+});
+Check("tee starts require true 90-degree branches, not inline/reverse/wye directions", () =>
+{
+    BranchGeometry.ValidatePerpendicular(new RoutePoint(10, 0, 0), new RoutePoint(0, 10, 10));
+    BranchGeometry.ValidatePerpendicular(new RoutePoint(1, 0, 1), new RoutePoint(-1, 0, 1));
+    foreach (var direction in new[] { new RoutePoint(1, 0, 0), new RoutePoint(-1, 0, 0), new RoutePoint(1, 1, 0),
+        new RoutePoint(0, 0, 0), new RoutePoint(double.NaN, 1, 0) })
+        Reject(() => BranchGeometry.ValidatePerpendicular(new RoutePoint(1, 0, 0), direction));
+    Reject(() => BranchGeometry.ValidatePerpendicular(new RoutePoint(0, 0, 0), new RoutePoint(0, 1, 0)));
+});
+Check("tee draft validates first direction atomically but permits later route turns", () =>
+{
+    var anchor = new RoutePoint(5000, 0, 1800);
+    var draft = new ViewportRouteDraft(anchor, null, 3, branchAxis: new RoutePoint(1, 0, 0));
+    Assert(!draft.AwaitingAnchor && draft.ClickedCount == 1 && !draft.CanCommit);
+    Reject(() => draft.Accept(anchor with { X = 7000 }));
+    Reject(() => draft.Accept(anchor with { X = 3000, Y = 2000 }));
+    Assert(draft.ClickedCount == 1);
+    draft.Accept(anchor with { Y = 2000 });
+    draft.Accept(anchor with { X = 7000, Y = 2000 });
+    Assert(draft.CanCommit && draft.ClickedCount == 3);
+    draft.Undo(); draft.Undo(); draft.Undo();
+    Assert(draft.Anchor == anchor && draft.ClickedCount == 1 && !draft.AwaitingAnchor);
+    Reject(() => draft.Accept(anchor with { X = 7000 }));
+    Reject(() => new ViewportRouteDraft(anchor, null, 3, awaitingAnchor: true, branchAxis: new RoutePoint(1, 0, 0)));
+});
+Check("duct end direction supports straight and 90-degree turns, not reversing/angled starts", () =>
+{
+    var outward = new RoutePoint(1, 0, 0);
+    Assert(DuctGeometry.ValidateEndDirection(outward, new RoutePoint(2000, 0, 0)) == StartFittingKind.Union);
+    foreach (var turn in new[] { new RoutePoint(0, 2000, 0), new RoutePoint(0, -2000, 0), new RoutePoint(0, 0, 2000) })
+        Assert(DuctGeometry.ValidateEndDirection(outward, turn) == StartFittingKind.Elbow);
+    Reject(() => DuctGeometry.ValidateEndDirection(outward, new RoutePoint(-2000, 0, 0)));
+    Reject(() => DuctGeometry.ValidateEndDirection(outward, new RoutePoint(2000, 2000, 0)));
+    Reject(() => DuctGeometry.ValidateEndDirection(outward, new RoutePoint(0, 0, 0)));
+});
+Check("rectangular duct width follows horizontal bends and vertical risers without a width-height swap", () =>
+{
+    var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0); var z = new RoutePoint(0, 0, 1);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, x), y) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, y), new RoutePoint(-1, 0, 0)) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, z), y) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(z, x, z), new RoutePoint(-1, 0, 0)) < 1e-10);
+    var rolled = new RoutePoint(0, Math.Sqrt(0.75), 0.5);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(rolled, x, y), new RoutePoint(-Math.Sqrt(0.75), 0, 0.5)) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, new RoutePoint(-1, 0, 0)), y) < 1e-10);
+});
+Check("duct frame transport remains unit/perpendicular and reverses on oblique bends", () =>
+{
+    var a = new RoutePoint(1, 1, 0); var b = new RoutePoint(0, 1, 1); var width = new RoutePoint(0, 0, 1);
+    var transported = DuctGeometry.TransportWidth(width, a, b);
+    Assert(Math.Abs(ViewportGeometry.Dot(transported, transported) - 1) < 1e-10);
+    Assert(Math.Abs(ViewportGeometry.Dot(transported, b)) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(transported, b, a), width) < 1e-10);
+    Reject(() => DuctGeometry.TransportWidth(new RoutePoint(1, 0, 0), new RoutePoint(1, 0, 0), b));
+    Reject(() => DuctGeometry.TransportWidth(width, new RoutePoint(0, 0, 0), b));
+    Reject(() => DuctGeometry.TransportWidth(width with { Z = double.NaN }, a, b));
+});
+Check("duct roll angles have the right handedness and preserve half-turn symmetry", () =>
+{
+    var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0); var z = new RoutePoint(0, 0, 1);
+    Assert(Math.Abs(DuctGeometry.RollAngle(x, y, z) - Math.PI / 2) < 1e-10);
+    Assert(Math.Abs(DuctGeometry.RollAngle(y, x, z) + Math.PI / 2) < 1e-10);
+    Assert(Math.Abs(DuctGeometry.RollAngle(y, new RoutePoint(0, -1, 0), z)) < 1e-10);
+    Assert(Math.Abs(DuctGeometry.RollAngle(new RoutePoint(Math.Sqrt(0.5), Math.Sqrt(0.5), 0), y, z) - Math.PI / 4) < 1e-10);
+    Reject(() => DuctGeometry.RollAngle(z, y, z));
+});
+Check("destination snap finds perpendicular centreline finishes above, below and on both sides", () =>
+{
+    var a = new RoutePoint(0, 0, 0); var b = new RoutePoint(10000, 0, 0);
+    foreach (var anchor in new[] { new RoutePoint(5000, 2000, 0), new RoutePoint(5000, -2000, 0), new RoutePoint(5000, 0, 2000), new RoutePoint(5000, 0, -2000) })
+    {
+        var foot = DestinationGeometry.PerpendicularFoot(a, b, anchor, new RoutePoint(5010, 0, 0), 500, 20);
+        Assert(RouteGeometry.Distance(foot, new RoutePoint(5000, 0, 0)) < 1e-8);
+    }
+});
+Check("destination snaps respect reversed, vertical and oblique main directions", () =>
+{
+    var vertical = DestinationGeometry.PerpendicularFoot(new RoutePoint(0, 0, 10000), new RoutePoint(0, 0, 0),
+        new RoutePoint(2000, 0, 4000), new RoutePoint(0, 0, 4000), 500, 10);
+    Assert(RouteGeometry.Distance(vertical, new RoutePoint(0, 0, 4000)) < 1e-8);
+    var oblique = DestinationGeometry.PerpendicularFoot(new RoutePoint(10000, 10000, 0), new RoutePoint(0, 0, 0),
+        new RoutePoint(6000, 4000, 0), new RoutePoint(5000, 5000, 0), 500, 10);
+    Assert(RouteGeometry.Distance(oblique, new RoutePoint(5000, 5000, 0)) < 1e-8);
+});
+Check("destination snap refuses hidden relocation, short mains and near-end or inline branches", () =>
+{
+    var a = new RoutePoint(0, 0, 0); var b = new RoutePoint(10000, 0, 0);
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(5000, 2000, 0), new RoutePoint(6000, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(100, 2000, 0), new RoutePoint(100, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(9900, 2000, 0), new RoutePoint(9900, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, new RoutePoint(5000, 0, 0), new RoutePoint(5000, 0, 0), 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, new RoutePoint(1000, 0, 0), new RoutePoint(500, 2000, 0), new RoutePoint(500, 0, 0), 500, 20));
+});
+Check("destination snap rejects non-finite and invalid tolerances", () =>
+{
+    var a = new RoutePoint(0, 0, 0); var b = new RoutePoint(10000, 0, 0); var anchor = new RoutePoint(5000, 2000, 0); var pick = new RoutePoint(5000, 0, 0);
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick, -1, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick, 500, 0));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick, 500, double.NaN));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor with { X = double.NaN }, pick, 500, 20));
+    Reject(() => DestinationGeometry.PerpendicularFoot(a, b, anchor, pick with { Z = double.PositiveInfinity }, 500, 20));
+});
+Check("exact destination finishes bypass grid without moving earlier points; point undo restores draft", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 0), null, 3);
+    draft.Accept(new RoutePoint(1000, 0, 0));
+    var finish = new RoutePoint(1000, 1234.56, 2000);
+    draft.Accept(finish);
+    Assert(draft.CanCommit && draft.Points.Count == 3 && draft.Anchor == finish);
+    Assert(draft.Points[0] == new RoutePoint(0, 0, 0) && draft.Points[1] == new RoutePoint(1000, 0, 0));
+    draft.Undo();
+    Assert(draft.Points.Count == 2 && draft.Anchor == new RoutePoint(1000, 0, 0));
+    draft.Accept(new RoutePoint(1000, -2000, 0));
+    Assert(draft.Points.Count == 3);
+});
+Check("conduit split plans preserve exact outer points and the shared junction", () =>
+{
+    foreach (var (start, end, junction) in new[] {
+        (new RoutePoint(0, 0, 0), new RoutePoint(10000, 0, 0), new RoutePoint(4000.123, 0, 0)),
+        (new RoutePoint(0, 0, 10000), new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 4000)),
+        (new RoutePoint(10000, 10000, 0), new RoutePoint(0, 0, 0), new RoutePoint(6000, 6000, 0)) })
+    {
+        var split = ConduitGeometry.PlanSplit(start, end, junction, 100);
+        Assert(split.OuterStart == start && split.OuterEnd == end && split.Junction == junction);
+        Assert(Math.Abs(RouteGeometry.Distance(start, junction) + RouteGeometry.Distance(junction, end) - RouteGeometry.Distance(start, end)) < 1e-7);
+    }
+});
+Check("conduit split plans reject off-line, near-end, short and non-finite input", () =>
+{
+    var start = new RoutePoint(0, 0, 0); var end = new RoutePoint(10000, 0, 0);
+    foreach (var bad in new[] { new RoutePoint(0, 0, 0), new RoutePoint(50, 0, 0), new RoutePoint(9950, 0, 0),
+        new RoutePoint(11000, 0, 0), new RoutePoint(5000, 1, 0), new RoutePoint(double.NaN, 0, 0) })
+        Reject(() => ConduitGeometry.PlanSplit(start, end, bad, 100));
+    Reject(() => ConduitGeometry.PlanSplit(start, new RoutePoint(200, 0, 0), new RoutePoint(100, 0, 0), 100));
+    Reject(() => ConduitGeometry.PlanSplit(start, end, new RoutePoint(5000, 0, 0), 0));
+    Reject(() => ConduitGeometry.PlanSplit(start, end, new RoutePoint(5000, 0, 0), double.PositiveInfinity));
+});
+Check("pipe taps accept equal and smaller branches without resizing the main", () =>
+{
+    PipeTapGeometry.ValidateBranchSize(100, 100);
+    PipeTapGeometry.ValidateBranchSize(100, 25);
+    PipeTapGeometry.ValidateBranchSize(150.25, 32.5);
+});
+Check("pipe taps reject oversized, nonpositive and non-finite diameters", () =>
+{
+    foreach (var (main, branch) in new[] { (100d, 101d), (100d, 0d), (100d, -25d), (0d, 25d),
+        (-100d, 25d), (double.NaN, 25d), (100d, double.NaN), (100d, double.PositiveInfinity), (double.PositiveInfinity, 25d) })
+        Reject(() => PipeTapGeometry.ValidateBranchSize(main, branch));
+});
+Check("nearby guide world-to-screen projection matches orthographic viewport corners and centre", () =>
+{
+    var bounds = new ScreenBounds(100, 200, 1100, 700);
+    var right = new RoutePoint(1, 0, 0); var up = new RoutePoint(0, 1, 0);
+    var lower = new RoutePoint(-1000, -500, 250); var upper = new RoutePoint(1000, 500, 250);
+    Assert(NearbySnapGeometry.TryToScreen(lower, bounds, lower, upper, right, up, out var a) && a == new ScreenPosition(100, 700));
+    Assert(NearbySnapGeometry.TryToScreen(upper, bounds, lower, upper, right, up, out var b) && b == new ScreenPosition(1100, 200));
+    Assert(NearbySnapGeometry.TryToScreen(new RoutePoint(0, 0, 9000), bounds, lower, upper, right, up, out var c) && c == new ScreenPosition(600, 450));
+    Assert(!NearbySnapGeometry.TryToScreen(lower, new ScreenBounds(0, 0, 0, 1), lower, upper, right, up, out _));
+    Assert(!NearbySnapGeometry.TryToScreen(lower with { X = double.NaN }, bounds, lower, upper, right, up, out _));
+});
+Check("nearby screen projection round-trips a rotated orthographic working plane", () =>
+{
+    var root = Math.Sqrt(0.5);
+    var right = new RoutePoint(root, root, 0); var up = new RoutePoint(0, 0, 1); var direction = new RoutePoint(root, -root, 0);
+    var lower = new RoutePoint(-1000 * root, -1000 * root, -500); var upper = new RoutePoint(1000 * root, 1000 * root, 500);
+    var bounds = new ScreenBounds(50, 70, 850, 470); var original = new ScreenPosition(650, 170);
+    Assert(ViewportGeometry.TryProject(original, bounds, lower, upper, right, up, direction, new RoutePoint(0, 0, 0), ViewportPlane.VerticalNE, out var point, out _));
+    Assert(NearbySnapGeometry.TryToScreen(point, bounds, lower, upper, right, up, out var projected));
+    Assert(NearbySnapGeometry.PixelDistance(original, projected) < 1e-7);
+});
+Check("nearby guide reach is actual 3D proximity, not just projected overlap", () =>
+{
+    var cursor = new RoutePoint(0, 0, 0);
+    Assert(NearbySnapGeometry.WithinReach(cursor, new RoutePoint(300, 400, 0), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, new RoutePoint(300, 400, 1), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, new RoutePoint(0, 0, 5000), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, new RoutePoint(double.NaN, 0, 0), 500));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, cursor, 0));
+    Assert(!NearbySnapGeometry.WithinReach(cursor, cursor, double.PositiveInfinity));
+});
+Check("broken-line guides have real gaps, finite segments and bounded drawing cost", () =>
+{
+    var start = new RoutePoint(0, 0, 0); var end = new RoutePoint(1000, 0, 0);
+    var dashes = NearbySnapGeometry.Dashed(start, end, 100, PreviewInk.Nearby);
+    Assert(dashes.Count == 5 && dashes[0].A == start && dashes[0].B == new RoutePoint(100, 0, 0));
+    for (var i = 1; i < dashes.Count; i++) Assert(dashes[i].A.X > dashes[i - 1].B.X);
+    Assert(dashes.All(d => d.Ink == PreviewInk.Nearby));
+    Assert(NearbySnapGeometry.Dashed(start, new RoutePoint(1000000, 0, 0), 1, PreviewInk.NearbyBlocked).Count == 80);
+    Assert(NearbySnapGeometry.Dashed(start, start, 100, PreviewInk.Nearby).Count == 0);
+    Reject(() => NearbySnapGeometry.Dashed(start, end, 0, PreviewInk.Nearby));
+    Reject(() => NearbySnapGeometry.Dashed(start, end with { Z = double.NaN }, 100, PreviewInk.Nearby));
+});
+Check("3D labels show only actual 3D length in invariant millimetres", () =>
+{
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        var label = new AnnotationMeasure(new(0, 0, 1200), new(300, 400, 1200), 12.5);
+        Assert(label.Anchor == new RoutePoint(150, 200, 1200));
+        Assert(label.Text == "500 MM" && !label.Text.Contains('\n'));
+        var slope = label with { End = new(300, 0, 1600) };
+        Assert(slope.Text == "500 MM");
+        Assert((label with { End = new(500.5, 0, 1200) }).Text == "500.5 MM");
+    }
+    finally { CultureInfo.CurrentCulture = previous; }
+});
+Check("3D length labels keep a solid element-parallel baseline and camera-facing text without leaders", () =>
+{
+    var label = new AnnotationMeasure(new(0, 0, 0), new(100, 0, 0), 12.5);
+    var front = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    var orbit = front with { Eye = new(1000, 0, 0), Right = new(0, 1, 0), Up = new(0, 0, 1) };
+    var a = AnnotationGeometry.Build(new[] { label }, front);
+    var b = AnnotationGeometry.Build(new[] { label }, orbit);
+    Assert(a.Count > 1 && b.Count == a.Count);
+    // One complete baseline, offset only by pipe radius + six screen pixels.
+    Assert(a[0].A == new RoutePoint(0, 18.5, 0) && a[0].B == new RoutePoint(100, 18.5, 0));
+    Assert(ViewportGeometry.Subtract(a[0].B, a[0].A) == ViewportGeometry.Subtract(label.End, label.Start));
+    Assert(a[0] == b[0]); // front normal and end-on fallback can both be world Y
+    Assert(a[1].A != b[1].A); // text, unlike that coincident baseline, rotates
+    var side = front with { Eye = new(0, 1000, 0), Up = new(0, 0, 1) };
+    var c = AnnotationGeometry.Build(new[] { label }, side);
+    Assert(c[0].A == new RoutePoint(0, 0, 18.5) && c[0].B == new RoutePoint(100, 0, 18.5));
+    Assert(a.Skip(1).All(l => l.A.Z == label.Anchor.Z && l.B.Z == label.Anchor.Z));
+    Assert(b.Skip(1).All(l => l.A.X == label.Anchor.X && l.B.X == label.Anchor.X));
+    Assert(c.Skip(1).All(l => l.A.Y == label.Anchor.Y && l.B.Y == label.Anchor.Y));
+    // Continuous vector font: 1=3, each 0=4, each M=4 strokes. Nothing extra:
+    // one baseline + the glyph strokes for "100 MM"; no leaders/extensions/ticks.
+    Assert(a.Count == 1 + 3 + 4 + 4 + 4 + 4);
+    Assert(a.All(l => l.Ink == PreviewInk.Dimension));
+    Assert(AnnotationGeometry.Build(new[] { label with { Draft = true } }, front).All(l => l.Ink == PreviewInk.DimensionDraft));
+});
+Check("3D label text keeps its screen size when zooming", () =>
+{
+    var label = new AnnotationMeasure(new(-100, 0, 0), new(100, 0, 0), 12.5);
+    var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    var a = AnnotationGeometry.Build(new[] { label }, camera);
+    var b = AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = 2, WidthMm = 4000, HeightMm = 4000 });
+    Assert(a.Count == b.Count && a.Count > 1);
+    for (var i = 1; i < a.Count; i++)
+        Assert(Math.Abs(RouteGeometry.Distance(a[i].A, a[i].B) * 2 - RouteGeometry.Distance(b[i].A, b[i].B)) < 1e-7);
+});
+Check("3D label projection honors camera offsets and rejects invalid frames", () =>
+{
+    var label = new AnnotationMeasure(new(9900, 0, 0), new(10100, 0, 0), 12.5);
+    var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera).Count == 0);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera with { OffsetXmm = 10000 }).Count > 0);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = 0 }).Count == 0);
+    Assert(AnnotationGeometry.Build(new[] { label }, camera with { MmPerPixel = double.NaN }).Count == 0);
+});
+Check("3D annotation geometry is finite and bounded for crowded views and end-on legs", () =>
+{
+    var label = new AnnotationMeasure(new(0, 0, -50), new(0, 0, 50), 112);
+    var camera = new AnnotationCamera(new(0, 0, 1000), new(1, 0, 0), new(0, 1, 0), 2000, 2000, 0, 0, 1);
+    var lines = AnnotationGeometry.Build(Enumerable.Repeat(label, 1000).ToArray(), camera);
+    Assert(lines.Count > 0 && lines.Count <= AnnotationGeometry.MaximumLines);
+    Assert(lines.Count == AnnotationGeometry.Build(new[] { label }, camera).Count * AnnotationGeometry.MaximumVisible);
+    Assert(lines.All(l => double.IsFinite(l.A.X + l.A.Y + l.A.Z + l.B.X + l.B.Y + l.B.Z)));
+    Assert(AnnotationGeometry.Build(new[] { label with { EnvelopeRadiusMm = double.NaN } }, camera).Count == 0);
+});
+Check("Create failure stays visible through cursor validation and navigation refreshes", () =>
+{
+    var feedback = new RouteCommitFeedback();
+    Assert(feedback.Status("Ready", "") == "Ready");
+    Assert(feedback.Status("Ready", "Cursor too short") == "Cursor too short");
+    feedback.Reject(new InvalidOperationException("Pipe tap creation failed"), "PIPE TAP · main 123");
+    Assert(feedback.Error is not null && feedback.Error.Contains("Pipe tap creation failed"));
+    for (var i = 0; i < 100; i++)
+    {
+        Assert(feedback.Status("Plane changed", "Segment too short") == feedback.Error);
+        Assert(feedback.Status("Hold Space to navigate", "") == feedback.Error);
+    }
+    Assert(feedback.Details!.Contains("PIPE TAP · main 123"));
+});
+Check("Create feedback preserves nested errors and only clears on explicit reset", () =>
+{
+    var feedback = new RouteCommitFeedback();
+    feedback.Reject(new InvalidOperationException("Could not create tee", new ArgumentException("No compatible fitting size")), "MID-PIPE TEE");
+    Assert(feedback.Details!.Contains("Could not create tee") && feedback.Details.Contains("No compatible fitting size"));
+    feedback.Clear();
+    Assert(feedback.Error is null && feedback.Details is null);
+    Assert(feedback.Status("Point accepted", "") == "Point accepted");
+    Assert(feedback.Status("Point accepted", "Cursor invalid") == "Cursor invalid");
+    feedback.Reject(new InvalidOperationException("Second attempt failed"), "Retry");
+    Assert(feedback.Error!.Contains("Second attempt failed") && !feedback.Details!.Contains("Could not create tee"));
+});
+Check("a single accepted perpendicular cyan leg is eligible for tee or tap Create", () =>
+{
+    var draft = new ViewportRouteDraft(new(0, 0, 0), null, 3, branchAxis: new RoutePoint(1, 0, 0));
+    Assert(!draft.CanCommit);
+    draft.Accept(new(0, 1000, 0));
+    Assert(draft.CanCommit && draft.ClickedCount == 2);
+    var feedback = new RouteCommitFeedback();
+    feedback.Reject(new InvalidOperationException("Host fitting failure"), "TEE/TAP");
+    // Failure feedback is not allowed to erase/reposition accepted route points.
+    Assert(draft.CanCommit && draft.Anchor == new RoutePoint(0, 1000, 0));
+    draft.Undo(); feedback.Clear();
+    Assert(!draft.CanCommit && draft.ClickedCount == 1 && feedback.Error is null);
+});
+Check("pipe spud main attachment does not require its opening to equal the main diameter", () =>
+{
+    var opening = new PipeTapPortSnapshot(true, true, 25);
+    var mainBody = new PipeTapPortSnapshot(true, false, 50);
+    PipeTapGeometry.ValidatePortPair(opening, mainBody, physicallyConnected: true, mainAttachment: true);
+    PipeTapGeometry.ValidatePortPair(opening, mainBody with { RadiusMm = 25 }, true, true);
+    // This is a host-body attachment, never a license for a mismatched branch joint.
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, mainBody with { IsEnd = true }, true, true));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, mainBody, false, true));
+});
+Check("pipe tap branch verification still rejects reductions and non-endpoint joints", () =>
+{
+    var opening = new PipeTapPortSnapshot(true, true, 25);
+    var branchEnd = new PipeTapPortSnapshot(true, true, 25);
+    PipeTapGeometry.ValidatePortPair(opening, branchEnd, true, false);
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd with { RadiusMm = 50 }, true, false));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd with { RadiusMm = 25.001 }, true, false));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd with { IsEnd = false }, true, false));
+    Reject(() => PipeTapGeometry.ValidatePortPair(opening, branchEnd, false, false));
+});
+Check("both pipe tap port roles require round piping and valid numeric dimensions", () =>
+{
+    var port = new PipeTapPortSnapshot(true, true, 25);
+    foreach (var mainAttachment in new[] { false, true })
+    {
+        var owner = port with { IsEnd = !mainAttachment };
+        Reject(() => PipeTapGeometry.ValidatePortPair(port with { RoundPiping = false }, owner, true, mainAttachment));
+        Reject(() => PipeTapGeometry.ValidatePortPair(port, owner with { RoundPiping = false }, true, mainAttachment));
+        foreach (var radius in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
+        {
+            Reject(() => PipeTapGeometry.ValidatePortPair(port with { RadiusMm = radius }, owner, true, mainAttachment));
+            Reject(() => PipeTapGeometry.ValidatePortPair(port, owner with { RadiusMm = radius }, true, mainAttachment));
+        }
+    }
+});
+Check("system family counts deduplicate network/terminal/base-equipment overlap", () =>
+{
+    var valve = new SystemFamilyMember(100, 10, "Pipe Accessories", "Valve", "DN50");
+    var groups = SystemFamilyInventory.Group(new[] { valve, valve, valve with { ElementId = 101 },
+        new SystemFamilyMember(200, 20, "Pipes", "Pipes", "Steel") });
+    Assert(groups.Count == 2 && groups.Sum(g => g.Count) == 3);
+    Assert(groups.Single(g => g.TypeId == 10).ElementIds.SequenceEqual(new long[] { 100, 101 }));
+});
+Check("same family/type names with different actual type IDs remain independently selectable", () =>
+{
+    var member = new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50");
+    var groups = SystemFamilyInventory.Group(new[] { member, member with { ElementId = 2, TypeId = 11 } });
+    Assert(groups.Count == 2);
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, UnknownSizeKeys(11)).SequenceEqual(new long[] { 2 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, UnknownSizeKeys(10, 10, 11, 999)).SequenceEqual(new long[] { 1, 2 }));
+});
+Check("family search is case-insensitive multi-term and never broadens the system snapshot", () =>
+{
+    var groups = SystemFamilyInventory.Group(new[] {
+        new SystemFamilyMember(100, 10, "Pipe Accessories", "Isolation Valve", "DN50"),
+        new SystemFamilyMember(101, 11, "Pipe Accessories", "Isolation Valve", "DN25"),
+        new SystemFamilyMember(102, 12, "Pipe Fittings", "Elbow", "DN50") });
+    Assert(groups.All(g => SystemFamilyInventory.Matches(g, "  ")));
+    Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "VALVE dn50")) == 1);
+    Assert(!groups.Any(g => SystemFamilyInventory.Matches(g, "Valve DN100")));
+    Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "pipe\tvalve")) == 2);
+    var checkedTypes = groups.Where(g => SystemFamilyInventory.Matches(g, "valve")).Select(g => g.TypeId).ToArray();
+    // Changing the search doesn't erase checks or select identically named owners elsewhere.
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, checkedTypes.Select(id => new SystemFamilyKey(id, SystemFamilySize.Unknown))).SequenceEqual(new long[] { 100, 101 }));
+    Assert(!SystemFamilyInventory.SelectedGroupIds(groups, checkedTypes.Select(id => new SystemFamilyKey(id, SystemFamilySize.Unknown))).Contains(999));
+});
+Check("separate actual-system snapshots do not mix shared family types", () =>
+{
+    var systemA = SystemFamilyInventory.Group(new[] { new SystemFamilyMember(10, 5, "Pipe Fittings", "Elbow", "50") });
+    var systemB = SystemFamilyInventory.Group(new[] { new SystemFamilyMember(20, 5, "Pipe Fittings", "Elbow", "50") });
+    Assert(SystemFamilyInventory.SelectedGroupIds(systemA, UnknownSizeKeys(5)).SequenceEqual(new long[] { 10 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(systemB, UnknownSizeKeys(5)).SequenceEqual(new long[] { 20 }));
+    Assert(SystemFamilyInventory.Group(Array.Empty<SystemFamilyMember>()).Count == 0);
+    Assert(SystemFamilyInventory.SelectedGroupIds(systemA, Array.Empty<SystemFamilyKey>()).Count == 0);
+});
+Check("System Type scope includes separate networks and disconnected native assignments", () =>
+{
+    var candidates = new[] {
+        (Member: new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 100 }),
+        (Member: new SystemFamilyMember(2, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 100 }),
+        // Native type assignment suffices; no connected-system instance ID is required.
+        (Member: new SystemFamilyMember(3, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 100 }),
+        (Member: new SystemFamilyMember(4, 10, "Pipe Accessories", "Valve", "DN50"), Types: new long[] { 101 }),
+        (Member: new SystemFamilyMember(5, 10, "Pipe Accessories", "Valve", "DN50"), Types: Array.Empty<long>()) };
+    var groups = SystemFamilyInventory.Group(candidates.Where(c => SystemFamilyInventory.HasSystemType(100, c.Types)).Select(c => c.Member));
+    Assert(groups.Count == 1 && groups[0].Count == 3);
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, UnknownSizeKeys(10)).SequenceEqual(new long[] { 1, 2, 3 }));
+});
+Check("System Type filter uses exact type identity and deduplicates multi-system equipment", () =>
+{
+    Assert(SystemFamilyInventory.HasSystemType(100, new long[] { 99, 100, 100 }));
+    Assert(!SystemFamilyInventory.HasSystemType(100, new long[] { 101 }));
+    Assert(!SystemFamilyInventory.HasSystemType(100, Array.Empty<long>()));
+    var equipment = new SystemFamilyMember(1, 20, "Mechanical Equipment", "Pump", "A");
+    var groups = SystemFamilyInventory.Group(new[] { equipment, equipment });
+    Assert(groups[0].Count == 1);
+});
+Check("explicit Family filter combines with type-scoped inventory without substring leakage", () =>
+{
+    var groups = SystemFamilyInventory.Group(new[] {
+        new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50"),
+        new SystemFamilyMember(2, 11, "Pipe Accessories", "Valve", "DN25"),
+        new SystemFamilyMember(3, 12, "Pipe Accessories", "Valve actuator", "A"),
+        new SystemFamilyMember(4, 13, "Duct Accessories", "Valve", "50") });
+    var family = groups.Where(g => SystemFamilyInventory.MatchesFamily(g, "Pipe Accessories", "Valve")).ToArray();
+    Assert(family.Length == 2 && family.Sum(g => g.Count) == 2);
+    Assert(family.Count(g => SystemFamilyInventory.Matches(g, "DN50")) == 1);
+    Assert(groups.All(g => SystemFamilyInventory.MatchesFamily(g, null, null)));
+    Assert(!groups.Any(g => SystemFamilyInventory.MatchesFamily(g, "Pipe Accessories", "Missing")));
+});
+Check("size filter splits one element type by instance size and selects only the checked size", () =>
+{
+    var fifty = SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50) });
+    var twentyFive = SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 25) });
+    var member = new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "Variable", fifty);
+    var groups = SystemFamilyInventory.Group(new[] { member, member with { ElementId = 2, Size = twentyFive }, member with { ElementId = 3 } });
+    Assert(groups.Count == 2 && groups.Sum(g => g.Count) == 3);
+    var checkedKeys = new[] { new SystemFamilyKey(10, fifty) };
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, checkedKeys.Concat(checkedKeys)).SequenceEqual(new long[] { 1, 3 }));
+    Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "Valve 50")) == 1);
+    // Same IDs after a size change must not pass the pre-action same-scope revalidation.
+    var changed = SystemFamilyInventory.Group(new[] { member with { Size = twentyFive } });
+    Assert(SystemFamilyInventory.SelectedGroupIds(changed, checkedKeys).Count == 0);
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, Array.Empty<SystemFamilyKey>()).Count == 0);
+});
+Check("size signatures are invariant and distinguish single-size, reducer, rectangular and oval", () =>
+{
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        var round = new SystemPortSize(SystemSizeShape.Round, 50.8);
+        Assert(SystemFamilySize.Format(new[] { round, round }) == "Ø 50.8 mm");
+        var reducer = SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, 25) });
+        Assert(reducer == "Ø 25 mm / Ø 50 mm" && reducer != "Ø 50 mm");
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Rectangular, 400, 200) }) == "RECT 400 × 200 mm");
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Oval, 400, 200) }) == "OVAL 400 × 200 mm");
+        Assert(SystemFamilySize.Format(new[] { round with { A = 50.80000001 } }) == "Ø 50.8 mm");
+    }
+    finally { CultureInfo.CurrentCulture = previous; }
+});
+Check("missing or invalid size remains explicitly Not available rather than guessed", () =>
+{
+    Assert(SystemFamilySize.Format(Array.Empty<SystemPortSize>()) == SystemFamilySize.Unknown);
+    foreach (var value in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
+    {
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, value) }) == SystemFamilySize.Unknown);
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Rectangular, 50, value) }) == SystemFamilySize.Unknown);
+    }
+    Assert(SystemFamilySize.Format(new[] { new SystemPortSize((SystemSizeShape)99, 25) }) == SystemFamilySize.Unknown);
+    Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
+    Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
+});
+Check("BOM gap keeps two pieces with one millimetre centered on a vertical crossing", () =>
+{
+    var plan = BomGapGeometry.Plan(new(50, 1), 0, 100, 100, 3);
+    Assert(plan.Decision == BomGapDecision.Split);
+    Assert(Math.Abs(plan.FirstFraction - 0.495) < 1e-12 && Math.Abs(plan.SecondFraction - 0.505) < 1e-12);
+    Assert(Math.Abs((plan.SecondFraction - plan.FirstFraction) * 100 - 1) < 1e-12);
+});
+Check("BOM gap is measured along sloped centerlines and supports reversed endpoint orientation", () =>
+{
+    var forward = BomGapGeometry.Plan(new(25, 1), 0, 100, 200, 3);
+    var reverse = BomGapGeometry.Plan(new(25, 1), 100, 0, 200, 3);
+    Assert(forward.Decision == BomGapDecision.Split && reverse.Decision == BomGapDecision.Split);
+    Assert(Math.Abs(forward.FirstFraction * 200 - 49.5) < 1e-12);
+    Assert(Math.Abs((1 - reverse.SecondFraction) * 200 - 49.5) < 1e-12);
+    Assert(Math.Abs((forward.SecondFraction - forward.FirstFraction) * 100 - 0.5) < 1e-12); // vertical opening is 0.5 mm, along-run opening is 1 mm
+});
+Check("BOM gap leaves all noncrossing straights on both sides unchanged", () =>
+{
+    foreach (var (start, end) in new[] { (0d, 10d), (60d, 100d), (70d, 60d), (5d, 5d) })
+        Assert(BomGapGeometry.Plan(new(50, 1), start, end, 100, 3).Decision == BomGapDecision.Unchanged);
+    Assert(BomGapGeometry.Plan(new(50, 1), 50, 50, 100, 3).Decision == BomGapDecision.Review);
+});
+Check("BOM centered gap skips endpoints and short retained pieces instead of deleting a side", () =>
+{
+    foreach (var elevation in new[] { 0d, 100d, 0.25, 99.75, 3d, 97d })
+        Assert(BomGapGeometry.Plan(new(elevation, 1), 0, 100, 100, 3).Decision == BomGapDecision.Review);
+    Assert(BomGapGeometry.Plan(new(50, 101), 0, 100, 100, 3).Decision == BomGapDecision.Review);
+});
+Check("BOM gap validates units, negative elevations and total retained length", () =>
+{
+    foreach (var elevation in new[] { -75d, -50d, -25d })
+    {
+        var plan = BomGapGeometry.Plan(new(elevation, 1), -100, 0, 200, 3);
+        Assert(plan.Decision == BomGapDecision.Split);
+        Assert(Math.Abs(plan.FirstFraction * 200 + (1 - plan.SecondFraction) * 200 - 199) < 1e-10);
+    }
+    var feet = BomGapGeometry.Plan(new(0, BomGapCut.GapFeet), -1, 1, 2, 3 / 304.8);
+    Assert(feet.Decision == BomGapDecision.Split);
+    Assert(Math.Abs((feet.SecondFraction - feet.FirstFraction) * 2 * 304.8 - 1) < 1e-10);
+});
+Check("BOM gap rejects nonfinite geometry and invalid widths without partial plans", () =>
+{
+    Reject(() => BomGapGeometry.Plan(new(double.NaN, 1), 0, 100, 100, 3));
+    foreach (var gap in new[] { 0d, -1d, double.PositiveInfinity }) Reject(() => BomGapGeometry.Plan(new(50, gap), 0, 100, 100, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), double.NaN, 100, 100, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), 0, 100, 0, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), 0, 100, double.PositiveInfinity, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), 0, 100, 100, 0));
+});
+Check("BOM scope admits only native straight pipe, duct and conduit categories", () =>
+{
+    foreach (var category in new[] { "OST_PipeCurves", "OST_DuctCurves", "OST_Conduit" })
+    {
+        Assert(BomTrimScope.Includes(category));
+        Assert(BomTrimScope.IncludesNativeStraight(category, true, true));
+        Assert(!BomTrimScope.IncludesNativeStraight(category, true, false)); // curved: cannot even be deleted outside
+        Assert(!BomTrimScope.IncludesNativeStraight(category, false, true)); // not a native run
+    }
+});
+Check("BOM straight-only scope excludes fittings, accessories and all other categories", () =>
+{
+    foreach (var category in new string?[] { null, "", "OST_Walls", "OST_Floors", "OST_Roofs", "OST_Stairs", "OST_StructuralFraming",
+        "OST_StructuralColumns", "OST_GenericModel", "OST_Levels", "OST_Grids", "OST_Dimensions", "OST_RvtLinks", "OST_Assemblies",
+        "OST_PipeFitting", "OST_PipeAccessory", "OST_DuctFitting", "OST_DuctAccessory", "OST_ConduitFitting", "OST_FlexPipeCurves", "OST_FlexDuctCurves",
+        "OST_CableTray", "OST_MechanicalEquipment", "OST_PlumbingFixtures", "OST_Sprinklers", "OST_LightingFixtures", "OST_ElectricalEquipment",
+        "OST_PipeInsulations", "OST_DuctLinings", "OST_FabricationPipework", "Pipes", "Tuyauterie", "ost_pipecurves", "OST_PipeCurvesSuffix", "-2000011" })
+    {
+        Assert(!BomTrimScope.Includes(category));
+        Assert(!BomTrimScope.IncludesNativeStraight(category, true, true));
+    }
+});
+Check("BOM live line span maps physical screen distance in both directions", () =>
+{
+    var mapping = new BomTrimLineSpan(250, 0.01);
+    Assert(mapping.WidthAt(250) == 0 && mapping.WidthAt(350) == 1 && mapping.WidthAt(150) == -1);
+    Assert(new BomTrimLineSpan(-100, 0.5).WidthAt(-120) == -10); // monitor left of origin
+    Reject(() => new BomTrimLineSpan(0, 0).WidthAt(100));
+    Reject(() => new BomTrimLineSpan(0, double.NaN).WidthAt(100));
+    Reject(() => mapping.WidthAt(double.PositiveInfinity));
+});
+Check("BOM line endpoint stays exactly horizontal at first snapped height in rotated elevations", () =>
+{
+    var first = new RoutePoint(100, -200, 3000.125);
+    var endpoint = BomTrimLineSpan.Endpoint(first, new RoutePoint(3, 4, 0.0000001), 1000);
+    Assert(endpoint == new RoutePoint(700, 600, 3000.125));
+    endpoint = BomTrimLineSpan.Endpoint(first, new RoutePoint(0, -1, 0), -500);
+    Assert(endpoint == new RoutePoint(100, 300, first.Z));
+    Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(0, 0, 1), 100));
+    Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(1, 0, 0), double.NaN));
+});
+Check("BOM notification does not reject a completely unchanged tracked fitting", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "mesh/placement/ports", "all parameters", new[] { new BomTrimLink(20, "portA->endA"), new BomTrimLink(30, "portB->endB") });
+    var after = before with { Connections = before.Connections.Reverse().ToArray() };
+    Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+});
+Check("BOM gap handoff replaces only the exact far port when both ends meet one fitting", () =>
+{
+    var near = new BomTrimLink(20, "near fittingPort->originalA");
+    var far = new BomTrimLink(20, "far fittingPort->originalB");
+    var replacement = far with { OwnerId = 99 };
+    var before = new BomTrimState("FamilyInstance", 10, "unchanged geometry", "unchanged parameters", new[] { near, far });
+    var after = before with { Connections = new[] { near, replacement } };
+    var remap = new Dictionary<BomTrimLink, BomTrimLink> { [far] = replacement };
+    Assert(BomTrimStateCheck.Unchanged(before, after, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = new[] { near with { OwnerId = 99 }, replacement } }, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink> { [far] = replacement with { Ports = "different geometric port" } }, out _));
+});
+Check("BOM snapshot guard rejects moved or reshaped fittings and changed native types", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", Array.Empty<BomTrimLink>());
+    foreach (var changed in new[] { before with { Geometry = "moved" }, before with { TypeId = 11 }, before with { RuntimeType = "DirectShape" } })
+        Assert(!BomTrimStateCheck.Unchanged(before, changed, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+});
+Check("BOM snapshot guard preserves parameter and schedule data", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "Mark=1;size=50", Array.Empty<BomTrimLink>());
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Parameters = "Mark=1;size=25" }, new Dictionary<BomTrimLink, BomTrimLink>(), out var reason));
+    Assert(reason.Contains("Parameter/schedule"));
+});
+Check("BOM snapshot guard rejects disconnections, extra links and unverified state", () =>
+{
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", new[] { new BomTrimLink(20, "same port") });
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = before.Connections.Concat(before.Connections).ToArray() }, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(null, before, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, null, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+});
+Check("BOM gap never permits dropping an original outer connection", () =>
+{
+    var near = new BomTrimLink(20, "near port"); var far = new BomTrimLink(20, "far port");
+    var before = new BomTrimState("FamilyInstance", 10, "fixed geometry", "fixed parameters", new[] { near, far });
+    var remap = new Dictionary<BomTrimLink, BomTrimLink> { [far] = far with { OwnerId = 99 } };
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { near } }, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { far with { OwnerId = 99 } } }, remap, out _));
+});
+Check("BOM opaque auxiliary requires positive evidence, not just a bare uncategorized Element", () =>
+{
+    Assert(!BomTrimAuxiliaryCheck.Allows(new(), out _));
+    Assert(!BomTrimAuxiliaryCheck.Allows(new() { AddedInThisTransaction = true, BareElement = true, EmptyIdentity = true, NoPresentation = true }, out _));
+});
+Check("BOM opaque auxiliary permits only a verified newly owned clone of original nonphysical metadata", () =>
+{
+    var verified = new BomTrimAuxiliaryEvidence
+    {
+        AddedInThisTransaction = true, BareElement = true, EmptyIdentity = true, NoPresentation = true,
+        NoPlacement = true, NoGeometryOrMaterials = true, NoOwnDependents = true,
+        MatchesOriginalDependentSchema = true, DependentOfNewRun = true, DependentOfOtherRetainedRoot = false
+    };
+    Assert(BomTrimAuxiliaryCheck.Allows(verified, out _));
+    foreach (var bad in new[]
+    {
+        verified with { AddedInThisTransaction = false }, verified with { BareElement = false },
+        verified with { EmptyIdentity = false }, verified with { NoPresentation = false },
+        verified with { NoPlacement = false }, verified with { NoGeometryOrMaterials = false },
+        verified with { NoOwnDependents = false }, verified with { MatchesOriginalDependentSchema = false },
+        verified with { DependentOfNewRun = false }, verified with { DependentOfOtherRetainedRoot = true }
+    }) Assert(!BomTrimAuxiliaryCheck.Allows(bad, out _));
+});
+Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

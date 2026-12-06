@@ -1,0 +1,201 @@
+namespace SmoothRoute;
+
+public readonly record struct ScreenPosition(double X, double Y);
+public readonly record struct ScreenBounds(double Left, double Top, double Right, double Bottom)
+{
+    public bool Contains(ScreenPosition p) => p.X >= Left && p.X <= Right && p.Y >= Top && p.Y <= Bottom;
+}
+public enum PreviewInk { Route, Candidate, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft }
+public readonly record struct PreviewLine(RoutePoint A, RoutePoint B, PreviewInk Ink);
+
+// Pure geometry in millimetres. No Revit API, document mutation, input hooks or screen assumptions.
+public static class ViewportGeometry
+{
+    public static RoutePoint Add(RoutePoint a, RoutePoint b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+    public static RoutePoint Subtract(RoutePoint a, RoutePoint b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+    public static RoutePoint Scale(RoutePoint p, double scale) => new(p.X * scale, p.Y * scale, p.Z * scale);
+    public static double Dot(RoutePoint a, RoutePoint b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+    private static RoutePoint Cross(RoutePoint a, RoutePoint b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+    private static RoutePoint Unit(RoutePoint p)
+    {
+        var n = Math.Sqrt(Dot(p, p));
+        if (!double.IsFinite(n) || n <= 1e-12) throw new ArgumentException("Invalid view direction.");
+        return Scale(p, 1 / n);
+    }
+    private static bool Finite(RoutePoint p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);
+    private static RoutePoint Basis(int axis) => axis switch { 0 => new(1, 0, 0), 1 => new(0, 1, 0), _ => new(0, 0, 1) };
+
+    public static bool TryProject(ScreenPosition cursor, ScreenBounds bounds, RoutePoint lowerLeft, RoutePoint upperRight,
+        RoutePoint right, RoutePoint up, RoutePoint viewDirection, RoutePoint anchor, RoutingPlane plane,
+        out RoutePoint result, out string reason) =>
+        TryProject(cursor, bounds, lowerLeft, upperRight, right, up, viewDirection, anchor,
+            ViewportPlanes.FromAxis(plane), out result, out reason);
+
+    public static bool TryProject(ScreenPosition cursor, ScreenBounds bounds, RoutePoint lowerLeft, RoutePoint upperRight,
+        RoutePoint right, RoutePoint up, RoutePoint viewDirection, RoutePoint anchor, ViewportPlane plane,
+        out RoutePoint result, out string reason)
+    {
+        result = anchor; reason = "";
+        if (!double.IsFinite(cursor.X) || !double.IsFinite(cursor.Y) ||
+            !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) || !double.IsFinite(bounds.Right) || !double.IsFinite(bounds.Bottom) ||
+            bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top || !bounds.Contains(cursor) ||
+            !Finite(lowerLeft) || !Finite(upperRight) || !Finite(anchor))
+        { reason = "Pointer is outside the active drawing area."; return false; }
+        try
+        {
+            right = Unit(right); up = Unit(up); viewDirection = Unit(viewDirection);
+            var normal = ViewportPlanes.Frame(plane).Normal;
+            var denominator = Dot(viewDirection, normal);
+            if (Math.Abs(denominator) < 0.06)
+            { reason = "The working plane is edge-on. Hold Space, orbit to an isometric view, then release Space and the mouse buttons."; return false; }
+            var span = Subtract(upperRight, lowerLeft);
+            var x = (cursor.X - bounds.Left) / (bounds.Right - bounds.Left);
+            var y = 1 - (cursor.Y - bounds.Top) / (bounds.Bottom - bounds.Top);
+            var onView = Add(lowerLeft, Add(Scale(right, Dot(span, right) * x), Scale(up, Dot(span, up) * y)));
+            result = Add(onView, Scale(viewDirection, Dot(Subtract(anchor, onView), normal) / denominator));
+            if (!Finite(result)) { reason = "Could not project this point onto the working plane."; return false; }
+            return true;
+        }
+        catch (ArgumentException ex) { reason = ex.Message; return false; }
+    }
+
+    public static IReadOnlyList<PreviewLine> BuildAnchorPreview(RoutePoint seed, RoutePoint? cursor, bool valid, double gridStepMm)
+    {
+        var lines = BuildPreview(new[] { seed }, null, false, ViewportPlane.XY, 1, gridStepMm).ToList();
+        if (cursor is { } p && Finite(p))
+        {
+            var size = gridStepMm * 0.2;
+            var ink = valid ? PreviewInk.Candidate : PreviewInk.Invalid;
+            lines.Add(new PreviewLine(p with { X = p.X - size }, p with { X = p.X + size }, ink));
+            lines.Add(new PreviewLine(p with { Y = p.Y - size }, p with { Y = p.Y + size }, ink));
+        }
+        return lines;
+    }
+
+    public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
+        bool candidateValid, RoutingPlane plane, double diameterMm, double gridStepMm) =>
+        BuildPreview(points, candidate, candidateValid, ViewportPlanes.FromAxis(plane), diameterMm, gridStepMm);
+
+    public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
+        bool candidateValid, ViewportPlane plane, double diameterMm, double gridStepMm)
+    {
+        if (points.Count == 0 || points.Count > RouteGeometry.MaxPoints || points.Any(p => !Finite(p)) ||
+            !double.IsFinite(diameterMm) || diameterMm <= 0 || !double.IsFinite(gridStepMm) || gridStepMm <= 0)
+            throw new ArgumentException("Invalid preview geometry.");
+        var lines = new List<PreviewLine>();
+        var anchor = points[^1]; var frame = ViewportPlanes.Frame(plane);
+        var a = frame.U; var b = frame.V; var extent = gridStepMm * 4;
+        for (var i = -4; i <= 4; i++)
+        {
+            var shiftA = Add(anchor, Scale(a, i * gridStepMm));
+            var shiftB = Add(anchor, Scale(b, i * gridStepMm));
+            lines.Add(new PreviewLine(Add(shiftA, Scale(b, -extent)), Add(shiftA, Scale(b, extent)), i == 0 ? PreviewInk.AxisV : PreviewInk.Plane));
+            lines.Add(new PreviewLine(Add(shiftB, Scale(a, -extent)), Add(shiftB, Scale(a, extent)), i == 0 ? PreviewInk.AxisU : PreviewInk.Plane));
+        }
+        void Tube(RoutePoint start, RoutePoint end, PreviewInk ink)
+        {
+            if (RouteGeometry.Distance(start, end) < 1e-6) return;
+            lines.Add(new PreviewLine(start, end, ink));
+            var tangent = Unit(Subtract(end, start));
+            var side = Unit(Cross(tangent, Math.Abs(tangent.Z) > 0.9 ? Basis(1) : Basis(2)));
+            var other = Cross(tangent, side);
+            RoutePoint Ring(RoutePoint center, int i) => Add(center, Scale(Add(Scale(side, Math.Cos(i * Math.PI / 4)), Scale(other, Math.Sin(i * Math.PI / 4))), diameterMm / 2));
+            for (var i = 0; i < 8; i++)
+            {
+                lines.Add(new PreviewLine(Ring(start, i), Ring(start, i + 1), ink));
+                lines.Add(new PreviewLine(Ring(end, i), Ring(end, i + 1), ink));
+                lines.Add(new PreviewLine(Ring(start, i), Ring(end, i), ink));
+            }
+        }
+        for (var i = 1; i < points.Count; i++) Tube(points[i - 1], points[i], PreviewInk.Route);
+        if (candidate is { } cursor && Finite(cursor)) Tube(anchor, cursor, candidateValid ? PreviewInk.Candidate : PreviewInk.Invalid);
+        return lines;
+    }
+}
+
+public sealed class ViewportRouteDraft
+{
+    private readonly List<RoutePoint> _points;
+    private readonly RoutePoint? _outward;
+    private readonly RoutePoint? _branchAxis;
+    private readonly bool _allowAnchorReset;
+    public bool AwaitingAnchor { get; private set; }
+    public int ClickedCount => AwaitingAnchor ? 0 : _points.Count;
+    public bool CanCommit => !AwaitingAnchor && _points.Count >= 2;
+    private readonly double _minimum;
+    public IReadOnlyList<RoutePoint> Points => _points.AsReadOnly();
+    public RoutePoint Anchor => _points[^1];
+    public CompassShortcuts Compass { get; } = new();
+    private ViewportPlane _plane = ViewportPlane.XY;
+    private ViewportPlane? _lastDiagonal;
+    public ViewportPlane Plane => Compass.Direction is null ? _plane : ViewportPlanes.FromAxis(Compass.Plane);
+    public void SelectPlane(ViewportPlane plane)
+    {
+        _ = ViewportPlanes.Frame(plane); Compass.Select(null); _plane = plane;
+        if (ViewportPlanes.IsDiagonal(plane)) _lastDiagonal = plane;
+    }
+    public void CyclePlane(bool reverse, long timeMs)
+    {
+        var next = ViewportPlanes.Cycle(Plane, reverse);
+        Compass.Cycle(reverse, timeMs); _plane = next;
+    }
+    public void CycleDiagonalPlane(bool reverse)
+    {
+        SelectPlane(ViewportPlanes.CycleDiagonal(_lastDiagonal ?? ViewportPlane.XY, reverse));
+    }
+    public bool TryLetter(char letter, long timeMs)
+    {
+        if (!Compass.TryLetter(letter, timeMs)) return false;
+        if (letter is not ('F' or 'f')) _plane = ViewportPlanes.FromAxis(Compass.Plane);
+        return true;
+    }
+    public double SnapMm { get; private set; } = 250;
+    public bool Ortho { get; set; } = true;
+
+    public ViewportRouteDraft(RoutePoint start, RoutePoint? outward, double minimumMm, bool awaitingAnchor = false, RoutePoint? branchAxis = null)
+    {
+        if (!double.IsFinite(minimumMm) || minimumMm <= 0 || !double.IsFinite(start.X) || !double.IsFinite(start.Y) || !double.IsFinite(start.Z))
+            throw new ArgumentException("Invalid route anchor or minimum length.");
+        _points = new List<RoutePoint> { start }; _outward = outward; _minimum = minimumMm;
+        _branchAxis = branchAxis;
+        if (awaitingAnchor && (outward is not null || branchAxis is not null)) throw new ArgumentException("Connected extensions already have a source anchor.");
+        AwaitingAnchor = _allowAnchorReset = awaitingAnchor;
+    }
+    public void SetSnap(double mm)
+    {
+        if (mm is not (50d or 100d or 250d or 500d or 1000d)) throw new ArgumentException("Choose a listed snap interval.");
+        SnapMm = mm;
+    }
+    public RoutePoint Constrain(RoutePoint point)
+    {
+        var snapped = ViewportPlanes.Constrain(point, Anchor, Plane, SnapMm, Compass.Direction is null && Ortho);
+        return Compass.Direction is { } direction ? CompassRouting.Constrain(snapped, Anchor, direction) : snapped;
+    }
+    public void Validate(RoutePoint candidate)
+    {
+        if (!double.IsFinite(candidate.X) || !double.IsFinite(candidate.Y) || !double.IsFinite(candidate.Z))
+            throw new ArgumentException("Route coordinates must be finite.");
+        if (AwaitingAnchor) return;
+        var delta = ViewportGeometry.Subtract(candidate, _points[0]);
+        if (Math.Abs(delta.X) > 100000 || Math.Abs(delta.Y) > 100000 || Math.Abs(delta.Z) > 100000)
+            throw new ArgumentException("Keep this experimental preview within 100 m of the route start.");
+        var normalized = RouteGeometry.Normalize(_points.Append(candidate).ToList(), _minimum);
+        if (_branchAxis is { } axis) BranchGeometry.ValidatePerpendicular(axis, ViewportGeometry.Subtract(normalized[1], normalized[0]));
+        if (_outward is { } outward)
+            RouteGeometry.ClassifyStartConnection(outward, ViewportGeometry.Subtract(normalized[1], normalized[0]));
+    }
+    public void Accept(RoutePoint candidate)
+    {
+        Validate(candidate);
+        if (AwaitingAnchor) { _points[0] = candidate; AwaitingAnchor = false; }
+        else _points.Add(candidate);
+    }
+    public void Undo()
+    {
+        if (_points.Count > 1) _points.RemoveAt(_points.Count - 1);
+        else if (_allowAnchorReset)
+        {
+            AwaitingAnchor = true; SelectPlane(ViewportPlane.XY);
+        }
+    }
+}
