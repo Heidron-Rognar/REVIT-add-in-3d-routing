@@ -8,6 +8,7 @@ internal interface IRouteSource
 {
     ElementId SourceId { get; }
     bool IsPipe { get; }
+    bool IsConduit { get; }
     XYZ Origin { get; }
     ElementId TypeId { get; }
     ElementId SystemTypeId { get; }

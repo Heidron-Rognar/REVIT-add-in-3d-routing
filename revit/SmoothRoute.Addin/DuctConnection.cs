@@ -19,6 +19,7 @@ internal sealed class DuctConnection : IRouteSource
     private ElementId _splitId = ElementId.InvalidElementId;
     private XYZ? _requestedDirection;
     public bool IsBranch { get; }
+    public bool IsConduit => false;
     public bool IsPipe => false;
     public ElementId SourceId { get; }
     public XYZ Origin { get; }

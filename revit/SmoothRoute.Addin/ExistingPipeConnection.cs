@@ -12,6 +12,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     IReadOnlyList<ElementId> OtherEndNeighborIds) : IRouteSource
 {
     public ElementId SourceId => PipeId;
+    public bool IsConduit => false;
     public bool IsPipe => true;
     public double WidthMm => 400;
     public double HeightMm => 200;

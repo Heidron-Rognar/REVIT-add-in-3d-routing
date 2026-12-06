@@ -1,10 +1,12 @@
 # Revit 2026 in-view 3D routing
 
+**New: conduits + easier updates.** New routes, open-end extension and finish snaps now include conduits; same-size conduit tees are experimental and must fail safely if Revit/content cannot create them. [Conduit scope and tests](revit-conduits.md). After installing this version once, close Revit and launch **Update SmoothRoute** from Windows Start (or `%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd`) for later download/build/install updates. [Updater instructions](updating.md).
+
 **New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
 
 ## Latest workflow
 
-**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along a pipe / duct — 90° tee** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
+**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along a pipe / duct / conduit — 90° tee** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
 
 - DirectContext3D draws a cyan accepted draft, gold cursor segment, red invalid segment and blue/violet plane grid in the actual model viewport.
 - Left-click the model input area to accept a route point. **Tab / Shift+Tab** cycles only **XY → XZ → YZ** through the **last accepted point**. **Tab then Space**, within 1.2 seconds, cycles the four 45° diagonal/sloped presets. Shift+Tab then Space reverses that group. The dropdown selects any preset directly.

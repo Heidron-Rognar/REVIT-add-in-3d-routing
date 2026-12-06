@@ -17,3 +17,6 @@ artifacts/
 .cache/
 playwright-report/
 test-results/
+
+# Source provenance written by the Windows updater
+.smoothroute-update.json

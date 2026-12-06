@@ -592,4 +592,26 @@ Check("exact destination finishes bypass grid without moving earlier points; poi
     draft.Accept(new RoutePoint(1000, -2000, 0));
     Assert(draft.Points.Count == 3);
 });
+Check("conduit split plans preserve exact outer points and the shared junction", () =>
+{
+    foreach (var (start, end, junction) in new[] {
+        (new RoutePoint(0, 0, 0), new RoutePoint(10000, 0, 0), new RoutePoint(4000.123, 0, 0)),
+        (new RoutePoint(0, 0, 10000), new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 4000)),
+        (new RoutePoint(10000, 10000, 0), new RoutePoint(0, 0, 0), new RoutePoint(6000, 6000, 0)) })
+    {
+        var split = ConduitGeometry.PlanSplit(start, end, junction, 100);
+        Assert(split.OuterStart == start && split.OuterEnd == end && split.Junction == junction);
+        Assert(Math.Abs(RouteGeometry.Distance(start, junction) + RouteGeometry.Distance(junction, end) - RouteGeometry.Distance(start, end)) < 1e-7);
+    }
+});
+Check("conduit split plans reject off-line, near-end, short and non-finite input", () =>
+{
+    var start = new RoutePoint(0, 0, 0); var end = new RoutePoint(10000, 0, 0);
+    foreach (var bad in new[] { new RoutePoint(0, 0, 0), new RoutePoint(50, 0, 0), new RoutePoint(9950, 0, 0),
+        new RoutePoint(11000, 0, 0), new RoutePoint(5000, 1, 0), new RoutePoint(double.NaN, 0, 0) })
+        Reject(() => ConduitGeometry.PlanSplit(start, end, bad, 100));
+    Reject(() => ConduitGeometry.PlanSplit(start, new RoutePoint(200, 0, 0), new RoutePoint(100, 0, 0), 100));
+    Reject(() => ConduitGeometry.PlanSplit(start, end, new RoutePoint(5000, 0, 0), 0));
+    Reject(() => ConduitGeometry.PlanSplit(start, end, new RoutePoint(5000, 0, 0), double.PositiveInfinity));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

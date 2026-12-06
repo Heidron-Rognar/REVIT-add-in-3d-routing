@@ -32,7 +32,7 @@ internal sealed class ViewportRouteOverlay : Window
     private ScreenBounds _bounds;
     public event Action<ScreenPosition?>? PointerChanged;
 
-    public ViewportRouteOverlay(Action<ViewportRequest> request, IntPtr mainWindow, bool extending, bool isPipe)
+    public ViewportRouteOverlay(Action<ViewportRequest> request, IntPtr mainWindow, bool extending, bool isPipe, bool isConduit = false)
     {
         _request = request; _navigation = new NavigationInputLease(mainWindow);
         Title = "SmoothRoute — 3D Routing";
@@ -68,7 +68,7 @@ internal sealed class ViewportRouteOverlay : Window
         _finish = Button("Snap finish to existing · end / tee", () => Send(new(ViewportOperation.FinishSnap)));
         _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
         panel.Children.Add(_finish);
-        if (!isPipe) panel.Children.Add(_takeoff);
+        if (!isPipe && !isConduit) panel.Children.Add(_takeoff);
         panel.Children.Add(new TextBlock { Text = "Pick a destination without restarting. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         snapRow.Children.Add(new TextBlock { Text = "Snap (mm)  ", VerticalAlignment = VerticalAlignment.Center });
@@ -91,7 +91,7 @@ internal sealed class ViewportRouteOverlay : Window
         panel.Children.Add(compass); _anchorRequiredControls.Add(compass); panel.Children.Add(_status); panel.Children.Add(_coordinates);
         panel.Children.Add(new TextBlock { Text = "Create commits only accepted points, excluding the gold cursor segment. No extra review/confirmation. No clash checking. Undo once after creation to remove the route.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 4), FontSize = 11 });
-        _create = Button(isPipe ? "Create real pipes · Enter" : "Create real ducts · Enter", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
+        _create = Button(isConduit ? "Create real conduits · Enter" : isPipe ? "Create real pipes · Enter" : "Create real ducts · Enter", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
         panel.Children.Add(Button("Cancel entire draft · Esc", () => Send(new(ViewportOperation.Cancel))));
         panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Red: invalid\nBlue/violet: active plane axes. Wireframes are schematic; no clash or fitting-clearance checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
         _input.MouseMove += (_, e) =>

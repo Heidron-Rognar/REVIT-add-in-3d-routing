@@ -24,6 +24,7 @@ internal sealed class MidPipeConnection : IRouteSource
     public double DiameterMm { get; }
     public double ElevationMm { get; }
     public ElementId SourceId => PipeId;
+    public bool IsConduit => false;
     public bool IsPipe => true;
     public double WidthMm => 400;
     public double HeightMm => 200;

@@ -1,0 +1,3 @@
+
+# Keep Windows update launchers usable while storing normalized text in Git.
+*.cmd text eol=crlf

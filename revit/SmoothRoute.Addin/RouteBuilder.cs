@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
+using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.UI;
 
 namespace SmoothRoute;
@@ -22,7 +23,7 @@ internal static class RouteBuilder
         // Preserve the exact connector anchor rather than its mm round-trip coordinates.
         if (source is not null)
         {
-            if (options.IsPipe != source.IsPipe) throw new ArgumentException("The route category does not match its source.");
+            if (options.IsPipe != source.IsPipe || options.IsConduit != source.IsConduit) throw new ArgumentException("The route category does not match its source.");
             normalized[0] = source.Origin;
             source.Validate(document);
             source.ValidateDirection(normalized[1]); // Reject a reversal/non-perpendicular tee before a transaction.
@@ -43,7 +44,7 @@ internal static class RouteBuilder
         {
             var confirmation = new TaskDialog("Create SmoothRoute?")
             {
-                MainInstruction = $"Create {normalized.Count - 1} {(options.IsPipe ? "pipe" : "duct")} segment(s)?",
+                MainInstruction = $"Create {normalized.Count - 1} {options.CategoryName} segment(s)?",
                 MainContent = "Elbows will be created at turns using this project's routing preferences. " +
                     (source is null ? (destination is null ? "The route will not be connected to existing elements. " : destination.Label + ". ") :
                         source.CommitDescription + " " +
@@ -65,7 +66,9 @@ internal static class RouteBuilder
         var segments = new List<MEPCurve>();
         for (var i = 0; i < normalized.Count - 1; i++)
         {
-            MEPCurve curve = options.IsPipe
+            MEPCurve curve = options.IsConduit
+                ? Conduit.Create(document, options.TypeId, normalized[i], normalized[i + 1], options.LevelId)
+                : options.IsPipe
                 ? Pipe.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1])
                 : Duct.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1]);
             document.Regenerate(); // Ensure newly created duct connectors have a valid profile.
@@ -116,6 +119,11 @@ internal static class RouteBuilder
 
     private static void SetSize(MEPCurve curve, RouteOptions options)
     {
+        if (options.IsConduit)
+        {
+            SetDimension(curve, BuiltInParameter.RBS_CONDUIT_DIAMETER_PARAM, options.DiameterMm);
+            return;
+        }
         if (options.IsPipe)
         {
             SetDimension(curve, BuiltInParameter.RBS_PIPE_DIAMETER_PARAM, options.DiameterMm);

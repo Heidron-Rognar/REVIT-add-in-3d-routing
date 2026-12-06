@@ -1,5 +1,7 @@
 # SmoothRoute — Revit 2026 routing prototype
 
+**New: conduits + easier updates.** New routes, open-end extension and finish snaps now include conduits; same-size conduit tees are experimental and must fail safely if Revit/content cannot create them. [Conduit scope and tests](docs/revit-conduits.md). After installing this version once, close Revit and launch **Update SmoothRoute** from Windows Start (or `%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd`) for later download/build/install updates. [Updater instructions](docs/updating.md).
+
 **New: finish snapping without restarting.** In an active 3D draft, use **Snap finish to existing · end / tee**, or **Snap finish · duct takeoff (no split)** for a true duct tap. Pick the destination, inspect the highlighted main/exact finish and Create. Backspace removes only the finish. [Workflow, scope and mandatory host tests](docs/revit-destination-snapping.md). This is explicit target-pick snapping, not automatic hover-to-connect.
 
 This repository includes **source for a native Revit 2026 add-in**, including a unified in-view **3D Routing** command for new routes, pipe/duct open-end extensions and mid-run tees. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
@@ -37,9 +39,9 @@ The self-contained `dist/index.html` can also be deployed to a static host. Font
 
 ## New: preview directly in Revit's 3D view
 
-Choose **Add-Ins → SmoothRoute → 3D Routing**, then select **New route**, **Connect to an open pipe / duct end**, or **Branch along a pipe / duct — 90° tee**. The former separate 3D Route / 3D Extend buttons are now one entry point:
+Choose **Add-Ins → SmoothRoute → 3D Routing**, then select **New route**, **Connect to an open pipe / duct / conduit end**, or **Branch along a pipe / duct / conduit — 90° tee**. The former separate 3D Route / 3D Extend buttons are now one entry point:
 
-1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Routing → New route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For an existing pipe/duct connection, choose **3D Routing → Open end** or **Branch along a pipe / duct — 90° tee**, then select the source at the desired position.
+1. Open an **orthographic 3D view**. Choose **Add-Ins → SmoothRoute → 3D Routing → New route**, set type/system/level/size/start offset, then click the start point on the level + offset XY plane. No existing pipe or native work plane is required. For an existing pipe/duct connection, choose **3D Routing → Open end** or **Branch along a pipe / duct / conduit — 90° tee**, then select the source at the desired position.
 2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **only XY/XZ/YZ** through the last clicked point. **Tab then Space** (within 1.2 s) cycles the four **45° diagonal/sloped planes**, not navigation. The dropdown selects any preset directly.
 3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
 4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.

@@ -46,7 +46,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
         else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + " First segment must be perpendicular (90°). No split occurs during preview.";
         _server = new RoutePreviewServer(_document, _viewId);
-        _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe); _overlay.PointerChanged += PointerChanged;
+        _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
         _ = new WindowInteropHelper(_recoveryWindow) { Owner = application.MainWindowHandle };
@@ -58,7 +58,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     public static void Start(UIApplication application, IRouteSource source)
     {
         var options = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
-            source.DiameterMm, source.WidthMm, source.HeightMm, null);
+            source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
         StartSession(application, options, source.Origin, source);
     }
 
@@ -271,7 +271,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 string.IsNullOrEmpty(cursorMessage) ? _message : cursorMessage,
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +
                 (_destination is not null ? "\n" + _destination.Label : "") +
-                (_options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
+                (_options.IsConduit ? FormattableString.Invariant($" · Conduit Ø{_options.DiameterMm:0.##} mm") : _options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
                 (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null);
             if (redraw)

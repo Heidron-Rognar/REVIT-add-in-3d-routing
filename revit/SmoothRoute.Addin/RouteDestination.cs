@@ -1,6 +1,7 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
+using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.UI;
 using Autodesk.Revit.UI.Selection;
 
@@ -19,7 +20,8 @@ internal sealed class RouteDestination
     private readonly EndState[] _ends;
     private readonly TapState[] _taps;
     private readonly ElementId _typeId, _systemId, _levelId;
-    private readonly bool _pipe;
+    private readonly bool _pipe, _conduit;
+    private readonly ConduitConnection? _conduitConnection;
     private readonly ConnectorProfileType _shape;
     private readonly double _width, _height, _diameter;
     private readonly int _endId;
@@ -33,16 +35,17 @@ internal sealed class RouteDestination
     public XYZ MainStart { get; }
     public XYZ MainEnd { get; }
     public DestinationKind Kind { get; }
-    public string Label => $"FINISH → {(_pipe ? "PIPE" : "DUCT")} {TargetId} · " + (Kind switch
+    public string Label => $"FINISH → {(_conduit ? "CONDUIT" : _pipe ? "PIPE" : "DUCT")} {TargetId} · " + (Kind switch
     {
         DestinationKind.OpenEnd => "OPEN END (union / elbow)",
-        DestinationKind.Tee => "SPLIT + TEE",
+        DestinationKind.Tee => _conduit ? "SPLIT + TEE (experimental conduit)" : "SPLIT + TEE",
         _ => "TAKEOFF (main not split)"
     });
 
     private RouteDestination(MEPCurve main, List<Connector> ends, XYZ point, DestinationKind kind, Connector? selected)
     {
-        TargetId = main.Id; Point = point; Kind = kind; _pipe = main is Pipe;
+        TargetId = main.Id; Point = point; Kind = kind; _pipe = main is Pipe; _conduit = main is Conduit;
+        if (_conduit) _conduitConnection = ConduitConnection.Capture(main.Document, main.Id, point, kind == DestinationKind.Tee, terminal: true);
         var line = (Line)((LocationCurve)main.Location).Curve;
         MainStart = line.GetEndPoint(0); MainEnd = line.GetEndPoint(1);
         _typeId = main.GetTypeId(); _systemId = SystemId(main); _levelId = main.ReferenceLevel.Id;
@@ -59,12 +62,12 @@ internal sealed class RouteDestination
 
     public static RouteDestination Pick(UIDocument uiDocument, RouteOptions options, XYZ anchor, bool takeoff, ElementId? sourceId)
     {
-        var reference = uiDocument.Selection.PickObject(ObjectType.Element, new TargetFilter(options.IsPipe, sourceId),
+        var reference = uiDocument.Selection.PickObject(ObjectType.Element, new TargetFilter(options.IsPipe, options.IsConduit, sourceId),
             takeoff ? "Pick a straight DUCT near the perpendicular finish. True takeoff, not a split tee. Esc keeps the draft."
-                : "Pick near an OPEN pipe/duct end, or inside a straight run for a perpendicular TEE. Esc keeps the draft.");
+                : "Pick near an OPEN pipe/duct/conduit end, or inside a straight run for a perpendicular TEE. Esc keeps the draft.");
         var main = Resolve(uiDocument.Document, reference.ElementId);
         var ends = Ends(main, takeoff);
-        if (main.ReferenceLevel is null || SystemId(main) != options.SystemTypeId)
+        if (main.ReferenceLevel is null || (main is not Conduit && SystemId(main) != options.SystemTypeId))
             throw new ArgumentException("The destination must have a reference level and the same system type as your route. Route settings are not changed automatically.");
         if (ends.Any(c => c.Shape is not (ConnectorProfileType.Round or ConnectorProfileType.Rectangular)))
             throw new ArgumentException("Only round pipe and round/rectangular duct destinations are supported.");
@@ -121,7 +124,14 @@ internal sealed class RouteDestination
 
     public void ValidateRouteOptions(Document document, RouteOptions options)
     {
-        if (_pipe != options.IsPipe) throw new ArgumentException("Pipe and duct cannot be connected to each other.");
+        if (_pipe != options.IsPipe || _conduit != options.IsConduit)
+            throw new ArgumentException("The route and destination must be the same category (pipe, duct or conduit).");
+        if (_conduit)
+        {
+            if (Kind == DestinationKind.DuctTakeoff || document.GetElement(options.TypeId) is not ConduitType || _conduitConnection is null || Math.Abs(options.DiameterMm - _conduitConnection.DiameterMm) > 0.001)
+                throw new ArgumentException("Conduit finish snaps require a conduit type and matching diameter; duct takeoffs/reducers do not apply.");
+            return;
+        }
         // A real takeoff may have a smaller/different-profile duct branch. Tees/end joins
         // are deliberately matching-profile and matching-size, never implicit reducers.
         var type = document.GetElement(options.TypeId) as MEPCurveType;
@@ -137,6 +147,7 @@ internal sealed class RouteDestination
 
     public void Validate(Document document, XYZ previous)
     {
+        if (_conduitConnection is { } conduit) { conduit.Validate(document); conduit.ValidateDirection(previous); return; }
         var main = Resolve(document, TargetId); CheckMainProperties(main);
         var line = (Line)((LocationCurve)main.Location).Curve;
         if (!Near(line.GetEndPoint(0), MainStart) || !Near(line.GetEndPoint(1), MainEnd))
@@ -184,6 +195,7 @@ internal sealed class RouteDestination
 
     public ElementId Join(Document document, MEPCurve lastSegment, XYZ previous)
     {
+        if (_conduitConnection is { } conduit) return conduit.Join(document, lastSegment, previous);
         Validate(document, previous); _splitId = ElementId.InvalidElementId;
         var main = Resolve(document, TargetId);
         var branchEnd = Ends(lastSegment, false).SingleOrDefault(c => !c.IsConnected && Near(c.Origin, Point))
@@ -212,6 +224,7 @@ internal sealed class RouteDestination
 
     public void Verify(Document document, MEPCurve lastSegment, ElementId fittingId)
     {
+        if (_conduitConnection is { } conduit) { conduit.VerifyConnection(document, lastSegment, fittingId); return; }
         var main = Resolve(document, TargetId); CheckMainProperties(main);
         var runs = new List<MEPCurve> { main };
         if (Kind == DestinationKind.Tee)
@@ -311,7 +324,7 @@ internal sealed class RouteDestination
         ? new(c.Shape, c.Radius, 0) : new(c.Shape, c.Width, c.Height);
     private static bool SameProfile(Connector a, Connector b) => a.Domain == b.Domain && a.Shape == b.Shape && (a.Shape == ConnectorProfileType.Round
         ? Math.Abs(a.Radius - b.Radius) < 1e-6 : Math.Abs(a.Width - b.Width) < 1e-6 && Math.Abs(a.Height - b.Height) < 1e-6);
-    private static ElementId SystemId(MEPCurve main) => main.get_Parameter(main is Pipe ? BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM : BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
+    private static ElementId SystemId(MEPCurve main) => main is Conduit ? ElementId.InvalidElementId : main.get_Parameter(main is Pipe ? BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM : BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
     private static List<Connector> Ends(MEPCurve curve, bool allowTakeoff)
     {
         var all = curve.ConnectorManager.Connectors.Cast<Connector>().ToList();
@@ -319,17 +332,17 @@ internal sealed class RouteDestination
         if (ends.Count != 2 || (!allowTakeoff && all.Count != 2)) throw new ArgumentException("Use a straight two-end run without existing intermediate taps.");
         return ends;
     }
-    private static MEPCurve Resolve(Document document, ElementId id) => document.GetElement(id) is MEPCurve main && main is Pipe or Duct &&
+    private static MEPCurve Resolve(Document document, ElementId id) => document.GetElement(id) is MEPCurve main && main is Pipe or Duct or Conduit &&
         main.Location is LocationCurve { Curve: Line } && !main.Pinned && main.GroupId == ElementId.InvalidElementId ? main :
-        throw new InvalidOperationException("Choose an editable, unpinned, ungrouped native straight pipe/duct.");
+        throw new InvalidOperationException("Choose an editable, unpinned, ungrouped native straight pipe/duct/conduit.");
     private static IReadOnlyList<Peer> Peers(Connector c) => c.AllRefs.Cast<Connector>().Where(p => p.ConnectorType != ConnectorType.Logical && p.Owner.Id != c.Owner.Id && c.IsConnectedTo(p))
         .Select(p => new Peer(p.Owner.Id, p.Id)).Distinct().ToList();
     private static bool Near(XYZ a, XYZ b) => a.DistanceTo(b) <= 1e-6;
     private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
     private static RoutePoint V(XYZ p) => new(p.X, p.Y, p.Z);
-    private sealed class TargetFilter(bool pipe, ElementId? excluded) : ISelectionFilter
+    private sealed class TargetFilter(bool pipe, bool conduit, ElementId? excluded) : ISelectionFilter
     {
-        public bool AllowElement(Element e) => (excluded is null || e.Id != excluded) && (pipe ? e is Pipe : e is Duct) && e.Location is LocationCurve { Curve: Line };
+        public bool AllowElement(Element e) => (excluded is null || e.Id != excluded) && (conduit ? e is Conduit : pipe ? e is Pipe : e is Duct) && e.Location is LocationCurve { Curve: Line };
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
 }

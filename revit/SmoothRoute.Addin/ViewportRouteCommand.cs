@@ -34,12 +34,12 @@ public sealed class ViewportRouteCommand : IExternalCommand
             var choice = new TaskDialog(title)
             {
                 MainInstruction = "How do you want to start the 3D route?",
-                MainContent = "All choices use the same viewport controls, preview and Create action. Pipe and round/rectangular duct connections inherit type/system/profile/dimensions. A mid-run tee requires a 90° first segment and only splits the source when Create is clicked. Cancel this dialog without changing the model.",
+                MainContent = "All choices use the same viewport controls, preview and Create action. Pipe and round/rectangular duct connections inherit type/system/profile/dimensions. Conduits inherit type/level/diameter. A mid-run tee requires a 90° first segment and only splits the source when Create is clicked. Conduits have no system type; conduit tees are experimental and depend on Revit/content support. Cancel this dialog without changing the model.",
                 CommonButtons = TaskDialogCommonButtons.Cancel
             };
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "New route", "Choose pipe/duct properties and click a standalone start point. No existing source required.");
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Connect to an open pipe / duct end", "Pick near a free endpoint; connect using a union or elbow.");
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along a pipe / duct — 90° tee", "Pick an interior point on a straight pipe or duct. Preserve both outer connections or roll back.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "New route", "Choose pipe/duct/conduit properties and click a standalone start point. No existing source required.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Connect to an open pipe / duct / conduit end", "Pick near a free endpoint; connect using a union or elbow.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along a pipe / duct / conduit — 90° tee", "Pick an interior point on a straight pipe, duct or conduit. Preserve both outer connections or roll back.");
             var selected = choice.Show();
             if (selected == TaskDialogResult.CommandLink1)
             {

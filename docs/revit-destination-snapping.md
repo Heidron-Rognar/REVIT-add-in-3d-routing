@@ -2,6 +2,8 @@
 
 **Experimental Revit 2026 source update. Native compilation and host execution have not been possible in this workspace.** Build and test in a disposable project copy before using this workflow in a real model.
 
+**Conduits:** destination end/tee snaps now also accept same-diameter conduits. Conduits have no HVAC/piping system type. Tee creation remains experimental/API-and-content-dependent; duct takeoffs do not apply. See [conduit scope and mandatory host tests](revit-conduits.md).
+
 ## No restart or source-mode change
 
 1. Start **3D Routing** with New route, Open end or Branch, and draw your route as usual. **Stop one point short of the destination**: your last accepted point determines the final approach.

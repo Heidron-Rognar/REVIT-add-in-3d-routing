@@ -5,12 +5,16 @@ using Control = System.Windows.Controls.Control;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
+using Autodesk.Revit.DB.Electrical;
 
 namespace SmoothRoute;
 
 public sealed record RouteOptions(bool IsPipe, ElementId TypeId, ElementId SystemTypeId,
     ElementId LevelId, double ElevationMm, double DiameterMm, double WidthMm, double HeightMm,
-    IReadOnlyList<RoutePoint>? Offsets, bool UsePlaneRouting = false);
+    IReadOnlyList<RoutePoint>? Offsets, bool UsePlaneRouting = false, bool IsConduit = false)
+{
+    public string CategoryName => IsConduit ? "conduit" : IsPipe ? "pipe" : "duct";
+}
 
 internal sealed class RouteOptionsWindow : Window
 {
@@ -49,20 +53,20 @@ internal sealed class RouteOptionsWindow : Window
         content.Children.Add(new TextBlock
         {
             Text = useViewport
-                ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; choose 3D Routing → Connect to an open pipe / duct end (or Mid-run tee) for an existing connection."
+                ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; choose 3D Routing → Connect to an open pipe / duct / conduit end (or Mid-run tee) for an existing connection."
                 : source is null
-                ? "Create a standalone pipe or duct route. To connect to an existing pipe, use the Extend Pipe ribbon command."
+                ? "Create a standalone pipe, duct or conduit route. To connect to an existing pipe, use the Extend Pipe ribbon command."
                 : "Extend the selected open pipe end. Type, system, level, diameter and start position are inherited and locked. No tees, reducers or automatic obstacle avoidance.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
         });
-        _kind.ItemsSource = new[] { "Pipe", "Duct" };
+        _kind.ItemsSource = new[] { "Pipe", "Duct", "Conduit" };
         _kind.SelectedIndex = 0;
         Add(content, "Route category", _kind);
         Add(content, "Segment type", _type);
         Add(content, "System type", _system);
         Add(content, "Reference level", _level);
         Add(content, "Start elevation above reference level (mm)", _elevation);
-        Add(content, "Pipe / round duct diameter (mm)", _diameter);
+        Add(content, "Pipe / conduit / round duct diameter (mm)", _diameter);
         Add(content, "Rectangular / oval duct width (mm)", _width);
         Add(content, "Rectangular / oval duct height (mm)", _height);
         _mode.ItemsSource = new[] { "Pick horizontal route points", "3D XYZ offsets from one picked anchor", "Tab plane routing pad (XY / XZ / YZ)" };
@@ -128,18 +132,22 @@ internal sealed class RouteOptionsWindow : Window
     private void LoadTypes()
     {
         var pipe = _kind.SelectedIndex == 0;
+        var conduit = _kind.SelectedIndex == 2;
         _type.ItemsSource = new FilteredElementCollector(_document)
-            .OfClass(pipe ? typeof(PipeType) : typeof(DuctType)).Cast<Element>()
+            .OfClass(pipe ? typeof(PipeType) : conduit ? typeof(ConduitType) : typeof(DuctType)).Cast<Element>()
             .OrderBy(x => x.Name).Select(x => new Choice(x.Id, x.Name)).ToList();
-        _system.ItemsSource = new FilteredElementCollector(_document)
-            .OfClass(pipe ? typeof(PipingSystemType) : typeof(MechanicalSystemType)).Cast<Element>()
-            .OrderBy(x => x.Name).Select(x => new Choice(x.Id, x.Name)).ToList();
+        _system.ItemsSource = conduit ? new List<Choice> { new(ElementId.InvalidElementId, "Not applicable — conduit has no system type") }
+            : new FilteredElementCollector(_document)
+                .OfClass(pipe ? typeof(PipingSystemType) : typeof(MechanicalSystemType)).Cast<Element>()
+                .OrderBy(x => x.Name).Select(x => new Choice(x.Id, x.Name)).ToList();
+        _system.IsEnabled = !conduit;
+        if (conduit && _diameter.Text == "100") _diameter.Text = "25";
         foreach (var combo in new[] { _type, _system })
         {
             combo.DisplayMemberPath = nameof(Choice.Name);
             combo.SelectedIndex = 0;
         }
-        _width.IsEnabled = _height.IsEnabled = !pipe;
+        _width.IsEnabled = _height.IsEnabled = !pipe && !conduit;
     }
 
     private void Accept()
@@ -149,12 +157,13 @@ internal sealed class RouteOptionsWindow : Window
             if (_type.SelectedItem is not Choice type || _system.SelectedItem is not Choice system || _level.SelectedItem is not Choice level)
                 throw new ArgumentException("This project needs a reference level, a segment type and a matching system type. Load/create them first.");
             var pipe = _kind.SelectedIndex == 0;
+            var conduit = _kind.SelectedIndex == 2;
             Options = new RouteOptions(pipe, type.Id, system.Id, level.Id,
                 _source?.ElevationMm ?? ReadNumber(_elevation, "Start elevation", -1_000_000, 1_000_000),
                 _source?.DiameterMm ?? ReadNumber(_diameter, "Diameter", 1, 10000),
-                pipe ? 400 : ReadNumber(_width, "Width", 1, 10000),
-                pipe ? 200 : ReadNumber(_height, "Height", 1, 10000),
-                !_useViewport && _mode.SelectedIndex == 1 ? RouteGeometry.ParseOffsets(_offsets.Text) : null, !_useViewport && _mode.SelectedIndex == 2);
+                pipe || conduit ? 400 : ReadNumber(_width, "Width", 1, 10000),
+                pipe || conduit ? 200 : ReadNumber(_height, "Height", 1, 10000),
+                !_useViewport && _mode.SelectedIndex == 1 ? RouteGeometry.ParseOffsets(_offsets.Text) : null, !_useViewport && _mode.SelectedIndex == 2, IsConduit: conduit);
             if (_source is not null)
                 Options = Options with { IsPipe = true, TypeId = _source.TypeId, SystemTypeId = _source.SystemTypeId,
                     LevelId = _source.LevelId, ElevationMm = _source.ElevationMm, DiameterMm = _source.DiameterMm };
