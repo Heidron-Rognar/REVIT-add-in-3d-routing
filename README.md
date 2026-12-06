@@ -38,11 +38,11 @@ The self-contained `dist/index.html` can also be deployed to a static host. Font
 The experimental **3D Extend** command adds in-view routing for an existing pipe's open end:
 
 1. Open an **orthographic 3D view**, then choose **Add-Ins → SmoothRoute → 3D Extend** and select the source pipe near its open end.
-2. Move/click over the real model. DirectContext3D displays a pipe-sized wireframe and the active working-plane grid; **Tab** switches XY/XZ/YZ through the last clicked point.
-3. Press **Enter** to review clicked points, then **Create real pipes…** and confirm. Cancel removes temporary graphics without a model transaction.
-4. Use the side-by-side **Lock mode / Free movement** buttons: Lock mode captures route clicks and Tab; Free movement releases the view for native orbit, pan and zoom while the clicked draft stays visible. Choose Lock mode again to place more points. These camera/input modes do not change Ortho or direction locks. Simultaneous point placement and native navigation are not implemented.
+2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **XY/XZ/YZ, two diagonal vertical planes and two 45° sloped planes** through the last clicked point; a dropdown selects them directly.
+3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
+4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.
 
-This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain available as fallbacks. Initial scope is open-end **pipe** extension in orthographic views, not standalone/duct viewport routing or a full Plant 3D replacement. New viewport code and Windows/Revit behavior are **not yet host-verified**. [Update instructions, limitations and mandatory smoke tests](docs/revit-viewport.md).
+This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain as fallbacks, with their confirmation dialogs unchanged. Scope is open-end **pipe** extension in orthographic views, not standalone/duct viewport routing or a full Plant 3D replacement. The earlier viewport version was built and tried by the user; the new **hold-Space, diagonal-plane and direct-commit changes still require Windows/Revit host testing**. [Update instructions, native input scope, limitations and mandatory smoke tests](docs/revit-viewport.md).
 
 ## Install on your Revit computer
 

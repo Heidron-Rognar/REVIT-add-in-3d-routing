@@ -259,4 +259,110 @@ Check("maximum preview stays safely inside the short-index buffer vertex range",
     var lines = ViewportGeometry.BuildPreview(points, new RoutePoint(50000, 0, 1800), true, RoutingPlane.XY, 100, 500);
     Assert(lines.Count * 2 < ushort.MaxValue);
 });
+Check("all viewport plane frames are orthonormal and cycle without altering legacy pad planes", () =>
+{
+    foreach (var plane in ViewportPlanes.All)
+    {
+        var f = ViewportPlanes.Frame(plane);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.U, f.U) - 1) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.V, f.V) - 1) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.Normal) - 1) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.U, f.V)) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.U)) < 1e-10);
+        Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.V)) < 1e-10);
+        Assert(ViewportPlanes.Cycle(ViewportPlanes.Cycle(plane), true) == plane);
+        Assert(!string.IsNullOrWhiteSpace(ViewportPlanes.Label(plane)));
+    }
+    var current = ViewportPlane.XY;
+    var visited = new HashSet<ViewportPlane>();
+    for (var i = 0; i < 7; i++) { visited.Add(current); current = ViewportPlanes.Cycle(current); }
+    Assert(visited.Count == 7 && current == ViewportPlane.XY);
+    Assert(PlaneRouting.Cycle(RoutingPlane.YZ) == RoutingPlane.XY);
+    Reject(() => ViewportPlanes.Frame((ViewportPlane)100));
+});
+Check("projection and grid agree on every diagonal/sloped plane through an elevated anchor", () =>
+{
+    var anchor = new RoutePoint(10000, -5000, 3800);
+    foreach (var plane in ViewportPlanes.All)
+    {
+        var f = ViewportPlanes.Frame(plane);
+        var lower = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(ViewportGeometry.Add(f.U, f.V), -1000));
+        var upper = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(ViewportGeometry.Add(f.U, f.V), 1000));
+        Assert(ViewportGeometry.TryProject(new ScreenPosition(750, 250), new ScreenBounds(0, 0, 1000, 1000),
+            lower, upper, f.U, f.V, f.Normal, anchor, plane, out var hit, out _));
+        var expected = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(ViewportGeometry.Add(f.U, f.V), 500));
+        Assert(RouteGeometry.Distance(hit, expected) < 1e-8);
+        var grid = ViewportGeometry.BuildPreview(new[] { anchor }, null, false, plane, 100, 500);
+        Assert(grid.Count == 18);
+        Assert(grid.SelectMany(line => new[] { line.A, line.B }).All(p =>
+            Math.Abs(ViewportGeometry.Dot(ViewportGeometry.Subtract(p, anchor), f.Normal)) < 1e-8));
+        // Looking along U makes this same plane edge-on: reject instead of unstable division.
+        Assert(!ViewportGeometry.TryProject(new ScreenPosition(500, 500), new ScreenBounds(0, 0, 1000, 1000),
+            lower, upper, f.V, f.Normal, f.U, anchor, plane, out _, out var reason) && reason.Contains("edge-on"));
+    }
+});
+Check("viewport snapping and Ortho use local plane axes, not world XYZ", () =>
+{
+    var anchor = new RoutePoint(125, 325, 1800);
+    foreach (var plane in ViewportPlanes.All)
+    {
+        var f = ViewportPlanes.Frame(plane);
+        var hit = ViewportGeometry.Add(anchor, ViewportGeometry.Add(ViewportGeometry.Scale(f.U, 1234),
+            ViewportGeometry.Add(ViewportGeometry.Scale(f.V, 740), ViewportGeometry.Scale(f.Normal, 99))));
+        var snapped = ViewportPlanes.Constrain(hit, anchor, plane, 250, false);
+        var expected = ViewportGeometry.Add(anchor, ViewportGeometry.Add(ViewportGeometry.Scale(f.U, 1250), ViewportGeometry.Scale(f.V, 750)));
+        Assert(RouteGeometry.Distance(snapped, expected) < 1e-8);
+        Assert(RouteGeometry.Distance(ViewportPlanes.Constrain(hit, anchor, plane, 250, true),
+            ViewportGeometry.Add(anchor, ViewportGeometry.Scale(f.U, 1250))) < 1e-8);
+    }
+    var run = ViewportPlanes.Constrain(new RoutePoint(1000, 1000, 99), new RoutePoint(0, 0, 0), ViewportPlane.VerticalNE, 1000, true);
+    Assert(Math.Abs(run.X - Math.Sqrt(0.5) * 1000) < 1e-8 && Math.Abs(run.X - run.Y) < 1e-8 && run.Z == 0);
+    Reject(() => ViewportPlanes.Constrain(anchor, anchor, ViewportPlane.SlopeX, 0, true));
+    Reject(() => ViewportPlanes.Constrain(anchor with { Z = double.NaN }, anchor, ViewportPlane.SlopeY, 250, false));
+});
+Check("diagonal plane selection, Tab and compass locks preserve clicked points", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(125, 325, 1800), new RoutePoint(1, 0, 0), 3);
+    draft.Accept(new RoutePoint(2125, 325, 1800));
+    var before = draft.Points.ToArray();
+    draft.SelectPlane(ViewportPlane.VerticalNE);
+    Assert(draft.Plane == ViewportPlane.VerticalNE && draft.Compass.Direction is null);
+    draft.CyclePlane(false, 100);
+    Assert(draft.Plane == ViewportPlane.VerticalSE);
+    Assert(draft.TryLetter('E', 101) && draft.Compass.Direction == CompassDirection.East && draft.Plane == ViewportPlane.XZ);
+    draft.CyclePlane(false, 200);
+    Assert(draft.TryLetter('E', 201) && draft.Compass.Direction is null && draft.Plane == ViewportPlane.XZ);
+    draft.SelectPlane(ViewportPlane.SlopeX);
+    var rise = draft.Constrain(new RoutePoint(4000, 325, 3675));
+    Assert(Math.Abs((rise.X - draft.Anchor.X) - (rise.Z - draft.Anchor.Z)) < 1e-8);
+    Assert(draft.Points.SequenceEqual(before));
+    draft.CyclePlane(false, 300);
+    Assert(draft.TryLetter('F', 301) && draft.Plane == ViewportPlane.SlopeY);
+});
+Check("Space navigation resumes only after Space and all drag buttons release", () =>
+{
+    var state = new HoldNavigationState();
+    Assert(state.Update(false, false, true) == HoldNavigationAction.None);
+    state.Begin();
+    Assert(state.Update(true, false, true) == HoldNavigationAction.None && state.IsHolding);
+    Assert(state.Update(true, true, true) == HoldNavigationAction.None);
+    Assert(state.Update(false, true, true) == HoldNavigationAction.None && state.IsHolding);
+    Assert(state.Update(false, false, true) == HoldNavigationAction.ResumeRouting && !state.IsHolding);
+    Assert(state.Update(false, false, true) == HoldNavigationAction.None); // no repeated resumes
+});
+Check("Space navigation never resumes over another app/dialog and cancellation disarms it", () =>
+{
+    var state = new HoldNavigationState();
+    foreach (var space in new[] { true, false })
+    foreach (var mouse in new[] { true, false })
+    {
+        state.Begin();
+        Assert(state.Update(space, mouse, false) == HoldNavigationAction.Suspend && !state.IsHolding);
+        Assert(state.Update(false, false, true) == HoldNavigationAction.None); // returning focus alone is insufficient
+    }
+    state.Begin(); state.Stop();
+    Assert(state.Update(false, false, true) == HoldNavigationAction.None);
+    state.Begin();
+    Assert(state.Update(false, false, true) == HoldNavigationAction.ResumeRouting); // next session/gesture works
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

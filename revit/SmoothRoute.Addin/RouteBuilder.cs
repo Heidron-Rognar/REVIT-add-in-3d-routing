@@ -6,11 +6,11 @@ using Autodesk.Revit.UI;
 namespace SmoothRoute;
 
 // Shared by the original commands and the modeless 3D viewport workflow.
-// No preview ever opens a transaction; only this explicit confirmation path changes the model.
+// No preview ever opens a transaction; only this explicit commit path changes the model.
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        ExistingPipeConnection? source, IReadOnlyList<XYZ> points)
+        ExistingPipeConnection? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
@@ -27,18 +27,23 @@ internal static class RouteBuilder
             source.FittingFor(normalized[1]); // Reject a reversal before opening a transaction.
         }
 
-        var confirmation = new TaskDialog("Create SmoothRoute?")
+        // Original pad commands retain their confirmation. The viewport Create button is itself
+        // the explicit commit action, as requested; no review screen or second confirmation there.
+        if (requireConfirmation)
         {
-            MainInstruction = $"Create {normalized.Count - 1} {(options.IsPipe ? "pipe" : "duct")} segment(s)?",
-            MainContent = "Elbows will be created at turns using this project's routing preferences. " +
-                (source is null ? "The route will not be connected to existing elements. " :
-                    $"The route will connect to pipe {source.PipeId} using a union or elbow. " +
-                    "Revit may trim the source pipe to accommodate the fitting. Its type, system and diameter are inherited. ") +
-                "No clash checking is performed. If any segment or fitting fails, all route and source-pipe changes are rolled back.",
-            CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,
-            DefaultButton = TaskDialogResult.Cancel
-        };
-        if (confirmation.Show() != TaskDialogResult.Ok) return false;
+            var confirmation = new TaskDialog("Create SmoothRoute?")
+            {
+                MainInstruction = $"Create {normalized.Count - 1} {(options.IsPipe ? "pipe" : "duct")} segment(s)?",
+                MainContent = "Elbows will be created at turns using this project's routing preferences. " +
+                    (source is null ? "The route will not be connected to existing elements. " :
+                        $"The route will connect to pipe {source.PipeId} using a union or elbow. " +
+                        "Revit may trim the source pipe to accommodate the fitting. Its type, system and diameter are inherited. ") +
+                    "No clash checking is performed. If any segment or fitting fails, all route and source-pipe changes are rolled back.",
+                CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,
+                DefaultButton = TaskDialogResult.Cancel
+            };
+            if (confirmation.Show() != TaskDialogResult.Ok) return false;
+        }
 
         var failures = new RouteFailures();
         using var transaction = new Transaction(document, source is null ? "SmoothRoute — Create route" : "SmoothRoute — Extend pipe");
@@ -84,7 +89,7 @@ internal static class RouteBuilder
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit did not commit the route. " + string.Join("; ", failures.Errors));
 
-        TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
+        if (showSuccessDialog) TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
             (source is null ? "\n\n" : " Connected to the existing pipe with one additional fitting.\n\n") +
             "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;

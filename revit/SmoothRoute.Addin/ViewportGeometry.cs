@@ -27,6 +27,12 @@ public static class ViewportGeometry
 
     public static bool TryProject(ScreenPosition cursor, ScreenBounds bounds, RoutePoint lowerLeft, RoutePoint upperRight,
         RoutePoint right, RoutePoint up, RoutePoint viewDirection, RoutePoint anchor, RoutingPlane plane,
+        out RoutePoint result, out string reason) =>
+        TryProject(cursor, bounds, lowerLeft, upperRight, right, up, viewDirection, anchor,
+            ViewportPlanes.FromAxis(plane), out result, out reason);
+
+    public static bool TryProject(ScreenPosition cursor, ScreenBounds bounds, RoutePoint lowerLeft, RoutePoint upperRight,
+        RoutePoint right, RoutePoint up, RoutePoint viewDirection, RoutePoint anchor, ViewportPlane plane,
         out RoutePoint result, out string reason)
     {
         result = anchor; reason = "";
@@ -38,11 +44,10 @@ public static class ViewportGeometry
         try
         {
             right = Unit(right); up = Unit(up); viewDirection = Unit(viewDirection);
-            var (u, v) = PlaneRouting.Axes(plane);
-            var normal = Basis(3 - u - v);
+            var normal = ViewportPlanes.Frame(plane).Normal;
             var denominator = Dot(viewDirection, normal);
             if (Math.Abs(denominator) < 0.06)
-            { reason = "The working plane is edge-on. Choose Free movement, orbit to an isometric view, then choose Lock mode."; return false; }
+            { reason = "The working plane is edge-on. Hold Space, orbit to an isometric view, then release Space and the mouse buttons."; return false; }
             var span = Subtract(upperRight, lowerLeft);
             var x = (cursor.X - bounds.Left) / (bounds.Right - bounds.Left);
             var y = 1 - (cursor.Y - bounds.Top) / (bounds.Bottom - bounds.Top);
@@ -55,14 +60,18 @@ public static class ViewportGeometry
     }
 
     public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
-        bool candidateValid, RoutingPlane plane, double diameterMm, double gridStepMm)
+        bool candidateValid, RoutingPlane plane, double diameterMm, double gridStepMm) =>
+        BuildPreview(points, candidate, candidateValid, ViewportPlanes.FromAxis(plane), diameterMm, gridStepMm);
+
+    public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
+        bool candidateValid, ViewportPlane plane, double diameterMm, double gridStepMm)
     {
         if (points.Count == 0 || points.Count > RouteGeometry.MaxPoints || points.Any(p => !Finite(p)) ||
             !double.IsFinite(diameterMm) || diameterMm <= 0 || !double.IsFinite(gridStepMm) || gridStepMm <= 0)
             throw new ArgumentException("Invalid preview geometry.");
         var lines = new List<PreviewLine>();
-        var anchor = points[^1]; var (u, v) = PlaneRouting.Axes(plane);
-        var a = Basis(u); var b = Basis(v); var extent = gridStepMm * 4;
+        var anchor = points[^1]; var frame = ViewportPlanes.Frame(plane);
+        var a = frame.U; var b = frame.V; var extent = gridStepMm * 4;
         for (var i = -4; i <= 4; i++)
         {
             var shiftA = Add(anchor, Scale(a, i * gridStepMm));
@@ -99,6 +108,23 @@ public sealed class ViewportRouteDraft
     public IReadOnlyList<RoutePoint> Points => _points.AsReadOnly();
     public RoutePoint Anchor => _points[^1];
     public CompassShortcuts Compass { get; } = new();
+    private ViewportPlane _plane = ViewportPlane.XY;
+    public ViewportPlane Plane => Compass.Direction is null ? _plane : ViewportPlanes.FromAxis(Compass.Plane);
+    public void SelectPlane(ViewportPlane plane)
+    {
+        _ = ViewportPlanes.Frame(plane); Compass.Select(null); _plane = plane;
+    }
+    public void CyclePlane(bool reverse, long timeMs)
+    {
+        var next = ViewportPlanes.Cycle(Plane, reverse);
+        Compass.Cycle(reverse, timeMs); _plane = next;
+    }
+    public bool TryLetter(char letter, long timeMs)
+    {
+        if (!Compass.TryLetter(letter, timeMs)) return false;
+        if (letter is not ('F' or 'f')) _plane = ViewportPlanes.FromAxis(Compass.Plane);
+        return true;
+    }
     public double SnapMm { get; private set; } = 250;
     public bool Ortho { get; set; } = true;
 
@@ -115,7 +141,7 @@ public sealed class ViewportRouteDraft
     }
     public RoutePoint Constrain(RoutePoint point)
     {
-        var snapped = PlaneRouting.Constrain(point, Anchor, Compass.Plane, SnapMm, Compass.Direction is null && Ortho);
+        var snapped = ViewportPlanes.Constrain(point, Anchor, Plane, SnapMm, Compass.Direction is null && Ortho);
         return Compass.Direction is { } direction ? CompassRouting.Constrain(snapped, Anchor, direction) : snapped;
     }
     public void Validate(RoutePoint candidate)

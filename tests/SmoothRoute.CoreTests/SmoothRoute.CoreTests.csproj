@@ -10,5 +10,7 @@
     <Compile Include="../../revit/SmoothRoute.Addin/PlaneRouting.cs" Link="PlaneRouting.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/CompassRouting.cs" Link="CompassRouting.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ViewportGeometry.cs" Link="ViewportGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/ViewportPlanes.cs" Link="ViewportPlanes.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/HoldNavigationState.cs" Link="HoldNavigationState.cs" />
   </ItemGroup>
 </Project>
