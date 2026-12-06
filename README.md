@@ -1,6 +1,6 @@
 # SmoothRoute — Revit 2026 routing prototype
 
-This repository now includes **source for a native Revit 2026 add-in**. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
+This repository includes **source for a native Revit 2026 add-in**, including an experimental in-view **3D Extend** mode. It creates straight pipe/duct segments and elbow fittings from a user-defined route, including vertical runs via XYZ offsets. The **Extend Pipe** command connects a new route to an existing pipe's open end.
 
 **Status: experimental, not Revit-host verified.** No precompiled installer or DLL is included. The source must be built on Windows against your installed Revit 2026 API. Compile and run the smoke tests below before trusting it with a real project. Always begin with a disposable copy.
 
@@ -32,6 +32,17 @@ npm run preview -- --port 4173
 ```
 
 The self-contained `dist/index.html` can also be deployed to a static host. Fonts are bundled locally; there are no external runtime services. [Browser testing details](docs/browser-demo.md).
+
+## New: preview directly in Revit's 3D view
+
+The experimental **3D Extend** command adds in-view routing for an existing pipe's open end:
+
+1. Open an **orthographic 3D view**, then choose **Add-Ins → SmoothRoute → 3D Extend** and select the source pipe near its open end.
+2. Move/click over the real model. DirectContext3D displays a pipe-sized wireframe and the active working-plane grid; **Tab** switches XY/XZ/YZ through the last clicked point.
+3. Press **Enter** to review clicked points, then **Create real pipes…** and confirm. Cancel removes temporary graphics without a model transaction.
+4. Use **Pause to orbit / use Revit**, navigate normally, then resume from the small palette. The input layer captures model-area clicks/keys while drawing, so continuous orbit during capture is not implemented.
+
+This uses a nearly transparent WPF input overlay aligned to the native viewport, **not the separate 2D pad**. The original commands remain available as fallbacks. Initial scope is open-end **pipe** extension in orthographic views, not standalone/duct viewport routing or a full Plant 3D replacement. New viewport code and Windows/Revit behavior are **not yet host-verified**. [Update instructions, limitations and mandatory smoke tests](docs/revit-viewport.md).
 
 ## Install on your Revit computer
 
@@ -65,7 +76,7 @@ See [the Revit guide](revit/README.md) for usage, first-run checks, troubleshoot
 
 ## What is implemented
 
-- Native Revit **Create Route** and **Extend Pipe** ribbon commands and WPF settings dialog.
+- Native Revit **Create Route**, **Extend Pipe**, and experimental **3D Extend** ribbon commands and WPF settings dialog.
 - Project pipe/duct types, matching system categories, reference levels, and millimetre sizing.
 - Horizontal route picking on the active work plane at a fixed elevation.
 - 3D routes using XYZ millimetre offsets relative to a picked anchor.
@@ -92,7 +103,7 @@ This is open-end extension only, not tee insertion or routing between two existi
 
 ## What is NOT implemented
 
-Automatic obstacle avoidance, clash detection, live routing/Tab switching directly in the native Revit model viewport, freehand smooth curves, tees/branches, connections to a second existing pipe at the route end, existing-duct/equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
+Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, tees/branches, connections to a second existing pipe at the route end, existing-duct/equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
 
 The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior.
 

@@ -176,4 +176,87 @@ Check("plain Tab clears a persistent lock; buttons do not arm a prefix; F releas
     keys.Select(null);
     Assert(keys.Direction is null);
 });
+Check("orthographic projection maps physical screen coordinates onto the last-point plane", () =>
+{
+    var bounds = new ScreenBounds(100, 200, 1100, 1200);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(850, 450), bounds,
+        new RoutePoint(0, 0, 0), new RoutePoint(1000, 1000, 0),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1),
+        new RoutePoint(500, 500, 3300), RoutingPlane.XY, out var hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(750, 750, 3300)) < 1e-8);
+    // Same normalized screen point on a DPI-scaled and repositioned rectangle.
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(1500, 1750), new ScreenBounds(0, 1000, 2000, 4000),
+        new RoutePoint(0, 0, 0), new RoutePoint(1000, 1000, 0),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1),
+        new RoutePoint(500, 500, 3300), RoutingPlane.XY, out var scaledHit, out _));
+    Assert(RouteGeometry.Distance(scaledHit, hit) < 1e-8);
+});
+Check("projection respects rotated view axes and vertical routing planes", () =>
+{
+    var bounds = new ScreenBounds(0, 0, 1000, 1000);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(750, 250), bounds,
+        new RoutePoint(1000, 0, 0), new RoutePoint(0, 1000, 0),
+        new RoutePoint(0, 1, 0), new RoutePoint(-1, 0, 0), new RoutePoint(0, 0, 1),
+        new RoutePoint(0, 0, 1800), RoutingPlane.XY, out var hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(250, 750, 1800)) < 1e-8);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(500, 500), bounds,
+        new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 1000),
+        new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1), new RoutePoint(0, 1, 0),
+        new RoutePoint(3000, 2000, 1800), RoutingPlane.XZ, out hit, out _));
+    Assert(RouteGeometry.Distance(hit, new RoutePoint(500, 2000, 500)) < 1e-8);
+});
+Check("projection refuses edge-on planes, outside picks and invalid screen rectangles", () =>
+{
+    bool Project(ScreenPosition cursor, ScreenBounds bounds, RoutingPlane plane, out string reason) =>
+        ViewportGeometry.TryProject(cursor, bounds, new RoutePoint(0, 0, 0), new RoutePoint(1000, 1000, 0),
+            new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1),
+            new RoutePoint(0, 0, 1800), plane, out _, out reason);
+    Assert(!Project(new ScreenPosition(500, 500), new ScreenBounds(0, 0, 1000, 1000), RoutingPlane.XZ, out var reason) && reason.Contains("edge-on"));
+    Assert(!Project(new ScreenPosition(1500, 500), new ScreenBounds(0, 0, 1000, 1000), RoutingPlane.XY, out _));
+    Assert(!Project(new ScreenPosition(0, 0), new ScreenBounds(0, 0, 0, 0), RoutingPlane.XY, out _));
+});
+Check("viewport draft rejects invalid candidates atomically and protects its anchor", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(125, 325, 1800), new RoutePoint(1, 0, 0), 3);
+    Reject(() => draft.Accept(new RoutePoint(125, 325, 1800)));
+    Reject(() => draft.Accept(new RoutePoint(-1875, 325, 1800)));
+    Assert(draft.Points.Count == 1);
+    draft.Accept(new RoutePoint(2125, 325, 1800));
+    draft.Compass.Select(CompassDirection.Up);
+    var rise = draft.Constrain(new RoutePoint(9999, 9999, 3800));
+    Assert(rise == new RoutePoint(2125, 325, 3800));
+    draft.Accept(rise);
+    Assert(draft.Points.Count == 3 && draft.Anchor == rise);
+    draft.Undo(); draft.Undo(); draft.Undo();
+    Assert(draft.Points.Count == 1 && draft.Anchor == new RoutePoint(125, 325, 1800));
+    Reject(() => draft.SetSnap(0));
+});
+Check("viewport draft bounds and point limits fail without partial acceptance", () =>
+{
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), 3);
+    Reject(() => draft.Accept(new RoutePoint(100001, 0, 0)));
+    for (var i = 1; i < RouteGeometry.MaxPoints; i++) draft.Accept(new RoutePoint(i * 250, 0, 0));
+    Assert(draft.Points.Count == 200);
+    Reject(() => draft.Accept(new RoutePoint(50000, 0, 0)));
+    Assert(draft.Points.Count == 200);
+});
+Check("preview contains a last-point plane, pipe wireframe and separate candidate ink", () =>
+{
+    var points = new[] { new RoutePoint(0, 0, 1800), new RoutePoint(2000, 0, 1800) };
+    var lines = ViewportGeometry.BuildPreview(points, new RoutePoint(2000, 0, 3800), true, RoutingPlane.XZ, 100, 500);
+    var grid = lines.Where(line => line.Ink is PreviewInk.Plane or PreviewInk.AxisU or PreviewInk.AxisV).ToList();
+    Assert(grid.Count == 18 && grid.All(line => line.A.Y == 0 && line.B.Y == 0));
+    Assert(lines.Any(line => line.Ink == PreviewInk.Route) && lines.Any(line => line.Ink == PreviewInk.Candidate));
+    Assert(ViewportGeometry.BuildPreview(points, new RoutePoint(-2000, 0, 1800), false, RoutingPlane.XY, 100, 500)
+        .Any(line => line.Ink == PreviewInk.Invalid));
+    Assert(!ViewportGeometry.BuildPreview(points, null, false, RoutingPlane.XY, 100, 500)
+        .Any(line => line.Ink is PreviewInk.Candidate or PreviewInk.Invalid));
+    Reject(() => ViewportGeometry.BuildPreview(points, null, false, RoutingPlane.XY, 0, 500));
+});
+Check("maximum preview stays safely inside the short-index buffer vertex range", () =>
+{
+    var points = Enumerable.Range(0, 200).Select(i => new RoutePoint(i * 250, 0, 1800)).ToList();
+    var lines = ViewportGeometry.BuildPreview(points, new RoutePoint(50000, 0, 1800), true, RoutingPlane.XY, 100, 500);
+    Assert(lines.Count * 2 < ushort.MaxValue);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

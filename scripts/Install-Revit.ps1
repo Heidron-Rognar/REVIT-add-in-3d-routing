@@ -22,8 +22,21 @@ if (-not (Test-Path -LiteralPath $dll)) { throw 'No compiled add-in was found. R
 $destination = Join-Path $env:LOCALAPPDATA 'SmoothRoute\2026'
 $manifestDirectory = Join-Path $env:APPDATA 'Autodesk\Revit\Addins\2026'
 New-Item -ItemType Directory -Force -Path $destination, $manifestDirectory | Out-Null
+$knownFiles = @('SmoothRoute.Addin.dll', 'SmoothRoute.Addin.pdb', 'SmoothRoute.Addin.deps.json', 'SmoothRoute.Addin.runtimeconfig.json')
+# Preserve a working installation before replacing it with an experimental update.
+$previousManifest = Join-Path $manifestDirectory 'SmoothRoute.addin'
+if ((Test-Path -LiteralPath (Join-Path $destination 'SmoothRoute.Addin.dll')) -or (Test-Path -LiteralPath $previousManifest)) {
+    $backup = Join-Path $env:LOCALAPPDATA ("SmoothRoute\Backups\2026\" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+    New-Item -ItemType Directory -Force -Path $backup | Out-Null
+    foreach ($name in $knownFiles) {
+        $previous = Join-Path $destination $name
+        if (Test-Path -LiteralPath $previous) { Copy-Item -LiteralPath $previous -Destination $backup }
+    }
+    if (Test-Path -LiteralPath $previousManifest) { Copy-Item -LiteralPath $previousManifest -Destination $backup }
+    Write-Host "Previous install backed up to: $backup"
+}
 # Do not redistribute Autodesk API assemblies. They are provided by the Revit host.
-foreach ($name in @('SmoothRoute.Addin.dll', 'SmoothRoute.Addin.pdb', 'SmoothRoute.Addin.deps.json', 'SmoothRoute.Addin.runtimeconfig.json')) {
+foreach ($name in $knownFiles) {
     $file = Join-Path $source $name
     if (Test-Path -LiteralPath $file) { Copy-Item -LiteralPath $file -Destination $destination -Force }
 }
@@ -47,4 +60,4 @@ $manifestPath = Join-Path $manifestDirectory 'SmoothRoute.addin'
 Write-Host "Installed: $manifestPath"
 Write-Host "Assembly:  $(Join-Path $destination 'SmoothRoute.Addin.dll')"
 Write-Host 'Start Revit 2026, allow this unsigned add-in only if you trust the source, then open a COPY of a project.'
-Write-Host 'Run Add-Ins > SmoothRoute > Create Route or Extend Pipe. See revit/README.md for smoke tests and known limits.'
+Write-Host 'Run Add-Ins > SmoothRoute > 3D Extend (new), Create Route or Extend Pipe. See revit/README.md for smoke tests and known limits.'

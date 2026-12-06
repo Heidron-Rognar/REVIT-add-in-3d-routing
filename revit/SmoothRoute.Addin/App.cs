@@ -22,8 +22,19 @@ public sealed class App : IExternalApplication
             "Use the focused Tab routing pad to cycle XY/XZ/YZ planes, or Tab then N/S/E/W/U/D to lock an internal-axis direction (not Revit model-view Tab). " +
             "Inherits the source type, system and diameter. Uses a union for a straight extension or an elbow for a turn. " +
             "No mid-pipe tees, linked pipes, or connections to a second existing pipe.";
+        var viewport = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.ViewportExtend", "3D\nExtend", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
+        viewport.ToolTip = "Preview an extension and working plane directly in an orthographic Revit 3D view.";
+        viewport.LongDescription = "Select an open pipe end in a 3D view. Click route points over your model; Tab switches planes. " +
+            "DirectContext3D draws the draft and active plane without creating model elements. " +
+            "Enter reviews, Create confirms. Pause to orbit/zoom in Revit, then resume. Original commands remain available as fallbacks.";
         return Result.Succeeded;
     }
 
-    public Result OnShutdown(UIControlledApplication application) => Result.Succeeded;
+    public Result OnShutdown(UIControlledApplication application)
+    {
+        try { ViewportRouteSession.Current?.StopInApi(false); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError("SmoothRoute shutdown: " + ex); }
+        return Result.Succeeded;
+    }
 }
