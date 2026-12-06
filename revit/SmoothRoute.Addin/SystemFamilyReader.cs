@@ -135,7 +135,7 @@ internal static class SystemFamilyReader
         {
             var type = document.GetElement(member.GetTypeId()) as ElementType;
             if (type is null || member.Category is null) { omitted++; continue; }
-            snapshots.Add(new(member.Id.Value, type.Id.Value, member.Category.Name, type.FamilyName, type.Name));
+            snapshots.Add(new(member.Id.Value, type.Id.Value, member.Category.Name, type.FamilyName, type.Name, SystemFamilySizeReader.Read(member)));
         }
         return new(SystemFamilyInventory.Group(snapshots), omitted);
     }

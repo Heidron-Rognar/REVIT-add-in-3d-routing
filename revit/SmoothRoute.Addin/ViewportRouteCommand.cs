@@ -16,6 +16,8 @@ public sealed class ViewportRouteCommand : IExternalCommand
         const string title = "SmoothRoute 3D Routing";
         try
         {
+            if (LabelSelectionSession.Current is { } labelSelection)
+            { labelSelection.ActivateInApi(); TaskDialog.Show(title, "Apply or cancel the current label selection before routing."); return Result.Cancelled; }
             if (ViewportRouteSession.Current is { } existing)
             {
                 // One shared session: resume before showing choices so the current draft is never lost.

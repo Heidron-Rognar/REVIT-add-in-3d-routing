@@ -29,7 +29,7 @@ ART = {
     "labels": ("3D\nLABELS", "Add or remove element length labels"),
     "labels-on": ("LABELS\nON", "Click to hide live and saved labels"),
     "labels-off": ("LABELS\nOFF", "Click to show enabled 3D labels"),
-    "system-families": ("FAMILY\nFILTER", "Count by Family + System Type"),
+    "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
 }
 
 

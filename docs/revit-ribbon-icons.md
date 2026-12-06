@@ -10,7 +10,7 @@ Every current button in **Add-Ins → SmoothRoute** now has distinct **16×16 / 
 | ![Length labels](../revit/SmoothRoute.Addin/Resources/Ribbon/labels-32.png) | **3D Labels** | Dimension/length marks: add/remove element-linked length labels. |
 | ![Labels on](../revit/SmoothRoute.Addin/Resources/Ribbon/labels-on-32.png) | **Labels ON** | Eye with a check: labels are currently enabled; click to hide them. |
 | ![Labels off](../revit/SmoothRoute.Addin/Resources/Ribbon/labels-off-32.png) | **Labels OFF** | Slashed eye: labels are currently hidden; click to show them. |
-| ![System family filter](../revit/SmoothRoute.Addin/Resources/Ribbon/system-families-32.png) | **System Families** | Funnel with a list: filter Family + System Type, count, highlight or temporarily isolate matches. |
+| ![System family filter](../revit/SmoothRoute.Addin/Resources/Ribbon/system-families-32.png) | **System Families** | Funnel with a list: filter Family + System Type + Size, count, highlight or temporarily isolate matches. |
 
 The **Labels ON/OFF** button changes its small/large icon, tooltip illustration, text and explanatory tooltip together. The image represents the **current state**; tooltip text explains what clicking will do. The routing-panel visibility checkbox and the alternate 3D Labels menu update the same artwork. Shapes and retained button text distinguish states, not just color.
 

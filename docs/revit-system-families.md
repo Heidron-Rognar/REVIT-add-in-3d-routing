@@ -1,15 +1,15 @@
-# Family + System Type — count, highlight and isolate (Revit 2026)
+# Family + System Type + Size — count, highlight and isolate (Revit 2026)
 
 **Experimental source implementation; Windows/Revit 2026 compilation and host checks are still required.** This tool counts instances; it does **not** assign numbers, edit Mark, change systems, delete elements or write family parameters.
 
-## Default workflow: Family + System Type filter
+## Default workflow: Family + System Type + Size filter
 
 1. Open a project copy and an **orthographic 3D view**, e.g. `{3D}`. Finish/cancel any active SmoothRoute routing draft first; the tool does not discard it for you.
 2. Run **Add-Ins → SmoothRoute → System Families**. The first window now offers a **System Type** dropdown from the project's native **Piping / HVAC System Types**. You do not need to pick an element or belong to one connected network.
 3. Choose the desired type, e.g. a particular Domestic Cold Water or Supply Air type, then **Filter by System Type**. Type name, domain and actual type ID distinguish the choice. This is **System Type**, not System Name, System Classification or a custom text parameter.
-4. In the count window, choose a **Family filter** (or **All families in this scope**). Family choices are categorized to distinguish equal names across categories. Each row is an actual element type: **Category | Family | Type | Count | Type ID**.
-5. Optionally search category/family/type (case-insensitive; every word must match). Tick individual **Use** boxes or **Check filtered rows**. No rows are checked initially. Changing the explicit **Family** filter **clears all checks**, so a new family choice cannot unexpectedly act on the previously hidden family. Changing text search preserves checks; **Clear ALL checks** also clears search-hidden rows.
-6. The header shows the whole scope's typed-instance total. The summary shows the current Family/search totals and all checked-instance totals. For a family quantity across several element types, select that family, clear the text search and read its filtered-instance total. **Count is instance quantity**, not length or the number of family definitions.
+4. In the count window, choose a **Family filter** (or **All families in this scope**), then a **Size filter**. Sizes are refreshed from the chosen family, with an All sizes option. Each row is an actual element type **and size signature**: **Category | Family | Type | Size | Count | Type ID**. A single pipe/fitting type used at several sizes now has separate rows/counts, rather than mixing all sizes together.
+5. Optionally search category/family/type/size (case-insensitive; every word must match). Tick individual **Use** boxes or **Check filtered rows**. No rows are checked initially. Changing the explicit **Family or Size** filter **clears all checks**, so a new choice cannot unexpectedly act on a previously hidden family or size. Changing Family resets Size to All sizes. Changing text search preserves checks; **Clear ALL checks** also clears search-hidden rows.
+6. The header shows the whole scope's typed-instance total. The summary shows the current Family/Size/search totals and all checked-instance totals. For a family quantity across several element types, select that family, clear the text search and read its filtered-instance total. **Count is instance quantity**, not length or the number of family definitions.
 7. Choose an action; the window closes:
    - **Highlight checked** selects the matching IDs with Revit's normal selection highlight. It does not change permanent graphics/visibility, parameters, Undo history or the current camera. Clearing/changing Revit selection removes highlighting.
    - **Isolate checked in 3D** temporarily isolates the checked matches in the active 3D view in one explicit view transaction. If temporary hide/isolate is already active, you must confirm replacing it; Cancel preserves it.
@@ -30,6 +30,14 @@ Consequently:
 - Links, electrical circuits, conduits/cable trays without a supported native assignment, fabrication networks, arbitrary text-based system grouping and recursively inferred insulation/nested subcomponents are not supported by this filter. No neighboring systems are traversed from equipment.
 - The scan is bounded to **200,000 MEPCurve/FamilyInstance candidates** and **50,000 matches**, with a per-element **1,024-connector** guard. Exceeding a budget or encountering an API read failure aborts explicitly; no partial count/selection is presented as complete. Large projects can use the connected-system alternative or a smaller project.
 
+## Size meaning / limitations
+
+- Sizes are numeric native dimensions converted to **millimetres**, rounded to **0.001 mm** to stabilize floating-point noise. Pipe curves use routing diameter; this is nominal diameter, **not insulation or guaranteed outside diameter**. Duct/family sizes use physical piping/HVAC **end connector** profiles, not words parsed from type names or localized formatted text.
+- Uniform round profiles show e.g. **Ø 50 mm**; rectangular and oval profiles show **RECT 400 × 200 mm** / **OVAL 400 × 200 mm**. Width/height order is retained. Equal profiles on several ends collapse to one signature.
+- Reducers, transitions and multi-port equipment show the sorted distinct **combined profile set**, e.g. **Ø 25 mm / Ø 50 mm**. That row is deliberately not equal to the single-size Ø 50 mm choice. The full instance counts once; selecting Size does not duplicate it per connector. For equipment, the signature describes all readable physical piping/HVAC end connectors, not only one chosen system's port and not casing dimensions.
+- Missing managers/end connectors, unsupported profiles or invalid/nonpositive dimensions are explicitly **Not available**, which is a selectable group; no size is guessed from a family name, parameter label, catalog DN text or unrelated connector. API read failures abort rather than silently producing a partial count. The existing 1,024-connector budget also applies to size reads.
+- **System Type AND Family AND Size AND text search** restrict the table. Check the desired rows before Highlight/Isolate; a Size change clears prior checks. Text search can hide checked rows within the current Family/Size, and the summary still reports all checked items. Isolation stays temporary; no size/system/family parameter is changed.
+
 ## Optional alternative: connected system only
 
 Choose **Connected system only (pick)** in the first window to retain the earlier behavior:
@@ -38,13 +46,13 @@ Choose **Connected system only (pick)** in the first window to retain the earlie
 - If the picked equipment has several native piping/HVAC systems, choose **one actual system** by name, type and **system ID**. This mode intentionally does not broaden to all systems of that type.
 - Membership is the union of that actual system's `Elements`, `PipingNetwork` / `DuctNetwork`, and `BaseEquipment`, deduplicated by element ID. Shared equipment counts once in the chosen system; no traversal into its other systems.
 - Unassigned seeds produce no guessed system. Use the **System Type** path instead if the needed native type assignment exists without connected membership.
-- The same Family dropdown, counts, checkboxes and actions apply. The **50,000-member** limit still applies. PipingSystem/MechanicalSystem only.
+- The same Family/Size dropdowns, counts, checkboxes and actions apply. The **50,000-member** limit still applies. PipingSystem/MechanicalSystem only.
 
 The header clearly labels whether the current scope is a **System Type [type ID]** or a **Connected system [system ID]**. To choose a different scope/type, close and rerun the command. No scope/result cache is persisted.
 
 ## Action safety and view limitations
 
-Membership is read again immediately before Highlight/Isolate using the **same chosen scope and type/system ID**. A changed checked element set requires rerunning, rather than silently acting on stale/broadened results. Counts deduplicate by element ID; same-named element types with different type IDs remain independently selectable.
+Membership is read again immediately before Highlight/Isolate using the **same chosen scope and type/system ID**. A changed checked element set requires rerunning, rather than silently acting on stale/broadened results. Counts deduplicate by element ID; same-named element types with different type IDs remain independently selectable. Checked rows and pre-action revalidation are keyed by **element type ID + size signature**, never type ID alone; resizing a checked instance cannot silently broaden an action to other sizes.
 
 Highlighting selects IDs, but **hidden, cropped, occluded, phase/design-option-filtered or out-of-view elements may not visibly glow**. Revit may also impose selection restrictions. Counts do not imply all counted instances are visible. Isolate does not force-show categories/phase options, change permanent view filters, remove section boxes, expand nested content or zoom to hidden elements. Use normal view controls if the isolated result looks empty.
 
@@ -68,3 +76,7 @@ Test in a disposable project:
 ## Update
 
 Close Revit and run **Update SmoothRoute**, or download the current source ZIP and run `scripts/Install-Revit.ps1` from its extracted root with the correct Revit 2026 installation path. Require successful core tests/build/install before reopening Revit.
+
+### Required Size-filter regression
+
+Use one pipe/valve/fitting type instantiated at several sizes across two networks of the same System Type and a third network of another type. Pick System Type + Family + Ø 50 mm; verify only matching 50 mm instance IDs count/highlight/isolate, not 25 mm instances sharing the exact type ID. Test All sizes, Family/Size changes clearing checks, current-family size choices, no results and Not available. Repeat round/rectangular/oval ducts, reducers/transitions and multi-port equipment; verify combined signatures stay distinct from single profiles and do not double-count. Test imperial-source nominal dimensions, comma-decimal locales, numeric rounding, a size change between snapshot/action, missing/invalid connectors and over-budget instances. Pre-action size revalidation must reject stale results. Native API compilation and these checks remain required; new pure grouping/formatting tests alone do not prove Revit size semantics.

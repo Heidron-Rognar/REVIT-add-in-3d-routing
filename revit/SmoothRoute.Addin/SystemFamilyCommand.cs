@@ -18,6 +18,8 @@ public sealed class SystemFamilyCommand : IExternalCommand
             var ui = application.ActiveUIDocument;
             if (ui is null || ui.Document.IsFamilyDocument)
             { TaskDialog.Show(title, "Open a Revit project first."); return Result.Cancelled; }
+            if (LabelSelectionSession.Current is { } labelSelection)
+            { labelSelection.ActivateInApi(); TaskDialog.Show(title, "Apply or cancel the current label selection first."); return Result.Cancelled; }
             if (ViewportRouteSession.Current is not null)
             { TaskDialog.Show(title, "Finish or cancel the active routing draft before inspecting/isolating a system. The draft has not been changed."); return Result.Cancelled; }
             if (ui.ActiveView is not View3D { IsTemplate: false, IsPerspective: false } view)
@@ -33,7 +35,7 @@ public sealed class SystemFamilyCommand : IExternalCommand
             else
             {
                 chosen = scope.SystemType;
-                description = "Project-wide Family + System Type filter. Includes separate systems and disconnected native type assignments; not limited to a picked connected network.";
+                description = "Project-wide Family + System Type + Size filter. Includes separate systems and disconnected native type assignments; not limited to a picked connected network.";
             }
             if (chosen is null) return Result.Cancelled;
             var snapshot = SystemFamilyReader.Read(document, chosen);
@@ -50,13 +52,13 @@ public sealed class SystemFamilyCommand : IExternalCommand
                 if (!view.IsTemporaryHideIsolateActive()) return Result.Succeeded;
                 ChangeTemporaryMode(document, view, null); ui.RefreshActiveView(); return Result.Succeeded;
             }
-            var ids = SystemFamilyInventory.SelectedIds(snapshot.Groups, window.CheckedTypeIds);
+            var ids = SystemFamilyInventory.SelectedGroupIds(snapshot.Groups, window.CheckedKeys);
             // Re-read the SAME explicit scope before applying; never fall back from
             // connected membership to project type matching, or vice versa.
             var fresh = SystemFamilyReader.Read(document, chosen);
-            var current = SystemFamilyInventory.SelectedIds(fresh.Groups, window.CheckedTypeIds);
+            var current = SystemFamilyInventory.SelectedGroupIds(fresh.Groups, window.CheckedKeys);
             if (ids.Count == 0 || !ids.SequenceEqual(current))
-                throw new InvalidOperationException("The checked system membership/types changed or no elements were checked. Run the tool again; no selection/isolation was applied.");
+                throw new InvalidOperationException("The checked system membership/types/sizes changed or no elements were checked. Run the tool again; no selection/isolation was applied.");
             var elementIds = ids.Select(id => new ElementId(id)).ToList();
             if (window.Action == SystemFamilyAction.Highlight)
             {

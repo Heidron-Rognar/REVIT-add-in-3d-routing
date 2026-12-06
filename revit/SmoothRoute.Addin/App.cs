@@ -39,7 +39,7 @@ public sealed class App : IExternalApplication
             "SmoothRoute.3DLabels", "3D\nLabels", typeof(App).Assembly.Location, typeof(RouteAnnotationCommand).FullName!));
         RibbonImages.Apply(labels, RibbonIcon.Labels);
         labels.ToolTip = "Add/remove saved element-linked measurements on straight pipes, ducts and conduits, or show/hide them.";
-        labels.LongDescription = "Custom screen-facing labels in orthographic 3D views. A solid nearby dimension line and length-only text follow their owning elements, without a leader. Not native Revit dimensions/tags, and not a sheet/export workflow. During 3D Routing use Live dimensions and Keep labels after Create.";
+        labels.LongDescription = "Custom screen-facing labels in orthographic 3D views. A solid nearby dimension line and length-only text follow their owning elements, without a leader. Not native Revit dimensions/tags, and not a sheet/export workflow. Select elements normally, then Enter in the Apply labels panel to register without a native Finish step. During 3D Routing use Live dimensions and Keep labels after Create.";
         var labelsToggle = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.Toggle3DLabels", "Labels\nON", typeof(App).Assembly.Location, typeof(ToggleRouteLabelsCommand).FullName!));
         RibbonImages.Apply(labelsToggle, RibbonIcon.LabelsOn);
@@ -47,8 +47,8 @@ public sealed class App : IExternalApplication
         var systemFamilies = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.SystemFamilies", "System\nFamilies", typeof(App).Assembly.Location, typeof(SystemFamilyCommand).FullName!));
         RibbonImages.Apply(systemFamilies, RibbonIcon.SystemFamilies);
-        systemFamilies.ToolTip = "Filter Family + System Type across the project, count matches, then highlight or temporarily isolate in 3D.";
-        systemFamilies.LongDescription = "Open an orthographic 3D view, choose a native piping/HVAC System Type, then filter by Family and check type rows. Type filtering includes separate systems and disconnected native assignments, not just one connected network. Connected-system-only picking remains an explicit alternative. Highlight uses native selection; isolation is temporary and resettable. No Mark edits, renumbering or permanent graphics overrides. Linked models, electrical circuits and conduit networks are not included.";
+        systemFamilies.ToolTip = "Filter Family + System Type + Size across the project, count matches, then highlight or temporarily isolate in 3D.";
+        systemFamilies.LongDescription = "Open an orthographic 3D view, choose a native piping/HVAC System Type, then filter by Family + Size and check type/size rows. Type filtering includes separate systems and disconnected native assignments, not just one connected network. Connected-system-only picking remains an explicit alternative. Highlight uses native selection; isolation is temporary and resettable. No Mark edits, renumbering or permanent graphics overrides. Linked models, electrical circuits and conduit networks are not included.";
         RouteAnnotationDisplay.Start(application, labelsToggle);
         return Result.Succeeded;
     }
@@ -57,6 +57,8 @@ public sealed class App : IExternalApplication
     {
         try { ViewportRouteSession.Current?.StopInApi(false); }
         catch (Exception ex) { System.Diagnostics.Trace.TraceError("SmoothRoute shutdown: " + ex); }
+        try { LabelSelectionSession.Current?.StopInApi(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceError("SmoothRoute label selection shutdown: " + ex); }
         RouteAnnotationDisplay.Stop();
         return Result.Succeeded;
     }

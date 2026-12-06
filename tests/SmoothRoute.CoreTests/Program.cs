@@ -3,6 +3,7 @@ using SmoothRoute;
 
 // No test packages or Autodesk installation required: dotnet run --project tests/SmoothRoute.CoreTests
 var passed = 0;
+IEnumerable<SystemFamilyKey> UnknownSizeKeys(params long[] types) => types.Select(id => new SystemFamilyKey(id, SystemFamilySize.Unknown));
 void Check(string name, Action test)
 {
     test();
@@ -825,8 +826,8 @@ Check("same family/type names with different actual type IDs remain independentl
     var member = new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50");
     var groups = SystemFamilyInventory.Group(new[] { member, member with { ElementId = 2, TypeId = 11 } });
     Assert(groups.Count == 2);
-    Assert(SystemFamilyInventory.SelectedIds(groups, new long[] { 11 }).SequenceEqual(new long[] { 2 }));
-    Assert(SystemFamilyInventory.SelectedIds(groups, new long[] { 10, 10, 11, 999 }).SequenceEqual(new long[] { 1, 2 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, UnknownSizeKeys(11)).SequenceEqual(new long[] { 2 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, UnknownSizeKeys(10, 10, 11, 999)).SequenceEqual(new long[] { 1, 2 }));
 });
 Check("family search is case-insensitive multi-term and never broadens the system snapshot", () =>
 {
@@ -840,17 +841,17 @@ Check("family search is case-insensitive multi-term and never broadens the syste
     Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "pipe\tvalve")) == 2);
     var checkedTypes = groups.Where(g => SystemFamilyInventory.Matches(g, "valve")).Select(g => g.TypeId).ToArray();
     // Changing the search doesn't erase checks or select identically named owners elsewhere.
-    Assert(SystemFamilyInventory.SelectedIds(groups, checkedTypes).SequenceEqual(new long[] { 100, 101 }));
-    Assert(!SystemFamilyInventory.SelectedIds(groups, checkedTypes).Contains(999));
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, checkedTypes.Select(id => new SystemFamilyKey(id, SystemFamilySize.Unknown))).SequenceEqual(new long[] { 100, 101 }));
+    Assert(!SystemFamilyInventory.SelectedGroupIds(groups, checkedTypes.Select(id => new SystemFamilyKey(id, SystemFamilySize.Unknown))).Contains(999));
 });
 Check("separate actual-system snapshots do not mix shared family types", () =>
 {
     var systemA = SystemFamilyInventory.Group(new[] { new SystemFamilyMember(10, 5, "Pipe Fittings", "Elbow", "50") });
     var systemB = SystemFamilyInventory.Group(new[] { new SystemFamilyMember(20, 5, "Pipe Fittings", "Elbow", "50") });
-    Assert(SystemFamilyInventory.SelectedIds(systemA, new long[] { 5 }).SequenceEqual(new long[] { 10 }));
-    Assert(SystemFamilyInventory.SelectedIds(systemB, new long[] { 5 }).SequenceEqual(new long[] { 20 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(systemA, UnknownSizeKeys(5)).SequenceEqual(new long[] { 10 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(systemB, UnknownSizeKeys(5)).SequenceEqual(new long[] { 20 }));
     Assert(SystemFamilyInventory.Group(Array.Empty<SystemFamilyMember>()).Count == 0);
-    Assert(SystemFamilyInventory.SelectedIds(systemA, Array.Empty<long>()).Count == 0);
+    Assert(SystemFamilyInventory.SelectedGroupIds(systemA, Array.Empty<SystemFamilyKey>()).Count == 0);
 });
 Check("System Type scope includes separate networks and disconnected native assignments", () =>
 {
@@ -863,7 +864,7 @@ Check("System Type scope includes separate networks and disconnected native assi
         (Member: new SystemFamilyMember(5, 10, "Pipe Accessories", "Valve", "DN50"), Types: Array.Empty<long>()) };
     var groups = SystemFamilyInventory.Group(candidates.Where(c => SystemFamilyInventory.HasSystemType(100, c.Types)).Select(c => c.Member));
     Assert(groups.Count == 1 && groups[0].Count == 3);
-    Assert(SystemFamilyInventory.SelectedIds(groups, new long[] { 10 }).SequenceEqual(new long[] { 1, 2, 3 }));
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, UnknownSizeKeys(10)).SequenceEqual(new long[] { 1, 2, 3 }));
 });
 Check("System Type filter uses exact type identity and deduplicates multi-system equipment", () =>
 {
@@ -886,5 +887,48 @@ Check("explicit Family filter combines with type-scoped inventory without substr
     Assert(family.Count(g => SystemFamilyInventory.Matches(g, "DN50")) == 1);
     Assert(groups.All(g => SystemFamilyInventory.MatchesFamily(g, null, null)));
     Assert(!groups.Any(g => SystemFamilyInventory.MatchesFamily(g, "Pipe Accessories", "Missing")));
+});
+Check("size filter splits one element type by instance size and selects only the checked size", () =>
+{
+    var fifty = SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50) });
+    var twentyFive = SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 25) });
+    var member = new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "Variable", fifty);
+    var groups = SystemFamilyInventory.Group(new[] { member, member with { ElementId = 2, Size = twentyFive }, member with { ElementId = 3 } });
+    Assert(groups.Count == 2 && groups.Sum(g => g.Count) == 3);
+    var checkedKeys = new[] { new SystemFamilyKey(10, fifty) };
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, checkedKeys.Concat(checkedKeys)).SequenceEqual(new long[] { 1, 3 }));
+    Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "Valve 50")) == 1);
+    // Same IDs after a size change must not pass the pre-action same-scope revalidation.
+    var changed = SystemFamilyInventory.Group(new[] { member with { Size = twentyFive } });
+    Assert(SystemFamilyInventory.SelectedGroupIds(changed, checkedKeys).Count == 0);
+    Assert(SystemFamilyInventory.SelectedGroupIds(groups, Array.Empty<SystemFamilyKey>()).Count == 0);
+});
+Check("size signatures are invariant and distinguish single-size, reducer, rectangular and oval", () =>
+{
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        var round = new SystemPortSize(SystemSizeShape.Round, 50.8);
+        Assert(SystemFamilySize.Format(new[] { round, round }) == "Ø 50.8 mm");
+        var reducer = SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, 25) });
+        Assert(reducer == "Ø 25 mm / Ø 50 mm" && reducer != "Ø 50 mm");
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Rectangular, 400, 200) }) == "RECT 400 × 200 mm");
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Oval, 400, 200) }) == "OVAL 400 × 200 mm");
+        Assert(SystemFamilySize.Format(new[] { round with { A = 50.80000001 } }) == "Ø 50.8 mm");
+    }
+    finally { CultureInfo.CurrentCulture = previous; }
+});
+Check("missing or invalid size remains explicitly Not available rather than guessed", () =>
+{
+    Assert(SystemFamilySize.Format(Array.Empty<SystemPortSize>()) == SystemFamilySize.Unknown);
+    foreach (var value in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
+    {
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, value) }) == SystemFamilySize.Unknown);
+        Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Rectangular, 50, value) }) == SystemFamilySize.Unknown);
+    }
+    Assert(SystemFamilySize.Format(new[] { new SystemPortSize((SystemSizeShape)99, 25) }) == SystemFamilySize.Unknown);
+    Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
+    Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
 });
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

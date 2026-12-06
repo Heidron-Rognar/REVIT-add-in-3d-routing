@@ -10,7 +10,7 @@ internal sealed class SystemFamilyScopeWindow : Window
     public SystemFamilyChoice? SystemType { get; private set; }
     public SystemFamilyScopeWindow(IReadOnlyList<SystemFamilyChoice> types)
     {
-        Title = "SmoothRoute — Family + System Type filter";
+        Title = "SmoothRoute — Family + System Type + Size filter";
         Width = 760; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var panel = new StackPanel { Margin = new Thickness(18) }; Content = panel;
