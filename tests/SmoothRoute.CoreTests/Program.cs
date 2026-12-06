@@ -931,74 +931,54 @@ Check("missing or invalid size remains explicitly Not available rather than gues
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
 });
-Check("BOM horizontal cut keeps the chosen half-space and conservatively classifies touching bounds", () =>
+Check("BOM gap keeps two pieces with one millimetre centered on a vertical crossing", () =>
 {
-    var above = new BomTrimCut(3000, BomTrimSide.Above);
-    var below = new BomTrimCut(3000, BomTrimSide.Below);
-    Assert(above.Classify(3100, 5000, 1) == BomTrimRegion.Keep);
-    Assert(above.Classify(0, 2998, 1) == BomTrimRegion.Outside);
-    Assert(above.Classify(0, 4000, 1) == BomTrimRegion.Crossing);
-    Assert(below.Classify(3100, 5000, 1) == BomTrimRegion.Outside);
-    Assert(below.Classify(0, 2998, 1) == BomTrimRegion.Keep);
-    Assert(below.Classify(0, 4000, 1) == BomTrimRegion.Crossing);
-    Assert(above.Classify(3000, 3000, 1) == BomTrimRegion.Keep);
-    Assert(below.Classify(3000, 3000, 1) == BomTrimRegion.Keep);
-    Assert(above.Classify(2999.5, 3200, 1) == BomTrimRegion.Keep);
-    Assert(above.Classify(0, 2999.5, 1) == BomTrimRegion.Crossing);
+    var plan = BomGapGeometry.Plan(new(50, 1), 0, 100, 100, 3);
+    Assert(plan.Decision == BomGapDecision.Split);
+    Assert(Math.Abs(plan.FirstFraction - 0.495) < 1e-12 && Math.Abs(plan.SecondFraction - 0.505) < 1e-12);
+    Assert(Math.Abs((plan.SecondFraction - plan.FirstFraction) * 100 - 1) < 1e-12);
 });
-Check("BOM split fractions preserve true run length for both orientations and keep sides", () =>
+Check("BOM gap is measured along sloped centerlines and supports reversed endpoint orientation", () =>
 {
-    foreach (var side in new[] { BomTrimSide.Above, BomTrimSide.Below })
+    var forward = BomGapGeometry.Plan(new(25, 1), 0, 100, 200, 3);
+    var reverse = BomGapGeometry.Plan(new(25, 1), 100, 0, 200, 3);
+    Assert(forward.Decision == BomGapDecision.Split && reverse.Decision == BomGapDecision.Split);
+    Assert(Math.Abs(forward.FirstFraction * 200 - 49.5) < 1e-12);
+    Assert(Math.Abs((1 - reverse.SecondFraction) * 200 - 49.5) < 1e-12);
+    Assert(Math.Abs((forward.SecondFraction - forward.FirstFraction) * 100 - 0.5) < 1e-12); // vertical opening is 0.5 mm, along-run opening is 1 mm
+});
+Check("BOM gap leaves all noncrossing straights on both sides unchanged", () =>
+{
+    foreach (var (start, end) in new[] { (0d, 10d), (60d, 100d), (70d, 60d), (5d, 5d) })
+        Assert(BomGapGeometry.Plan(new(50, 1), start, end, 100, 3).Decision == BomGapDecision.Unchanged);
+    Assert(BomGapGeometry.Plan(new(50, 1), 50, 50, 100, 3).Decision == BomGapDecision.Review);
+});
+Check("BOM centered gap skips endpoints and short retained pieces instead of deleting a side", () =>
+{
+    foreach (var elevation in new[] { 0d, 100d, 0.25, 99.75, 3d, 97d })
+        Assert(BomGapGeometry.Plan(new(elevation, 1), 0, 100, 100, 3).Decision == BomGapDecision.Review);
+    Assert(BomGapGeometry.Plan(new(50, 101), 0, 100, 100, 3).Decision == BomGapDecision.Review);
+});
+Check("BOM gap validates units, negative elevations and total retained length", () =>
+{
+    foreach (var elevation in new[] { -75d, -50d, -25d })
     {
-        var cut = new BomTrimCut(3, side);
-        Assert(cut.TrySplit(0, 10, 20, 0.1, out var t, out var keepStart));
-        Assert(Math.Abs(t - 0.3) < 1e-12 && keepStart == (side == BomTrimSide.Below));
-        Assert(cut.TrySplit(10, 0, 20, 0.1, out t, out keepStart));
-        Assert(Math.Abs(t - 0.7) < 1e-12 && keepStart == (side == BomTrimSide.Above));
+        var plan = BomGapGeometry.Plan(new(elevation, 1), -100, 0, 200, 3);
+        Assert(plan.Decision == BomGapDecision.Split);
+        Assert(Math.Abs(plan.FirstFraction * 200 + (1 - plan.SecondFraction) * 200 - 199) < 1e-10);
     }
-    var negative = new BomTrimCut(-3, BomTrimSide.Above);
-    Assert(negative.TrySplit(-10, 0, 10, 0.1, out var nt, out _) && Math.Abs(nt - 0.7) < 1e-12);
+    var feet = BomGapGeometry.Plan(new(0, BomGapCut.GapFeet), -1, 1, 2, 3 / 304.8);
+    Assert(feet.Decision == BomGapDecision.Split);
+    Assert(Math.Abs((feet.SecondFraction - feet.FirstFraction) * 2 * 304.8 - 1) < 1e-10);
 });
-Check("BOM split rejects noncrossing, horizontal, endpoint and short fragments", () =>
+Check("BOM gap rejects nonfinite geometry and invalid widths without partial plans", () =>
 {
-    var cut = new BomTrimCut(3, BomTrimSide.Above);
-    Assert(!cut.TrySplit(4, 10, 20, 0.1, out _, out _));
-    Assert(!cut.TrySplit(3, 3, 20, 0.1, out _, out _));
-    Assert(!cut.TrySplit(3, 10, 20, 0.1, out _, out _));
-    Assert(!cut.TrySplit(0, 3, 20, 0.1, out _, out _));
-    Assert(!cut.TrySplit(2.999, 10, 20, 0.1, out _, out _));
-    Assert(!cut.TrySplit(0, 10, 0, 0.1, out _, out _));
-    Assert(!cut.TrySplit(double.NaN, 10, 20, 0.1, out _, out _));
-    Assert(!cut.TrySplit(0, 10, double.PositiveInfinity, 0.1, out _, out _));
-});
-Check("BOM cut rejects invalid coordinates and tolerance rather than partial classification", () =>
-{
-    var cut = new BomTrimCut(3, BomTrimSide.Above);
-    Reject(() => cut.Classify(10, 0, 1));
-    Reject(() => cut.Classify(0, double.NaN, 1));
-    Reject(() => cut.Classify(0, 10, -1));
-    Reject(() => cut.Classify(0, 10, double.NaN));
-    Reject(() => new BomTrimCut(double.NaN, BomTrimSide.Above).Validate());
-    Reject(() => new BomTrimCut(0, (BomTrimSide)99).Validate());
-});
-Check("BOM deletion closure never accepts protected or unknown dependent IDs", () =>
-{
-    var outside = new long[] { 1, 2 };
-    Assert(BomTrimSafety.AllowsDeletion(new long[] { 1 }, outside));
-    Assert(BomTrimSafety.AllowsDeletion(new long[] { 1, 2 }, outside));
-    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 1, 99 }, outside));
-    Assert(!BomTrimSafety.AllowsDeletion(Array.Empty<long>(), outside));
-    Assert(BomTrimSafety.AllowsDeletion(new long[] { 3 }, outside, 3));
-    Assert(BomTrimSafety.AllowsDeletion(new long[] { 3, 1 }, outside, 3));
-    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 3, 99 }, outside, 3));
-    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 1 }, new long[] { 2 })); // failed deletion removed from approved set
-});
-Check("two BOM cuts retain only a floor band without changing the original coordinates", () =>
-{
-    var bottom = new BomTrimCut(3, BomTrimSide.Above);
-    var top = new BomTrimCut(6, BomTrimSide.Below);
-    foreach (var z in new[] { -10d, 0d, 2d, 3d, 4d, 5d, 6d, 7d, 10d })
-        Assert((bottom.Classify(z, z, 0) == BomTrimRegion.Keep && top.Classify(z, z, 0) == BomTrimRegion.Keep) == (z >= 3 && z <= 6));
+    Reject(() => BomGapGeometry.Plan(new(double.NaN, 1), 0, 100, 100, 3));
+    foreach (var gap in new[] { 0d, -1d, double.PositiveInfinity }) Reject(() => BomGapGeometry.Plan(new(50, gap), 0, 100, 100, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), double.NaN, 100, 100, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), 0, 100, 0, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), 0, 100, double.PositiveInfinity, 3));
+    Reject(() => BomGapGeometry.Plan(new(50, 1), 0, 100, 100, 0));
 });
 Check("BOM scope admits only native straight pipe, duct and conduit categories", () =>
 {
@@ -1045,56 +1025,47 @@ Check("BOM notification does not reject a completely unchanged tracked fitting",
 {
     var before = new BomTrimState("FamilyInstance", 10, "mesh/placement/ports", "all parameters", new[] { new BomTrimLink(20, "portA->endA"), new BomTrimLink(30, "portB->endB") });
     var after = before with { Connections = before.Connections.Reverse().ToArray() };
-    Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _));
+    Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
 });
-Check("BOM retained-run ID replacement permits only the same verified port geometry", () =>
+Check("BOM gap handoff replaces only the exact far port when both ends meet one fitting", () =>
 {
-    var before = new BomTrimState("FamilyInstance", 10, "unchanged geometry", "unchanged parameters", new[] { new BomTrimLink(20, "fittingPort->pipeEnd") });
-    var after = before with { Connections = new[] { new BomTrimLink(99, "fittingPort->pipeEnd") } };
-    var remap = new Dictionary<long, long> { [20] = 99 };
+    var near = new BomTrimLink(20, "near fittingPort->originalA");
+    var far = new BomTrimLink(20, "far fittingPort->originalB");
+    var replacement = far with { OwnerId = 99 };
+    var before = new BomTrimState("FamilyInstance", 10, "unchanged geometry", "unchanged parameters", new[] { near, far });
+    var after = before with { Connections = new[] { near, replacement } };
+    var remap = new Dictionary<BomTrimLink, BomTrimLink> { [far] = replacement };
     Assert(BomTrimStateCheck.Unchanged(before, after, remap, out _));
-    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _));
-    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = new[] { new BomTrimLink(99, "different port") } }, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = new[] { near with { OwnerId = 99 }, replacement } }, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink> { [far] = replacement with { Ports = "different geometric port" } }, out _));
 });
 Check("BOM snapshot guard rejects moved or reshaped fittings and changed native types", () =>
 {
     var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", Array.Empty<BomTrimLink>());
     foreach (var changed in new[] { before with { Geometry = "moved" }, before with { TypeId = 11 }, before with { RuntimeType = "DirectShape" } })
-        Assert(!BomTrimStateCheck.Unchanged(before, changed, new Dictionary<long, long>(), out _));
+        Assert(!BomTrimStateCheck.Unchanged(before, changed, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
 });
 Check("BOM snapshot guard preserves parameter and schedule data", () =>
 {
     var before = new BomTrimState("FamilyInstance", 10, "geometry", "Mark=1;size=50", Array.Empty<BomTrimLink>());
-    Assert(!BomTrimStateCheck.Unchanged(before, before with { Parameters = "Mark=1;size=25" }, new Dictionary<long, long>(), out var reason));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Parameters = "Mark=1;size=25" }, new Dictionary<BomTrimLink, BomTrimLink>(), out var reason));
     Assert(reason.Contains("Parameter/schedule"));
 });
 Check("BOM snapshot guard rejects disconnections, extra links and unverified state", () =>
 {
     var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", new[] { new BomTrimLink(20, "same port") });
-    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<long, long>(), out _));
-    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = before.Connections.Concat(before.Connections).ToArray() }, new Dictionary<long, long>(), out _));
-    Assert(!BomTrimStateCheck.Unchanged(null, before, new Dictionary<long, long>(), out _));
-    Assert(!BomTrimStateCheck.Unchanged(before, null, new Dictionary<long, long>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = before.Connections.Concat(before.Connections).ToArray() }, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(null, before, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, null, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
 });
-Check("BOM straight removal releases only explicitly recorded physical links", () =>
+Check("BOM gap never permits dropping an original outer connection", () =>
 {
-    var removed = new BomTrimLink(20, "outside fittingPort->straightEnd");
-    var kept = new BomTrimLink(30, "other fittingPort->otherEnd");
-    var before = new BomTrimState("FamilyInstance", 10, "fixed geometry", "fixed parameters", new[] { removed, kept });
-    var after = before with { Connections = new[] { kept } };
-    var allowed = new HashSet<BomTrimLink> { removed };
-    Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _, allowed));
-    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _));
-    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _, new HashSet<BomTrimLink> { removed with { Ports = "wrong outside port" } }));
-    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<long, long>(), out _, allowed));
-    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = new[] { kept, new BomTrimLink(20, "new boundary port") } }, new Dictionary<long, long>(), out _, allowed));
-    Assert(!BomTrimStateCheck.Unchanged(before, after with { Geometry = "fitting moved" }, new Dictionary<long, long>(), out _, allowed));
-    Assert(!BomTrimStateCheck.Unchanged(before, after with { Parameters = "fitting resized" }, new Dictionary<long, long>(), out _, allowed));
-});
-Check("BOM outside deletion cannot consume even another outside straight or an excluded fitting", () =>
-{
-    Assert(BomTrimSafety.AllowsDeletion(new long[] { 20 }, new long[] { 20 }));
-    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 20, 21 }, new long[] { 20 }));
-    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 20, 99 }, new long[] { 20 }));
+    var near = new BomTrimLink(20, "near port"); var far = new BomTrimLink(20, "far port");
+    var before = new BomTrimState("FamilyInstance", 10, "fixed geometry", "fixed parameters", new[] { near, far });
+    var remap = new Dictionary<BomTrimLink, BomTrimLink> { [far] = far with { OwnerId = 99 } };
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { near } }, remap, out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { far with { OwnerId = 99 } } }, remap, out _));
 });
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

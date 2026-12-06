@@ -128,7 +128,7 @@ internal static class BomTrimStateReader
     }
     private static string Point(XYZ point) => $"({Number(point.X)},{Number(point.Y)},{Number(point.Z)})";
     internal static string LinkPorts(Connector owner, Connector other) => Port(owner) + "->" + Port(other);
-    private static string Port(Connector connector)
+    internal static string Port(Connector connector)
     {
         var frame = connector.CoordinateSystem;
         var shape = connector.Shape;

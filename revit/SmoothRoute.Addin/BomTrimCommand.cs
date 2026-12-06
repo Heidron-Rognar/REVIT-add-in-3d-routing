@@ -11,7 +11,7 @@ public sealed class BomTrimCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements)
     {
-        const string title = "SmoothRoute — Floor BOM Trim";
+        const string title = "SmoothRoute — Split With Gap (1 mm, keep both)";
         var applied = false;
         try
         {
@@ -20,13 +20,13 @@ public sealed class BomTrimCommand : IExternalCommand
             if (ui is null || ui.Document.IsFamilyDocument || ui.Document.IsReadOnly || ui.Document.IsModifiable)
             { TaskDialog.Show(title, "Open an editable BOM project COPY and finish any active edit first."); return Result.Cancelled; }
             if (ViewportRouteSession.Current is not null || LabelSelectionSession.Current is not null)
-            { TaskDialog.Show(title, "Finish or cancel the current routing/label selection before trimming. Nothing has been changed."); return Result.Cancelled; }
+            { TaskDialog.Show(title, "Finish or cancel the current routing/label selection before splitting with a gap. Nothing has been changed."); return Result.Cancelled; }
             if (ui.ActiveView is not ViewSection view || view.IsTemplate ||
                 view.ViewType is not (ViewType.Section or ViewType.Elevation) || Math.Abs(view.ViewDirection.Z) > 1e-6 ||
                 Math.Abs(view.RightDirection.Z) > 1e-6 || !view.AreGraphicsOverridesAllowed())
             { TaskDialog.Show(title, "Open a straight vertical elevation or section view first (not a 3D/perspective, plan, detail or tilted section). The line defines a horizontal elevation cut across eligible straight pipes, ducts and conduits in the active project only."); return Result.Cancelled; }
             var document = ui.Document;
-            BomTrimCut cut; BomTrimSnapshot plan;
+            BomGapCut cut; BomTrimSnapshot plan;
             // A native PickPoint needs a work plane. Both its temporary SketchPlane
             // and the cut-line preview are rolled back before any real model edit.
             using (var input = new TransactionGroup(document, "SmoothRoute — temporary BOM cut preview"))
@@ -43,8 +43,8 @@ public sealed class BomTrimCommand : IExternalCommand
                     }
                     var source = new TaskDialog(title)
                     {
-                        MainInstruction = "Choose the cut elevation (STRAIGHTS ONLY)",
-                        MainContent = "Use a separate BOM copy. Only straight native pipes, ducts and conduits can be trimmed/deleted. Fittings, accessories and all other objects are excluded; no yellow recoloring. The plane still affects hidden straights throughout the active project. After the first snap, a live red horizontal line follows your mouse; click to set its span. Esc cancels.",
+                        MainInstruction = "Choose the 1 mm gap center (KEEP BOTH SIDES)",
+                        MainContent = "Use a separate BOM copy. Only crossing straight native pipes, ducts and conduits are split into TWO retained pieces, with a 1 mm gap along the centerline centered at this elevation. No keep-side/delete-side step; wholly above/below runs stay untouched. Fittings/accessories stay, no yellow recoloring. Includes hidden crossing straights across the project. After the first snap, a live red horizontal line follows your mouse; click to set its span. Esc cancels.",
                         CommonButtons = TaskDialogCommonButtons.Cancel
                     };
                     source.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Snap to model edge / point", "Native endpoint, midpoint, intersection and nearest-edge snaps. The first snapped height is locked.");
@@ -107,19 +107,9 @@ public sealed class BomTrimCommand : IExternalCommand
                         failures.Commit(preview);
                     }
                     ui.RefreshActiveView();
-                    var side = new TaskDialog(title)
-                    {
-                        MainInstruction = "Which side of the red line should remain?",
-                        MainContent = "STRAIGHT PIPES / DUCTS / CONDUITS ONLY across the project, including hidden straights—not just the visible line span. Fittings, accessories and all other objects are not cut, deleted or recolored. Outside-end fitting connectors may become open; geometry/type/parameters must stay unchanged. Repeat at the other boundary for the floor band. Unsafe straights are skipped individually.",
-                        CommonButtons = TaskDialogCommonButtons.Cancel
-                    };
-                    side.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Keep ABOVE — remove below");
-                    side.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Keep BELOW — remove above");
-                    var choice = side.Show();
-                    if (choice is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return Result.Cancelled;
-                    cut = new(first.Z, choice == TaskDialogResult.CommandLink1 ? BomTrimSide.Above : BomTrimSide.Below);
+                    cut = new(first.Z, BomGapCut.GapFeet);
                     plan = BomTrimReader.Read(document, cut);
-                    if (plan.Items.Count == 0) { TaskDialog.Show(title, "No affected straight pipe/duct/conduit candidates. Nothing will be changed."); return Result.Cancelled; }
+                    if (plan.Items.Count == 0) { TaskDialog.Show(title, "No crossing straight pipe/duct/conduit candidates at this elevation. Nothing will be changed."); return Result.Cancelled; }
                     var window = new BomTrimWindow(Summary(cut, plan), plan.Items.Select(i => new BomTrimResultRow(i.Id, i.Category, i.Name, i.Proposed, i.Reason)), true);
                     _ = new WindowInteropHelper(window) { Owner = application.MainWindowHandle };
                     if (window.ShowDialog() != true) return Result.Cancelled;
@@ -138,9 +128,9 @@ public sealed class BomTrimCommand : IExternalCommand
             var results = BomTrimOperation.Apply(document, view, cut, fresh);
             applied = true;
             RouteAnnotationDisplay.Invalidate(); ui.RefreshActiveView();
-            var changed = results.Any(r => r.Status is "Trimmed native run" or "Deleted outside");
+            var changed = results.Any(r => r.Status == "Split with 1 mm gap");
             var skipped = results.Count(r => r.Status == "Skipped — unchanged");
-            var resultSummary = (changed ? "Audited model changes committed. " : "No model elements were cut or deleted. ") +
+            var resultSummary = (changed ? "Split with gap committed; BOTH outer pieces kept. " : "No runs were split; no outside runs were deleted. ") +
                 string.Join(" · ", results.GroupBy(r => r.Status).Select(g => $"{g.Key}: {g.Count():N0}")) +
                 (skipped > 0 ? $"\n{skipped:N0} straights were skipped and left unchanged. Copy their IDs/reasons for review. Fittings/accessories are not removed or colored by this tool." : "");
             var resultWindow = new BomTrimWindow(resultSummary, results, false);
@@ -153,10 +143,10 @@ public sealed class BomTrimCommand : IExternalCommand
         {
             if (applied)
             {
-                TaskDialog.Show(title, "The cut was committed, but displaying its results failed. Use one Undo if needed. " + ex.Message);
+                TaskDialog.Show(title, "The gap splits were committed, but displaying their results failed. Use one Undo if needed. " + ex.Message);
                 return Result.Succeeded;
             }
-            message = "Floor BOM Trim did not complete: " + ex.Message; return Result.Failed;
+            message = "Split With Gap did not complete: " + ex.Message; return Result.Failed;
         }
     }
     private sealed class LevelFilter : ISelectionFilter
@@ -164,9 +154,9 @@ public sealed class BomTrimCommand : IExternalCommand
         public bool AllowElement(Element element) => element is Level;
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
-    private static string Summary(BomTrimCut cut, BomTrimSnapshot plan) =>
-        $"STRAIGHTS ONLY · Keep {cut.Side.ToString().ToUpperInvariant()} · cut at internal Z {cut.Elevation * 304.8:0.###} mm (not a displayed shared/project elevation). " +
-        $"Proposed: {plan.Items.Count(i => i.Action == BomTrimAction.TrimRun):N0} pipe/duct/conduit shortenings, " +
-        $"{plan.Items.Count(i => i.Action == BomTrimAction.DeleteOutside):N0} outside deletions, {plan.Items.Count(i => i.Action == BomTrimAction.Review):N0} skipped/unchanged straights. " +
-        $"{plan.Kept:N0} inside candidates untouched; {plan.Protected:N0} non-straight/protected runs excluded; fittings/accessories and all other categories are outside scope.";
+    private static string Summary(BomGapCut cut, BomTrimSnapshot plan) =>
+        $"STRAIGHTS ONLY · 1 mm GAP · KEEP BOTH SIDES · center at internal Z {cut.Elevation * 304.8:0.###} mm (not a displayed shared/project elevation). " +
+        $"Proposed: {plan.Items.Count(i => i.Action == BomTrimAction.SplitWithGap):N0} pipe/duct/conduit gap splits, " +
+        $"{plan.Items.Count(i => i.Action == BomTrimAction.Review):N0} skipped/unchanged straights. " +
+        $"{plan.Kept:N0} noncrossing runs untouched; {plan.Protected:N0} non-straight/protected runs excluded. No outside-side deletion.";
 }

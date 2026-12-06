@@ -30,7 +30,7 @@ ART = {
     "labels-on": ("LABELS\nON", "Click to hide live and saved labels"),
     "labels-off": ("LABELS\nOFF", "Click to show enabled 3D labels"),
     "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
-    "bom-trim": ("FLOOR BOM\nTRIM", "Straight pipe, duct and conduit only"),
+    "bom-trim": ("SPLIT WITH\nGAP", "1 mm gap; keep BOTH outer pieces"),
 }
 
 
@@ -100,7 +100,8 @@ def artwork(key: str, size: int, *, supersample: int = SCALE) -> Image.Image:
             circle(26, 26, 5.2, "#208B72")
             line([(23.5, 26), (25.3, 28), (29, 23.5)], PALE, 1.5, False)
     elif key == "bom-trim":
-        line([(9, 3), (9, 29)], BLUE, 5)
+        line([(9, 3), (9, 13)], BLUE, 5)
+        line([(9, 19), (9, 29)], BLUE, 5)
         line([(23, 3), (23, 14)], GRAY, 4)
         for y in (8, 24):
             line([(3, y), (29, y)], PALE, 1.5)

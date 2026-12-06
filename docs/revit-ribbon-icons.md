@@ -12,7 +12,7 @@ Every current button in **Add-Ins → SmoothRoute** now has distinct **16×16 / 
 | ![Labels off](../revit/SmoothRoute.Addin/Resources/Ribbon/labels-off-32.png) | **Labels OFF** | Slashed eye: labels are currently hidden; click to show them. |
 | ![System family filter](../revit/SmoothRoute.Addin/Resources/Ribbon/system-families-32.png) | **System Families** | Funnel with a list: filter Family + System Type + Size, count, highlight or temporarily isolate matches. |
 
-| ![Floor BOM Trim](../revit/SmoothRoute.Addin/Resources/Ribbon/bom-trim-32.png) | **Floor BOM Trim** | Red cutting plane and retained run with a gray fitting: straight native pipe/duct/conduit BOM preparation, with native snaps/exact-Level input and a live horizontal line. Fittings/accessories stay; no yellow overrides. |
+| ![Split With Gap](../revit/SmoothRoute.Addin/Resources/Ribbon/bom-trim-32.png) | **Split With Gap** | Red gap-center plane and two separated blue pieces with a gray fitting: 1 mm along-run gap, keep BOTH sides of crossing straight native pipe/duct/conduit runs. Native snaps/exact-Level input and a live horizontal line; fittings/accessories stay, no yellow overrides. |
 
 The **Labels ON/OFF** button changes its small/large icon, tooltip illustration, text and explanatory tooltip together. The image represents the **current state**; tooltip text explains what clicking will do. The routing-panel visibility checkbox and the alternate 3D Labels menu update the same artwork. Shapes and retained button text distinguish states, not just color.
 
@@ -22,7 +22,7 @@ The **Labels ON/OFF** button changes its small/large icon, tooltip illustration,
 - Twenty-four RGBA PNG assets are committed under `revit/SmoothRoute.Addin/Resources/Ribbon/`: eight command/state designs, each with small, large and tooltip images. Ribbon icons have transparent backgrounds and contrasting outlines; tooltip cards have their own dark background.
 - `SmoothRoute.Addin.csproj` embeds them with manifest names `SmoothRoute.Ribbon.<filename>.png`. `RibbonImages` reads the assembly stream, decodes with `BitmapCacheOption.OnLoad`, freezes and caches each bitmap before disposing the stream. Image paths do not depend on the current directory or extracted ZIP location.
 - Existing Windows build/install/update scripts need **no new dependency or file-copy rule**. The same DLL carries the artwork. Users do not need Python, Pillow, SVG support, internet image downloads or a separate asset folder.
-- Cosmetic image-loading failure is traced but does not prevent the add-in from starting or change button actions. Text/descriptions remain the fallback. Existing command IDs, shortcut bindings, routing and counting/filtering behavior are unchanged; Floor BOM Trim has its own explicit transaction/confirmation workflow.
+- Cosmetic image-loading failure is traced but does not prevent the add-in from starting or change button actions. Text/descriptions remain the fallback. Existing command IDs, shortcut bindings, routing and counting/filtering behavior are unchanged; Split With Gap retains the former Floor BOM Trim command ID and has its own explicit transaction/confirmation workflow.
 
 To regenerate or verify artwork (developer-only, not part of installation):
 

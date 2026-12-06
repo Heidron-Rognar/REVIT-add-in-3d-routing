@@ -1,73 +1,75 @@
-# Floor BOM Trim — straight pipes, ducts and conduits ONLY (Revit 2026)
+# Split With Gap — 1 mm, keep BOTH sides (Revit 2026)
 
-**Experimental. This straight-only implementation has not been compiled against Revit 2026 or tested in a Revit host here.** Earlier broader versions reached native execution but the user reported audit rollbacks. This revision deliberately removes broad MEP deletion and all yellow-review coloring; it is not a promise that every connected straight can be edited safely. Use only a **separate disposable BOM project copy**, never a production/coordination model.
+**Experimental: not compiled against Revit 2026 or tested in a Revit host here.** This replaces the former Floor BOM Trim shorten/delete workflow. Use only a **separate disposable BOM project copy**, never a production/coordination model. Native builds and in-host checks below are still mandatory.
 
-## Current scope
+## Exact result
 
-Only an editable **native Pipe, Duct or Conduit instance with a straight `Line` location** can be trimmed or deleted. The native collector admits only `OST_PipeCurves`, `OST_DuctCurves` and `OST_Conduit`; the reader and mutation path also check native runtime class and Line geometry. A curved run cannot be deleted just because it is wholly outside the floor.
+For each supported straight native **Pipe, Duct or Conduit** whose centerline crosses the drawn elevation, retain **two pieces**, with an empty **1 mm interval along the centerline**, centered on the crossing. On a vertical run, the gap is 0.5 mm above and below the line. On a sloped run, it is 0.5 mm each way **along the run**, not a 1 mm vertical opening.
 
-**Excluded from trimming, deletion and recoloring:** fittings, accessories, equipment, terminals/fixtures, cable trays, curved/flex/fabrication runs, insulation/lining, generic-model families, walls/floors/structure, links/imports, groups/assemblies, datums, grids/levels/bubbles, annotations, views and element types. Group/assembly members, pinned and design-option straights are skipped. Model-editability/dependency failures can skip other straights.
+- **Keep BOTH outer pieces.** The original ID remains on one piece; the other gets a new native run ID. Results report both IDs.
+- Original outer endpoints, connector profiles/frames and existing physical connections must stay. The two new inner ends are **open**. No cap, bridge or fitting is added.
+- No above/below keep-side prompt, no deletion of wholly above/below runs and no automatic floor-only BOM. Delete/filter unwanted sides separately afterward.
+- Each successful split increases native straight instance count by one and reduces the combined centerline length by **1 mm**. Do not assume the total scheduled count/length stays unchanged.
+- If the exact gap cannot be safely retained, **skip/report that run**, never silently widen it.
 
-The command does **not** set, clear or restore yellow overrides. Any yellow left from an older tool invocation remains as it was. In particular, it does not recolor excluded fittings/accessories as a substitute for trimming them.
+## Scope and exclusions
 
-**BOM limitation:** fittings/accessories/equipment remain in the model even above or below the kept floor. Their schedules still need the appropriate floor filters or manual handling. A successful straight-only operation is not an exhaustive floor BOM for every category.
+Only editable native Pipe/Duct/Conduit instances with a straight `Line` location can be split. The collector admits only `OST_PipeCurves`, `OST_DuctCurves` and `OST_Conduit`; the reader and mutation path also verify runtime class and line geometry. Only runs with exactly two end connectors are eligible. Pinned, group/assembly, design-option or tapped/interior-connector runs are skipped.
+
+**Excluded from edits, deletion and recoloring:** fittings, accessories, equipment, terminals/fixtures, cable trays, curved/flex/fabrication runs, insulation/lining, generic models, walls/floors/structure, links/imports, groups/assemblies, datums, grids/levels/bubbles, annotations, views and element types. A reference Level/edge used as input does not become an edit target. There is **no yellow graphics pass**; existing overrides are neither applied nor cleared.
+
+A crossing of the solid's thickness alone does not cause a split: the **centerline** must cross. Runs wholly on either side stay unchanged, regardless of bounds. Horizontal runs away from the plane stay unchanged; a run lying in the plane is listed as skipped because there is no unique crossing. Endpoint contacts and gaps that would consume an outer endpoint or leave a piece shorter than 1.01 × Revit's short-curve tolerance are skipped, without shifting the gap center.
+
+The 1 mm gap is **empty space**, not a modeled 1 mm middle segment. No tiny middle curve is created. Native Revit constraints may still reject a 1 mm opening; an unsafe split is rolled back, not increased to a larger width.
 
 ## Drawing and snapping
 
 Use a **straight vertical elevation or section**, not 3D/plan/detail/perspective/tilted-section input.
 
-1. Save/open a separate BOM copy; finish active SmoothRoute route/label sessions. **Zoom/pan before starting.**
-2. Run **Add-Ins → SmoothRoute → Floor BOM Trim**.
-3. Choose **Snap to model edge / point** for native endpoint, midpoint, intersection, nearest and point snaps, or **Pick an exact reference Level** and select its native line/bubble. Referencing a level or architectural edge does not make it an edit target. Revit's point picker can accept free points when no snap is acquired; watch its snap indicator. The Level option uses `Level.ProjectElevation`, not displayed shared-coordinate text.
-4. After the first point/Level, a **live red horizontal line** follows the mouse, with a cyan anchor and mm span. Moving the pointer vertically never changes the first elevation. Click to finish the span. In Level mode the anchor begins at the viewport center at the exact chosen elevation. The elevation must be onscreen.
-5. The modal viewport overlay freezes native pan/zoom during this span-only step to keep its camera snapshot valid. Esc/right-click cancels; reposition the native view and restart if needed. Mouse/key/paint callbacks make no Revit API calls; no hooks or synthetic inputs are installed.
-6. Choose **Keep ABOVE — remove below** for the bottom boundary, or **Keep BELOW — remove above** for the top boundary. Review the proposed straight-only actions, acknowledge the separate BOM copy, then **Apply straight-only cut**.
-7. Inspect results: **Trimmed native run / Deleted outside / Skipped — unchanged**. Copy rows with **Ctrl+C** for IDs and reasons. No yellow/unmarked result states remain. A skipped straight has been left as it was, not partly trimmed. Independently verified straights can still complete.
-8. Repeat for the other boundary, compare actual schedule lengths/counts, then save only after manual review. One **Undo** reverses all successful straights in that invocation; two cuts require two Undos.
+1. Save/open a separate BOM copy; finish active SmoothRoute routing/label sessions. **Zoom/pan before starting.**
+2. Run **Add-Ins → SmoothRoute → Split With Gap**. The existing `SmoothRoute.FloorBomTrim` command ID is retained for shortcut compatibility.
+3. Choose **Snap to model edge / point** (native endpoint, midpoint, intersection, nearest and point snaps) or **Pick an exact reference Level** and select its native line/bubble. Revit's point picker can accept free points when no snap is acquired; watch the snap indicator. Level input uses `Level.ProjectElevation`, not displayed shared-coordinate text.
+4. After the first point/Level, a **live red horizontal line** follows the mouse, with a cyan anchor and mm span. Vertical pointer motion cannot change the first elevation. Click to finish the span. In Level mode, the anchor starts at the viewport center at the chosen exact elevation, which must be onscreen.
+5. The viewport overlay freezes native pan/zoom during this span-only step to preserve its camera snapshot. Esc/right-click cancels; reposition the native view and restart if needed. Mouse/key/paint callbacks make no Revit API calls; no hooks or synthetic inputs are installed.
+6. Review **Split with 1 mm gap · keep both / Skip — leave unchanged**, acknowledge the separate BOM copy, then **Split with 1 mm gap · keep both**. There is **no keep-side choice**.
+7. Inspect **Split with 1 mm gap / Skipped — unchanged** results. Use **Ctrl+C** to copy rows, including both successful piece IDs and skip diagnostics. A skipped straight remains unchanged, not partly split.
+8. Verify both pieces, centerline gap, original outer connections and schedules before saving. One **Undo** reverses all successful splits in this invocation. Repeat at another elevation if needed; manually delete/filter unwanted pieces only after review.
 
-**The line is an infinite horizontal plane across eligible straights in the whole active document**, including hidden/cropped straights in other views/phases. Its visible span, view crop/far clip and any 3D section box are not a fence/depth limit. The dashed guide represents this full plane. Input work plane and final red preview are temporary and rolled back before model edits. Cancel before Apply leaves no cut or saved preview/work plane.
+**The line represents an infinite horizontal gap-center plane across the whole active document**, including hidden/cropped eligible straights in other views/phases. Visible span, view crop/far clip and 3D section boxes are not fences/depth limits. The dashed guide represents this full plane. The temporary input work plane and preview line are rolled back before model edits. Cancel before Apply leaves no split or saved preview/work plane.
 
-## How straights are handled
+## Native splitting and fitting protection
 
-- Entire transformed model bounding box on the kept side: leave alone.
-- Entire box strictly on the discarded side: propose deleting **that straight alone**.
-- Crossing centerline: propose shortening the **original native run**, keeping its ID/type/level/profile and inside end. Do not create a second run or call pipe/duct `BreakCurve`. This same `LocationCurve.Curve` shortening path supports straight native **conduits**, subject to native editability/validation.
-- Bounds crossing only because of thickness, no safe centerline crossing, too-short fragments, missing bounds, taps/interior/non-end connectors or other blocked conditions: skip unchanged with a reason. Only runs with exactly two end connectors are edited/deleted. A **1 mm** retention band and Revit short-curve tolerance favor leaving geometry rather than overcutting it.
+- **Pipe / Duct:** use native `PlumbingUtils.BreakCurve` / `MechanicalUtils.BreakCurve` at the crossing, identify the two pieces by their original outer endpoints, release only any direct connection between the new inner ports, then move these inner ends by 0.5 mm each along the original run. No middle segment is created/deleted.
+- **Conduit:** Revit has no corresponding conduit `BreakCurve`. Copy exactly one native conduit to retain instance metadata, reject dependent copies or unexpected copied connections, disconnect only the original far outer port, shorten the original and copied centerlines to the gap endpoints, and reconnect the same far neighbor ports to the copied outer end. Any auto-created fitting or extra object fails the audit.
+- Before/after commit checks require both native pieces, unchanged type/level/system type/profile, original outer connector position/frame, correct endpoint lengths, exact combined length minus 1 mm, and two open inner ends 1 mm apart.
+- Connected fitting/accessory/neighbor snapshots must preserve their native class/type, geometry, placement, material/paint takeoffs, raw parameters and all physical links. The **only** accepted connection change is a specific geometric outer-port pair now referencing the new piece's owner ID. It is not a whole-run ID remap: when one fitting meets both ends of the old run, only the correct far port can change owner. No original outer link may simply disappear.
 
-Native model bounds use all eight transformed box corners, not the active view's clipped geometry. They are conservative, not exact solid/plane clipping. The scan is bounded to **100,000 instances in the three candidate categories**; an over-budget scan aborts without a partial plan. Candidate IDs/actions/Z bounds are re-read after input cleanup and before Apply.
+Network calculations, read-only neighbor parameters, insulation/lining, tags, constraints or third-party updaters can make a split fail. Conservative skip results are intentional: no category-wide fitting exemption or blanket “ignore unexpected IDs” switch is used. Fittings/accessories remain even outside the floor; their quantities still require separate filtering/manual handling.
 
-## Connected fittings and accessories
+## Per-run rollback and one Undo
 
-Deleting a connected straight or removing its outside end necessarily opens its former connection. Before changing a run, the tool explicitly disconnects the **discarded-end port** (both end ports for full deletion) so Revit is not asked to drag its fitting along with the new endpoint. The retained inside end must keep its original connections. No cap, fitting, accessory or new boundary connection is created.
+Each proposed split runs in a native transaction inside its own rollback-capable transaction group:
 
-This permits only those **exact recorded physical link releases**. It does not permit moving, resizing, deleting, retyping or rewriting parameters on the fitting/accessory. Before/after snapshots verify connected native families and other MEP curves, even though they are outside this tool's edit scope. Every unrelated connection must remain unchanged; a different port or an unexpected reconnection is rejected. The new cut end must be open.
+1. Capture directly connected neighbors and both original outer connections.
+2. Create exactly one additional native run and the two retained line segments using the appropriate path above.
+3. Check both pieces, profiles, endpoints, gap and original outer links before **and after** commit/regeneration.
+4. Audit committed model changes. Only the original run may be directly modified and exactly the returned second run may be added. **No deletion is allowed.** Unknown additions, dependent copies, unexpected model/annotation changes and changed neighbors fail the check. MEP system additions/modifications alone are bookkeeping exceptions; system deletions are not waived.
+5. Normal edit, audit or native-warning failures roll back **that run only** and report a skip, then process other independent runs against the current verified document state. The next run never inherits permissions from an earlier one.
 
-Because Revit can recalculate parameters, constraints, insulation, tags or geometry after a disconnection, **some connected straights can still be skipped**. Even a read-only neighbor parameter difference is currently conservative grounds for rejection. No “ignore unexpected IDs” switch or category-wide fitting exemption is used.
+Successful checks are assimilated into **one outer Undo group**. Regeneration failure, explicit cancellation or inability to verify rollback aborts/rolls back the whole invocation. All-skipped outcomes are reported as no splits, not successful model cuts.
 
-## Per-straight safety and rollback
+Snapshots are bounded, conservative checks, not native geometry certification. Canonical fine face/mesh triangles, tessellated curves, placement and connector frames use **0.0000001 internal feet** precision (about 0.00003 mm); parameter values are raw. At most 2,048 neighbor states and 50,000 neighbor-iteration steps are tracked per run. Each state has 120,000 geometry-token, 30,000 triangles-per-face/mesh, 16 nesting, 1,024 connector and 4,096 link/parameter budgets. Missing/unsupported/over-budget snapshots never grant permission to change an unverified neighbor. The collector stops at **100,000 instances** in the three categories rather than approving a partial plan. Reviewed IDs/actions/Z bounds are re-read after temporary-input cleanup before Apply.
 
-Each proposed straight edit runs in its own transaction and rollback-capable nested group:
+## Required Windows / Revit verification
 
-1. Capture directly connected neighbors before touching the run.
-2. Disconnect only the intended discarded port(s), then shorten the existing line or delete the one outside straight.
-3. For deletion, require `Document.Delete` to return **only the target straight ID**. A cascade into a tag, insulation, fitting, another outside straight or any other dependent object is rejected.
-4. Check retained endpoints/length, type, level, cross-section and inside connections after regeneration.
-5. Inspect committed added/deleted/modified IDs and compare tracked neighbors' runtime class/type, placement, fine tessellated geometry, material/paint takeoffs, instance parameters and physical links. Only the exact expected port releases can differ. Unknown additional elements or unexpected model/annotation changes are not waived.
-6. If any normal edit/audit/warning check fails, **roll back that straight only** and list it as skipped. Then process other independent straights against the current verified document state. Failed edits never authorize a later deletion cascade.
-
-There is **no yellow graphics transaction**. Successful straight transactions are assimilated into one outer Undo group. Regeneration failure, explicit cancellation or inability to verify an item/group rollback aborts and rolls back the entire invocation instead of continuing in an unsafe document. The result summary distinguishes actual committed trims/deletions from an all-skipped/no-model-change outcome.
-
-Snapshots are bounded and intentionally conservative, not a native geometry certification: canonical fine face/mesh triangles and curve tessellations, placement and connector frames use **0.0000001 internal feet** precision (about 0.00003 mm); parameter values are raw. Per item, at most 2,048 neighbor states and 50,000 neighbor-iteration steps are tracked. A state has 120,000 geometry-token, 30,000 triangles-per-face/mesh, 16 nesting, 1,024 connector and 4,096 link/parameter budgets. Missing/unsupported/over-budget snapshots never create permission to edit an unverified neighbor. Native MEP system additions/modifications remain bookkeeping exceptions; unrelated physical/annotation changes do not.
-
-## Required Windows/Revit verification
-
-No .NET SDK, Autodesk assemblies or Revit host is available in the sandbox. C# syntax/static checks, artwork checks and browser regressions do **not** prove API compatibility, actual shortening/disconnection behavior or scheduling. Run `dotnet run --project tests/SmoothRoute.CoreTests`, build against the **actual Revit 2026 API**, and let the normal updater/installer stop on failures. Never bypass a failed test/build with SkipBuild.
+There is no .NET SDK, Autodesk API assemblies or Revit host in this sandbox. C# syntax/static checks, browser regressions and icon checks do **not** prove native API compatibility, actual splitting/connection behavior or schedules. Run `dotnet run --project tests/SmoothRoute.CoreTests`, build against the **actual Revit 2026 API**, and let the normal updater/installer stop on failures. Never bypass a test/build failure with SkipBuild.
 
 On disposable project copies:
 
-- Verify only native **straight pipes/ducts/conduits** enter action lists, including when wholly outside. Include curved pipes/conduits, flex/fabrication parts, trays, fittings/accessories/equipment, insulation and architectural objects; excluded items must never be targeted or recolored. Existing yellow overrides must not be cleared.
-- Trim all three native run types, both endpoint orientations, sloped/vertical runs, round/rectangular/oval duct profiles, small fragments, exact-boundary/thickness-only contacts and hidden straights. Verify original element ID/type/level/profile, exact true scheduled remaining length, inside endpoint and open boundary. There must be no cloned second run, cap or automatic new fitting.
-- Test connected end fittings/accessories and direct run-to-run connections. Only discarded-port links may open; retained-end and unrelated links, fitting positions/rotation/profiles/counts, material takeoffs and parameters must stay unchanged. Reproduce the prior fitting/elevation/opaque-added-element notifications: unsafe items should now be individually skipped with diagnostics, not blindly allowed or reported as successful cuts.
-- Force a native warning, a read-only/worksharing failure, a moving/resizing neighbor, extra/reconnected ports, changed neighbor parameters, an insulation/annotation deletion cascade, an unreadable/over-budget snapshot and a third-party updater change. Verify rollback of that one straight and successful independent straights, honest result counts/reasons, no leftover partial pieces, and no leaked DocumentChanged handler. Regeneration failure or failed rollback must abort the whole invocation.
-- Verify first-point snaps and exact Levels in opposite/rotated elevations, imperial/mm projects, project/shared offsets, tiled windows, negative monitor coordinates and 100/150/200% DPI. The live red line, final temporary preview and actual cut must coincide horizontally. Reject offscreen elevations and invalid/tilted views. Cancel every input/review stage and restore the original SketchPlane/graphics without artifacts.
-- Undo/Redo once for a mixed success/skip invocation; repeat both floor boundaries, compare straight schedule counts/lengths and confirm fitting/accessory counts are **not** floor-filtered by this tool. Test no-op/all-skipped outcomes, large-model performance, save/reopen and retention of the unchanged production original.
+- Split vertical/sloped straight pipes, ducts and conduits in both endpoint orientations, including round/rectangular/oval duct profiles and hidden runs. Confirm both native pieces exist, one retains the original ID, the other is new, type/level/system type/profile/instance metadata remain correct, and total true centerline length is old length minus 1 mm. Measure along the sloped run, not vertically. Confirm no third segment, union, cap or bridge.
+- Verify both original outer endpoints/frames and their exact neighbor connector IDs remain. Test free ends, fittings/accessories, direct run-to-run connections, and one fitting connected to both old ends. Neither inner end may connect to anything. Fitting geometry, rotation, profiles, counts, material takeoffs and raw parameters must remain unchanged.
+- Test the 1 mm opening specifically with Revit's connection tolerances and regeneration, save/reopen, Undo/Redo. If Revit rejoins, alters, refuses or widens it, the run must skip/roll back instead of reporting success. Near-endpoint and too-short cases must skip, never erase a side or shift the gap.
+- Wholly above/below straights, thickness-only intersections, coplanar runs, curved/flex/fabrication runs, trays, all fittings/accessories/equipment, insulation, architecture, datums/grids/bubbles and annotations must never be deleted or recolored. Existing yellow overrides must stay. Pinned/grouped/design-option/tapped runs skip.
+- Force warnings, worksharing/read-only failures, dependent insulation/tag copies, changed neighbor geometry/parameters, unexpected extra/missing links, unreadable/over-budget snapshots and third-party updater additions. Verify per-run rollback leaves no partial copy/gap, independent safe runs can complete, both IDs/skip reasons are truthful and no DocumentChanged handler leaks. Regeneration/rollback failure must abort everything.
+- Verify native snaps and exact Levels in opposite/rotated elevations, imperial/mm projects, project/shared offsets, tiled windows, negative monitor coordinates and 100/150/200% DPI. Live line, temporary preview and gap center must coincide horizontally. Reject offscreen elevations/invalid tilted views. Cancel every stage and restore original SketchPlane/graphics without artifacts.
+- Test repeated elevations, mixed success/skip and all-skipped runs, large models, one Undo per invocation and the unchanged production original. Compare schedules: both outer pieces remain, count increases per split and centerline length decreases by 1 mm. No automatic floor-side deletion/filtering is implied.

@@ -1,60 +1,47 @@
 namespace SmoothRoute;
 
-public enum BomTrimSide { Above, Below }
-public enum BomTrimRegion { Keep, Outside, Crossing }
-
-// World/internal Z, not screen Y or project/shared elevation labels. No Revit API.
-public readonly record struct BomTrimCut(double Elevation, BomTrimSide Side)
+public enum BomGapDecision { Unchanged, Split, Review }
+public readonly record struct BomGapCut(double Elevation, double GapLength)
 {
-    public double SignedDistance(double z) => Side == BomTrimSide.Above ? z - Elevation : Elevation - z;
+    public const double GapMillimeters = 1;
+    public const double GapFeet = GapMillimeters / 304.8;
     public void Validate()
     {
-        if (!double.IsFinite(Elevation) || !Enum.IsDefined(Side)) throw new ArgumentException("Invalid cut plane or keep side.");
+        if (!double.IsFinite(Elevation) || !double.IsFinite(GapLength) || GapLength <= 0)
+            throw new ArgumentException("Invalid gap plane or width.");
     }
-    public BomTrimRegion Classify(double minimumZ, double maximumZ, double tolerance)
+}
+public readonly record struct BomGapPlan(BomGapDecision Decision, double FirstFraction, double SecondFraction, string Reason);
+
+public static class BomGapGeometry
+{
+    // All lengths/coordinates use the same units. Gap is along the centerline,
+    // NOT the vertical separation for a sloped run. Both outer pieces are kept.
+    public static BomGapPlan Plan(BomGapCut cut, double startZ, double endZ, double length, double minimumSegment)
     {
-        Validate();
-        if (!double.IsFinite(minimumZ) || !double.IsFinite(maximumZ) || minimumZ > maximumZ || !double.IsFinite(tolerance) || tolerance < 0)
-            throw new ArgumentException("Invalid element bounds or cut tolerance.");
-        var a = SignedDistance(minimumZ); var b = SignedDistance(maximumZ);
-        if (Math.Min(a, b) >= -tolerance) return BomTrimRegion.Keep;
-        if (Math.Max(a, b) < -tolerance) return BomTrimRegion.Outside;
-        return BomTrimRegion.Crossing;
-    }
-    public bool TrySplit(double startZ, double endZ, double length, double minimumLength, out double fraction, out bool keepStart)
-    {
-        Validate(); fraction = 0; keepStart = false;
-        if (!double.IsFinite(startZ) || !double.IsFinite(endZ) || !double.IsFinite(length) || !double.IsFinite(minimumLength) || minimumLength <= 0 || length <= 0) return false;
-        var a = SignedDistance(startZ); var b = SignedDistance(endZ);
-        if (a == 0 || b == 0 || Math.Sign(a) == Math.Sign(b)) return false;
-        fraction = (Elevation - startZ) / (endZ - startZ); keepStart = a > 0;
-        return double.IsFinite(fraction) && fraction > 0 && fraction < 1 &&
-            length * fraction >= minimumLength && length * (1 - fraction) >= minimumLength;
+        cut.Validate();
+        if (!double.IsFinite(startZ) || !double.IsFinite(endZ) || !double.IsFinite(length) || length <= 0 ||
+            !double.IsFinite(minimumSegment) || minimumSegment <= 0)
+            throw new ArgumentException("Invalid straight-run geometry or minimum length.");
+        if (startZ == endZ)
+            return startZ == cut.Elevation
+                ? new(BomGapDecision.Review, 0, 0, "Run lies in the plane; there is no unique centerline crossing.")
+                : new(BomGapDecision.Unchanged, 0, 0, "Run does not cross the plane.");
+        var center = (cut.Elevation - startZ) / (endZ - startZ);
+        if (!double.IsFinite(center)) throw new ArgumentException("Invalid plane intersection.");
+        if (center < 0 || center > 1) return new(BomGapDecision.Unchanged, 0, 0, "Run is wholly on one side of the plane.");
+        var half = cut.GapLength / length / 2;
+        var first = center - half; var second = center + half;
+        if (half <= 0 || first >= second) return new(BomGapDecision.Review, first, second, "The requested gap is not numerically representable on this run.");
+        if (first <= 0 || second >= 1 || length * first < minimumSegment || length * (1 - second) < minimumSegment)
+            return new(BomGapDecision.Review, first, second, "A centered gap would consume an endpoint or leave a too-short retained piece.");
+        return new(BomGapDecision.Split, first, second, "Keep BOTH outer pieces; remove only the centered gap length.");
     }
 }
 
-public enum BomTrimAction { DeleteOutside, TrimRun, Review }
+public enum BomTrimAction { SplitWithGap, Review }
 public sealed record BomTrimItem(long Id, string Category, string Name, BomTrimAction Action, string Reason, double MinZ, double MaxZ)
 {
-    public string Proposed => Action switch
-    {
-        BomTrimAction.DeleteOutside => "Delete outside",
-        BomTrimAction.TrimRun => "Shorten straight to cut",
-        _ => "Skip — leave unchanged"
-    };
+    public string Proposed => Action == BomTrimAction.SplitWithGap ? "Split with 1 mm gap · keep both" : "Skip — leave unchanged";
 }
 public sealed record BomTrimSnapshot(IReadOnlyList<BomTrimItem> Items, int Kept, int Protected);
-
-public static class BomTrimSafety
-{
-    // A deletion may only consume independently approved outside elements. A split
-    // may additionally delete its one discarded segment. Never allow a dependency
-    // cascade into an annotation, datum, kept/crossing object or unknown new object.
-    public static bool AllowsDeletion(IEnumerable<long> actual, IEnumerable<long> approvedOutside, long? discardedSegment = null)
-    {
-        var allowed = approvedOutside.ToHashSet();
-        if (discardedSegment.HasValue) allowed.Add(discardedSegment.Value);
-        var removed = actual.ToArray();
-        return removed.Length > 0 && removed.All(allowed.Contains);
-    }
-}
