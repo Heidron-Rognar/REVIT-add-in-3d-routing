@@ -29,12 +29,12 @@ internal sealed class BomTrimLineWindow : Window
         _ = _mapping.WidthAt(start.X);
         if (!double.IsFinite(start.Y) || !bounds.Contains(start) || !double.IsFinite(minimum) || minimum <= 0)
             throw new ArgumentException("Invalid horizontal line preview.");
-        Title = "SmoothRoute — Draw horizontal MEP cut"; WindowStyle = WindowStyle.None;
+        Title = "SmoothRoute — Draw horizontal straight-run cut"; WindowStyle = WindowStyle.None;
         AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
         Content = _canvas; _canvas.Children.Add(_plane); _canvas.Children.Add(_line); _canvas.Children.Add(_anchor);
         var text = new StackPanel();
-        text.Children.Add(new TextBlock { Text = "MEP CUT · HORIZONTAL LOCK", Foreground = Brushes.LightCyan, FontWeight = FontWeights.Bold });
-        text.Children.Add(new TextBlock { Text = elevationSource + "\nMove the mouse to extend the red line; click its endpoint.\nHeight stays at the first snap. Esc/right-click cancels.\nZoom/pan before starting; this step only sets the line span.\nDashed guide = infinite MEP cutting plane, not a fence.", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = "STRAIGHTS ONLY · HORIZONTAL LOCK", Foreground = Brushes.LightCyan, FontWeight = FontWeights.Bold });
+        text.Children.Add(new TextBlock { Text = elevationSource + "\nMove the mouse to extend the red line; click its endpoint.\nHeight stays at the first snap. Esc/right-click cancels.\nZoom/pan before starting; this step only sets the line span.\nDashed guide = infinite straight-run cutting plane, not a fence.", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
         text.Children.Add(_span);
         var hud = new Border { Child = text, Background = new SolidColorBrush(Color.FromArgb(235, 22, 36, 51)), Padding = new Thickness(12), IsHitTestVisible = false, MaxWidth = 480 };
         Canvas.SetLeft(hud, 12); Canvas.SetTop(hud, 12); _canvas.Children.Add(hud);

@@ -30,7 +30,7 @@ ART = {
     "labels-on": ("LABELS\nON", "Click to hide live and saved labels"),
     "labels-off": ("LABELS\nOFF", "Click to show enabled 3D labels"),
     "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
-    "bom-trim": ("FLOOR BOM\nTRIM", "MEP only; snap and draw horizontally"),
+    "bom-trim": ("FLOOR BOM\nTRIM", "Straight pipe, duct and conduit only"),
 }
 
 
@@ -105,7 +105,7 @@ def artwork(key: str, size: int, *, supersample: int = SCALE) -> Image.Image:
         for y in (8, 24):
             line([(3, y), (29, y)], PALE, 1.5)
         line([(2, 16), (30, 16)], RED, 2.2)
-        polygon([(20, 20), (29, 20), (29, 29), (20, 29)], GOLD)
+        line([(22, 29), (22, 23), (29, 23)], GRAY, 3)
         line([(6, 21), (9, 24), (14, 19)], TEAL, 2.0)
     elif key == "system-families":
         polygon([(3, 4), (29, 4), (20, 15), (20, 25), (12, 29), (12, 15)], BLUE)

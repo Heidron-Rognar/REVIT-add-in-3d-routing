@@ -1,20 +1,17 @@
 namespace SmoothRoute;
 
 // Exact built-in category identities (enum names), NOT localized display names,
-// family-name guesses or "has connectors" heuristics that could admit architecture.
+// family-name guesses or "has connectors" heuristics. A native Line location is
+// also required by the reader, so curved runs cannot be deleted through this list.
 public static class BomTrimScope
 {
     private static readonly HashSet<string> Categories = new(StringComparer.Ordinal)
     {
-        "OST_PipeCurves", "OST_FlexPipeCurves", "OST_PipeFitting", "OST_PipeAccessory", "OST_PipeInsulations",
-        "OST_DuctCurves", "OST_FlexDuctCurves", "OST_DuctFitting", "OST_DuctAccessory", "OST_DuctTerminal", "OST_DuctInsulations", "OST_DuctLinings",
-        "OST_Conduit", "OST_ConduitFitting", "OST_CableTray", "OST_CableTrayFitting",
-        "OST_MechanicalEquipment", "OST_PlumbingFixtures", "OST_Sprinklers",
-        "OST_ElectricalEquipment", "OST_ElectricalFixtures", "OST_LightingFixtures", "OST_LightingDevices",
-        "OST_DataDevices", "OST_CommunicationDevices", "OST_FireAlarmDevices", "OST_NurseCallDevices", "OST_SecurityDevices", "OST_TelephoneDevices",
-        "OST_FabricationPipework", "OST_FabricationDuctwork", "OST_FabricationContainment", "OST_FabricationHangers"
+        "OST_PipeCurves", "OST_DuctCurves", "OST_Conduit"
     };
     public static bool Includes(string? builtInCategory) => builtInCategory is not null && Categories.Contains(builtInCategory);
+    public static bool IncludesNativeStraight(string? builtInCategory, bool nativeRun, bool lineLocation) =>
+        Includes(builtInCategory) && nativeRun && lineLocation;
 }
 
 // UI-independent line-span mapping. First/native-snap elevation is immutable;

@@ -5,7 +5,8 @@ using Autodesk.Revit.DB;
 
 namespace SmoothRoute;
 
-// Bounded snapshots for explicitly tracked retained MEP FamilyInstances only.
+// Read-only snapshots for connected retained families and native MEP curves.
+// These neighbors may be OUTSIDE the edit scope: a snapshot never authorizes editing them.
 // Unknown geometry/read errors fail closed; bounds alone are not proof of no motion.
 internal static class BomTrimStateReader
 {
@@ -14,22 +15,25 @@ internal static class BomTrimStateReader
         state = null;
         try
         {
-            if (element is not FamilyInstance family || BomTrimReader.Protected(element))
-            { reason = "Not an eligible native MEP family snapshot."; return false; }
+            if (element is not (FamilyInstance or MEPCurve))
+            { reason = "No supported connected-neighbor snapshot."; return false; }
             var tokens = new List<string>(); var budget = 120000;
             void Add(string token)
             {
                 if (--budget < 0) throw new InvalidOperationException("Retained-element snapshot exceeds its geometry budget.");
                 tokens.Add(token);
             }
-            if (family.Location is LocationPoint location) Add("placement:" + Point(location.Point) + ":" + Number(location.Rotation));
-            else if (family.Location is LocationCurve locationCurve) Add("placement:" + string.Join(";", locationCurve.Curve.Tessellate().Select(Point)));
+            if (element.Location is LocationPoint location) Add("placement:" + Point(location.Point) + ":" + Number(location.Rotation));
+            else if (element.Location is LocationCurve locationCurve) Add("placement:" + string.Join(";", locationCurve.Curve.Tessellate().Select(Point)));
             else throw new InvalidOperationException("No supported family placement.");
-            var transform = family.GetTransform();
-            Add("transform:" + Point(transform.Origin) + Point(transform.BasisX) + Point(transform.BasisY) + Point(transform.BasisZ));
-            Add($"state:{family.Pinned}:{family.GroupId.Value}:{family.AssemblyInstanceId.Value}:{family.DesignOption?.Id.Value}");
+            if (element is FamilyInstance family)
+            {
+                var transform = family.GetTransform();
+                Add("transform:" + Point(transform.Origin) + Point(transform.BasisX) + Point(transform.BasisY) + Point(transform.BasisZ));
+            }
+            Add($"state:{element.Pinned}:{element.GroupId.Value}:{element.AssemblyInstanceId.Value}:{element.DesignOption?.Id.Value}");
             using var options = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = true, ComputeReferences = false };
-            var geometry = family.get_Geometry(options) ?? throw new InvalidOperationException("No family geometry.");
+            var geometry = element.get_Geometry(options) ?? throw new InvalidOperationException("No family geometry.");
             void Triangle(XYZ a, XYZ b, XYZ c, Transform t) => Add("triangle:" + string.Join(";", new[] { Point(t.OfPoint(a)), Point(t.OfPoint(b)), Point(t.OfPoint(c)) }.OrderBy(x => x, StringComparer.Ordinal)));
             void Read(GeometryElement collection, Transform t, int depth)
             {
@@ -75,12 +79,12 @@ internal static class BomTrimStateReader
             }
             using (geometry) Read(geometry, Transform.Identity, 0);
             // Include material-takeoff state, not just the tessellated envelope.
-            foreach (var material in family.GetMaterialIds(false))
-                Add($"material:{material.Value}:{Number(family.GetMaterialVolume(material))}:{Number(family.GetMaterialArea(material, false))}");
-            foreach (var material in family.GetMaterialIds(true))
-                Add($"paint:{material.Value}:{Number(family.GetMaterialArea(material, true))}");
+            foreach (var material in element.GetMaterialIds(false))
+                Add($"material:{material.Value}:{Number(element.GetMaterialVolume(material))}:{Number(element.GetMaterialArea(material, false))}");
+            foreach (var material in element.GetMaterialIds(true))
+                Add($"paint:{material.Value}:{Number(element.GetMaterialArea(material, true))}");
             var links = new List<BomTrimLink>();
-            var manager = family.MEPModel?.ConnectorManager ?? throw new InvalidOperationException("No connector manager.");
+            var manager = (element is MEPCurve mepCurve ? mepCurve.ConnectorManager : (element as FamilyInstance)?.MEPModel?.ConnectorManager) ?? throw new InvalidOperationException("No connector manager.");
             var connectors = manager.Connectors.Cast<Connector>().ToArray();
             if (connectors.Length == 0 || connectors.Length > 1024) throw new InvalidOperationException("Missing or over-budget family connectors.");
             foreach (var connector in connectors)
@@ -89,13 +93,13 @@ internal static class BomTrimStateReader
                 var own = Port(connector); Add("port:" + own);
                 foreach (Connector other in connector.AllRefs)
                 {
-                    if (other.Owner.Id == family.Id || other.ConnectorType == ConnectorType.Logical) continue;
+                    if (other.Owner.Id == element.Id || other.ConnectorType == ConnectorType.Logical) continue;
                     if (links.Count >= 4096) throw new InvalidOperationException("Connection snapshot exceeds its budget.");
                     links.Add(new(other.Owner.Id.Value, own + "->" + Port(other)));
                 }
             }
             var parameters = new List<string>();
-            foreach (Parameter parameter in family.Parameters)
+            foreach (Parameter parameter in element.Parameters)
             {
                 if (parameters.Count >= 4096) throw new InvalidOperationException("Parameter snapshot exceeds its budget.");
                 var value = parameter.StorageType switch
@@ -109,7 +113,7 @@ internal static class BomTrimStateReader
                 };
                 parameters.Add($"{parameter.Id.Value}:{parameter.StorageType}:{parameter.HasValue}:{value}");
             }
-            state = new(family.GetType().FullName!, family.GetTypeId().Value, Hash(tokens), Hash(parameters), links.ToArray());
+            state = new(element.GetType().FullName!, element.GetTypeId().Value, Hash(tokens), Hash(parameters), links.ToArray());
             reason = "Complete retained-family snapshot."; return true;
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
@@ -123,6 +127,7 @@ internal static class BomTrimStateReader
         return (rounded == 0 ? 0 : rounded).ToString("R", CultureInfo.InvariantCulture);
     }
     private static string Point(XYZ point) => $"({Number(point.X)},{Number(point.Y)},{Number(point.Z)})";
+    internal static string LinkPorts(Connector owner, Connector other) => Port(owner) + "->" + Port(other);
     private static string Port(Connector connector)
     {
         var frame = connector.CoordinateSystem;

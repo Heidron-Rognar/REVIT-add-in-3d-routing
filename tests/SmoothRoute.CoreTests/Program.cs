@@ -1000,19 +1000,27 @@ Check("two BOM cuts retain only a floor band without changing the original coord
     foreach (var z in new[] { -10d, 0d, 2d, 3d, 4d, 5d, 6d, 7d, 10d })
         Assert((bottom.Classify(z, z, 0) == BomTrimRegion.Keep && top.Classify(z, z, 0) == BomTrimRegion.Keep) == (z >= 3 && z <= 6));
 });
-Check("BOM MEP-only scope accepts explicit native MEP category identities", () =>
+Check("BOM scope admits only native straight pipe, duct and conduit categories", () =>
 {
-    foreach (var category in new[] { "OST_PipeCurves", "OST_DuctCurves", "OST_FlexPipeCurves", "OST_PipeFitting", "OST_DuctAccessory",
-        "OST_DuctTerminal", "OST_Conduit", "OST_CableTray", "OST_MechanicalEquipment", "OST_PlumbingFixtures", "OST_Sprinklers",
-        "OST_ElectricalEquipment", "OST_LightingFixtures", "OST_PipeInsulations", "OST_DuctLinings", "OST_FabricationPipework" })
+    foreach (var category in new[] { "OST_PipeCurves", "OST_DuctCurves", "OST_Conduit" })
+    {
         Assert(BomTrimScope.Includes(category));
+        Assert(BomTrimScope.IncludesNativeStraight(category, true, true));
+        Assert(!BomTrimScope.IncludesNativeStraight(category, true, false)); // curved: cannot even be deleted outside
+        Assert(!BomTrimScope.IncludesNativeStraight(category, false, true)); // not a native run
+    }
 });
-Check("BOM MEP-only scope excludes architecture, structure, datums, generic models and localized names", () =>
+Check("BOM straight-only scope excludes fittings, accessories and all other categories", () =>
 {
     foreach (var category in new string?[] { null, "", "OST_Walls", "OST_Floors", "OST_Roofs", "OST_Stairs", "OST_StructuralFraming",
         "OST_StructuralColumns", "OST_GenericModel", "OST_Levels", "OST_Grids", "OST_Dimensions", "OST_RvtLinks", "OST_Assemblies",
-        "Pipes", "Tuyauterie", "ost_pipecurves", "OST_PipeCurvesSuffix", "-2000011" })
+        "OST_PipeFitting", "OST_PipeAccessory", "OST_DuctFitting", "OST_DuctAccessory", "OST_ConduitFitting", "OST_FlexPipeCurves", "OST_FlexDuctCurves",
+        "OST_CableTray", "OST_MechanicalEquipment", "OST_PlumbingFixtures", "OST_Sprinklers", "OST_LightingFixtures", "OST_ElectricalEquipment",
+        "OST_PipeInsulations", "OST_DuctLinings", "OST_FabricationPipework", "Pipes", "Tuyauterie", "ost_pipecurves", "OST_PipeCurvesSuffix", "-2000011" })
+    {
         Assert(!BomTrimScope.Includes(category));
+        Assert(!BomTrimScope.IncludesNativeStraight(category, true, true));
+    }
 });
 Check("BOM live line span maps physical screen distance in both directions", () =>
 {
@@ -1067,5 +1075,26 @@ Check("BOM snapshot guard rejects disconnections, extra links and unverified sta
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = before.Connections.Concat(before.Connections).ToArray() }, new Dictionary<long, long>(), out _));
     Assert(!BomTrimStateCheck.Unchanged(null, before, new Dictionary<long, long>(), out _));
     Assert(!BomTrimStateCheck.Unchanged(before, null, new Dictionary<long, long>(), out _));
+});
+Check("BOM straight removal releases only explicitly recorded physical links", () =>
+{
+    var removed = new BomTrimLink(20, "outside fittingPort->straightEnd");
+    var kept = new BomTrimLink(30, "other fittingPort->otherEnd");
+    var before = new BomTrimState("FamilyInstance", 10, "fixed geometry", "fixed parameters", new[] { removed, kept });
+    var after = before with { Connections = new[] { kept } };
+    var allowed = new HashSet<BomTrimLink> { removed };
+    Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _, allowed));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _));
+    Assert(!BomTrimStateCheck.Unchanged(before, after, new Dictionary<long, long>(), out _, new HashSet<BomTrimLink> { removed with { Ports = "wrong outside port" } }));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<long, long>(), out _, allowed));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Connections = new[] { kept, new BomTrimLink(20, "new boundary port") } }, new Dictionary<long, long>(), out _, allowed));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Geometry = "fitting moved" }, new Dictionary<long, long>(), out _, allowed));
+    Assert(!BomTrimStateCheck.Unchanged(before, after with { Parameters = "fitting resized" }, new Dictionary<long, long>(), out _, allowed));
+});
+Check("BOM outside deletion cannot consume even another outside straight or an excluded fitting", () =>
+{
+    Assert(BomTrimSafety.AllowsDeletion(new long[] { 20 }, new long[] { 20 }));
+    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 20, 21 }, new long[] { 20 }));
+    Assert(!BomTrimSafety.AllowsDeletion(new long[] { 20, 99 }, new long[] { 20 }));
 });
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

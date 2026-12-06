@@ -52,8 +52,8 @@ public sealed class App : IExternalApplication
         var bomTrim = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.FloorBomTrim", "Floor BOM\nTrim", typeof(App).Assembly.Location, typeof(BomTrimCommand).FullName!));
         RibbonImages.Apply(bomTrim, RibbonIcon.BomTrim);
-        bomTrim.ToolTip = "MEP-only floor cut: snap an elevation/Level, draw a live horizontal line, then keep one side. Unsupported MEP stays yellow.";
-        bomTrim.LongDescription = "DESTRUCTIVE MEP-ONLY operation: includes hidden MEP across the project, not architecture or structure. Use only a separate BOM project copy. Snap the first elevation to a model edge/point or pick an exact native Level. A live red line follows the mouse horizontally; click its endpoint, choose above/below to keep and review. Native straight pipes/ducts can be split; outside MEP deletion remains dependency-checked. Unsupported affected MEP stays intact/yellow in the active view where possible. Grids, levels, bubbles and annotations are protected; walls, floors and structure are not candidates or colored. No linked-model editing. One Undo reverses a cut.";
+        bomTrim.ToolTip = "Trim/delete straight native pipes, ducts and conduits only. Fittings/accessories stay; no yellow overrides.";
+        bomTrim.LongDescription = "Use only a separate BOM copy. Snap an edge/point or pick an exact reference Level in elevation/section. A live red line stays horizontal; choose above/below and review. Only straight native Pipe, Duct and Conduit instances can be shortened or deleted. Fittings, accessories, equipment, curved/flex/fabrication runs, trays and all other objects remain untouched by direct edits, deletion and recoloring. Discarded-end connections can be opened without moving fittings. Unsafe straights are individually rolled back/skipped; other verified straights can complete. Includes hidden straights across the project; the plane is not limited by line span. One Undo reverses successful changes.";
         RouteAnnotationDisplay.Start(application, labelsToggle);
         return Result.Succeeded;
     }

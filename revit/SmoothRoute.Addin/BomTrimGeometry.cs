@@ -39,8 +39,8 @@ public sealed record BomTrimItem(long Id, string Category, string Name, BomTrimA
     public string Proposed => Action switch
     {
         BomTrimAction.DeleteOutside => "Delete outside",
-        BomTrimAction.TrimRun => "Split + discard outside",
-        _ => "Leave + yellow / review"
+        BomTrimAction.TrimRun => "Shorten straight to cut",
+        _ => "Skip — leave unchanged"
     };
 }
 public sealed record BomTrimSnapshot(IReadOnlyList<BomTrimItem> Items, int Kept, int Protected);
