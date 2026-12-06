@@ -1,0 +1,167 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.Plumbing;
+
+namespace SmoothRoute;
+
+public sealed record RouteOptions(bool IsPipe, ElementId TypeId, ElementId SystemTypeId,
+    ElementId LevelId, double ElevationMm, double DiameterMm, double WidthMm, double HeightMm,
+    IReadOnlyList<RoutePoint>? Offsets, bool UsePlaneRouting = false);
+
+internal sealed class RouteOptionsWindow : Window
+{
+    private sealed record Choice(ElementId Id, string Name);
+    private readonly Document _document;
+    private readonly ExistingPipeConnection? _source;
+    private readonly ComboBox _kind = new();
+    private readonly ComboBox _type = new();
+    private readonly ComboBox _system = new();
+    private readonly ComboBox _level = new();
+    private readonly ComboBox _mode = new();
+    private readonly TextBox _elevation = new() { Text = "1000" };
+    private readonly TextBox _diameter = new() { Text = "100" };
+    private readonly TextBox _width = new() { Text = "400" };
+    private readonly TextBox _height = new() { Text = "200" };
+    private readonly TextBox _offsets = new()
+    {
+        Text = "0, 0, 0\n3000, 0, 0\n3000, 3000, 0\n3000, 3000, 1500",
+        AcceptsReturn = true, Height = 100, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+    };
+
+    public RouteOptions? Options { get; private set; }
+
+    public RouteOptionsWindow(Document document, ExistingPipeConnection? source = null)
+    {
+        _document = document;
+        _source = source;
+        Title = source is null ? "SmoothRoute — Create Route" : "SmoothRoute — Extend Existing Pipe";
+        Width = 540;
+        Height = 780;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ResizeMode = ResizeMode.CanResize;
+        var content = new StackPanel { Margin = new Thickness(20) };
+        Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        content.Children.Add(new TextBlock
+        {
+            Text = source is null
+                ? "Create a standalone pipe or duct route. To connect to an existing pipe, use the Extend Pipe ribbon command."
+                : "Extend the selected open pipe end. Type, system, level, diameter and start position are inherited and locked. No tees, reducers or automatic obstacle avoidance.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8)
+        });
+        _kind.ItemsSource = new[] { "Pipe", "Duct" };
+        _kind.SelectedIndex = 0;
+        Add(content, "Route category", _kind);
+        Add(content, "Segment type", _type);
+        Add(content, "System type", _system);
+        Add(content, "Reference level", _level);
+        Add(content, "Start elevation above reference level (mm)", _elevation);
+        Add(content, "Pipe / round duct diameter (mm)", _diameter);
+        Add(content, "Rectangular / oval duct width (mm)", _width);
+        Add(content, "Rectangular / oval duct height (mm)", _height);
+        _mode.ItemsSource = new[] { "Pick horizontal route points", "3D XYZ offsets from one picked anchor", "Tab plane routing pad (XY / XZ / YZ)" };
+        _mode.SelectedIndex = 2;
+        Add(content, "Route input", _mode);
+        Add(content, "3D mode: X, Y, Z offsets in mm; one row per point; first row 0, 0, 0", _offsets);
+        _offsets.IsEnabled = false;
+        _mode.SelectionChanged += (_, _) => _offsets.IsEnabled = _mode.SelectedIndex == 1;
+        content.Children.Add(new TextBlock
+        {
+            Text = "XYZ uses Revit's internal model axes, not screen axes or shared coordinates. " +
+                   (source is null
+                       ? "Picks require an active work plane. Picked Z is replaced by the selected level elevation plus the start offset. "
+                       : "The exact source connector is point 1. Horizontal picks use its elevation; 3D offsets use it as the anchor without another pick. ") +
+                   "Horizontal mode needs an active work plane. Esc after two total points finishes the route. " +
+                   "The Tab routing pad is a separate focused window, not Revit viewport routing. Tab cycles planes there; Tab then N/S/E/W/U/D locks internal-axis directions (not Project/True North). Revit selection Tab is unchanged.",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 10)
+        });
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(6) };
+        var create = new Button { Content = "Continue", IsDefault = true, Padding = new Thickness(16, 7, 16, 7), Margin = new Thickness(6) };
+        create.Click += (_, _) => Accept();
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(create);
+        content.Children.Add(buttons);
+        _level.ItemsSource = new FilteredElementCollector(document).OfClass(typeof(Level)).Cast<Level>()
+            .OrderBy(x => x.ProjectElevation).Select(x => new Choice(x.Id, x.Name)).ToList();
+        _level.DisplayMemberPath = nameof(Choice.Name);
+        _level.SelectedIndex = 0;
+        if (document.ActiveView.GenLevel is { } activeLevel)
+            _level.SelectedItem = ((IEnumerable<Choice>)_level.ItemsSource).FirstOrDefault(x => x.Id == activeLevel.Id) ?? _level.SelectedItem;
+        _kind.SelectionChanged += (_, _) => LoadTypes();
+        LoadTypes();
+        if (source is not null)
+        {
+            Select(_type, source.TypeId);
+            Select(_system, source.SystemTypeId);
+            Select(_level, source.LevelId);
+            _diameter.Text = source.DiameterMm.ToString("R", CultureInfo.InvariantCulture);
+            _elevation.Text = source.ElevationMm.ToString("R", CultureInfo.InvariantCulture);
+            foreach (var field in new Control[] { _kind, _type, _system, _level, _diameter, _elevation, _width, _height })
+                field.IsEnabled = false;
+        }
+    }
+
+    private static void Select(ComboBox combo, ElementId id)
+    {
+        combo.SelectedItem = ((IEnumerable<Choice>)combo.ItemsSource).FirstOrDefault(choice => choice.Id == id);
+    }
+
+    private static void Add(System.Windows.Controls.Panel panel, string label, Control control)
+    {
+        panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 8, 0, 3), TextWrapping = TextWrapping.Wrap });
+        control.MinHeight = 26;
+        panel.Children.Add(control);
+    }
+
+    private void LoadTypes()
+    {
+        var pipe = _kind.SelectedIndex == 0;
+        _type.ItemsSource = new FilteredElementCollector(_document)
+            .OfClass(pipe ? typeof(PipeType) : typeof(DuctType)).Cast<Element>()
+            .OrderBy(x => x.Name).Select(x => new Choice(x.Id, x.Name)).ToList();
+        _system.ItemsSource = new FilteredElementCollector(_document)
+            .OfClass(pipe ? typeof(PipingSystemType) : typeof(MechanicalSystemType)).Cast<Element>()
+            .OrderBy(x => x.Name).Select(x => new Choice(x.Id, x.Name)).ToList();
+        foreach (var combo in new[] { _type, _system })
+        {
+            combo.DisplayMemberPath = nameof(Choice.Name);
+            combo.SelectedIndex = 0;
+        }
+        _width.IsEnabled = _height.IsEnabled = !pipe;
+    }
+
+    private void Accept()
+    {
+        try
+        {
+            if (_type.SelectedItem is not Choice type || _system.SelectedItem is not Choice system || _level.SelectedItem is not Choice level)
+                throw new ArgumentException("This project needs a reference level, a segment type and a matching system type. Load/create them first.");
+            var pipe = _kind.SelectedIndex == 0;
+            Options = new RouteOptions(pipe, type.Id, system.Id, level.Id,
+                _source?.ElevationMm ?? ReadNumber(_elevation, "Start elevation", -1_000_000, 1_000_000),
+                _source?.DiameterMm ?? ReadNumber(_diameter, "Diameter", 1, 10000),
+                pipe ? 400 : ReadNumber(_width, "Width", 1, 10000),
+                pipe ? 200 : ReadNumber(_height, "Height", 1, 10000),
+                _mode.SelectedIndex == 1 ? RouteGeometry.ParseOffsets(_offsets.Text) : null, _mode.SelectedIndex == 2);
+            if (_source is not null)
+                Options = Options with { IsPipe = true, TypeId = _source.TypeId, SystemTypeId = _source.SystemTypeId,
+                    LevelId = _source.LevelId, ElevationMm = _source.ElevationMm, DiameterMm = _source.DiameterMm };
+            DialogResult = true;
+        }
+        catch (ArgumentException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Check route settings", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private static double ReadNumber(TextBox field, string name, double min, double max)
+    {
+        if (!double.TryParse(field.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ||
+            !double.IsFinite(value) || value < min || value > max)
+            throw new ArgumentException($"{name} must be between {min} and {max} mm. Use a decimal point, not a comma.");
+        return value;
+    }
+}
