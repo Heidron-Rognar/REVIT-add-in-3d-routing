@@ -812,4 +812,44 @@ Check("both pipe tap port roles require round piping and valid numeric dimension
         }
     }
 });
+Check("system family counts deduplicate network/terminal/base-equipment overlap", () =>
+{
+    var valve = new SystemFamilyMember(100, 10, "Pipe Accessories", "Valve", "DN50");
+    var groups = SystemFamilyInventory.Group(new[] { valve, valve, valve with { ElementId = 101 },
+        new SystemFamilyMember(200, 20, "Pipes", "Pipes", "Steel") });
+    Assert(groups.Count == 2 && groups.Sum(g => g.Count) == 3);
+    Assert(groups.Single(g => g.TypeId == 10).ElementIds.SequenceEqual(new long[] { 100, 101 }));
+});
+Check("same family/type names with different actual type IDs remain independently selectable", () =>
+{
+    var member = new SystemFamilyMember(1, 10, "Pipe Accessories", "Valve", "DN50");
+    var groups = SystemFamilyInventory.Group(new[] { member, member with { ElementId = 2, TypeId = 11 } });
+    Assert(groups.Count == 2);
+    Assert(SystemFamilyInventory.SelectedIds(groups, new long[] { 11 }).SequenceEqual(new long[] { 2 }));
+    Assert(SystemFamilyInventory.SelectedIds(groups, new long[] { 10, 10, 11, 999 }).SequenceEqual(new long[] { 1, 2 }));
+});
+Check("family search is case-insensitive multi-term and never broadens the system snapshot", () =>
+{
+    var groups = SystemFamilyInventory.Group(new[] {
+        new SystemFamilyMember(100, 10, "Pipe Accessories", "Isolation Valve", "DN50"),
+        new SystemFamilyMember(101, 11, "Pipe Accessories", "Isolation Valve", "DN25"),
+        new SystemFamilyMember(102, 12, "Pipe Fittings", "Elbow", "DN50") });
+    Assert(groups.All(g => SystemFamilyInventory.Matches(g, "  ")));
+    Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "VALVE dn50")) == 1);
+    Assert(!groups.Any(g => SystemFamilyInventory.Matches(g, "Valve DN100")));
+    Assert(groups.Count(g => SystemFamilyInventory.Matches(g, "pipe\tvalve")) == 2);
+    var checkedTypes = groups.Where(g => SystemFamilyInventory.Matches(g, "valve")).Select(g => g.TypeId).ToArray();
+    // Changing the search doesn't erase checks or select identically named owners elsewhere.
+    Assert(SystemFamilyInventory.SelectedIds(groups, checkedTypes).SequenceEqual(new long[] { 100, 101 }));
+    Assert(!SystemFamilyInventory.SelectedIds(groups, checkedTypes).Contains(999));
+});
+Check("separate actual-system snapshots do not mix shared family types", () =>
+{
+    var systemA = SystemFamilyInventory.Group(new[] { new SystemFamilyMember(10, 5, "Pipe Fittings", "Elbow", "50") });
+    var systemB = SystemFamilyInventory.Group(new[] { new SystemFamilyMember(20, 5, "Pipe Fittings", "Elbow", "50") });
+    Assert(SystemFamilyInventory.SelectedIds(systemA, new long[] { 5 }).SequenceEqual(new long[] { 10 }));
+    Assert(SystemFamilyInventory.SelectedIds(systemB, new long[] { 5 }).SequenceEqual(new long[] { 20 }));
+    Assert(SystemFamilyInventory.Group(Array.Empty<SystemFamilyMember>()).Count == 0);
+    Assert(SystemFamilyInventory.SelectedIds(systemA, Array.Empty<long>()).Count == 0);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

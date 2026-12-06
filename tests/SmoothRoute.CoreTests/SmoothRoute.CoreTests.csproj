@@ -20,5 +20,6 @@
     <Compile Include="../../revit/SmoothRoute.Addin/NearbySnapGeometry.cs" Link="NearbySnapGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/AnnotationGeometry.cs" Link="AnnotationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/RouteCommitFeedback.cs" Link="RouteCommitFeedback.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilyInventory.cs" Link="SystemFamilyInventory.cs" />
   </ItemGroup>
 </Project>

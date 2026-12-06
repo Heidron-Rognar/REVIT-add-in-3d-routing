@@ -39,6 +39,10 @@ public sealed class App : IExternalApplication
         var labelsToggle = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.Toggle3DLabels", "Labels\nON", typeof(App).Assembly.Location, typeof(ToggleRouteLabelsCommand).FullName!));
         labelsToggle.LongDescription = "Turns all SmoothRoute 3D labels on/off for this Revit session, including live routing measurements and saved labels. No elements or saved label memberships are deleted. The routing panel has the same Show 3D labels switch. Keep labels after Create controls saving, not visibility.";
+        var systemFamilies = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.SystemFamilies", "System\nFamilies", typeof(App).Assembly.Location, typeof(SystemFamilyCommand).FullName!));
+        systemFamilies.ToolTip = "Pick a piping/HVAC system, count its families/types, then highlight or temporarily isolate checked matches in 3D.";
+        systemFamilies.LongDescription = "Open an orthographic 3D view and pick a native pipe, duct, fitting, terminal or equipment. Choose one actual system if there are several. Search and check family/type rows; counts include only that system's API members, not every instance of a family or system type. Highlight uses native selection; isolation is temporary and resettable. No Mark edits, renumbering or permanent graphics overrides. Linked models, electrical circuits and conduit networks are not included.";
         RouteAnnotationDisplay.Start(application, labelsToggle);
         return Result.Succeeded;
     }
