@@ -2,7 +2,7 @@
 
 ## Latest workflow
 
-**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along a pipe — 90° tee** (same-size interior branch on a straight pipe). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
+**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along a pipe / duct — 90° tee** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
 
 - DirectContext3D draws a cyan accepted draft, gold cursor segment, red invalid segment and blue/violet plane grid in the actual model viewport.
 - Left-click the model input area to accept a route point. **Tab / Shift+Tab** cycles only **XY → XZ → YZ** through the **last accepted point**. **Tab then Space**, within 1.2 seconds, cycles the four 45° diagonal/sloped presets. Shift+Tab then Space reverses that group. The dropdown selects any preset directly.
@@ -10,7 +10,9 @@
 - **Create real pipes / Enter commits the clicked route immediately.** There is no separate review state, second confirmation or success popup in any 3D Routing starting choice. The unclicked gold cursor segment is never included. The original Create Route / Extend Pipe commands retain their confirmation dialogs.
 - Backspace / Undo point removes the last accepted point without removing the source anchor. Esc on the route input surface cancels the entire draft without model changes.
 
-**Status:** the user reported the previous new-route, open-end and tee workflows working in Revit 2026. This update unifies their entry point; its new start chooser still needs a host smoke test. This Linux workspace cannot run Revit or the native .NET build. Syntax/static checks do not validate Windows/Revit runtime behavior.
+**Status:** the user reported the previous new-route, open-end and tee workflows working in Revit 2026. This update adds round/rectangular duct connections to the unified entry point; duct connections still need native build and host smoke tests. This Linux workspace cannot run Revit or the native .NET build. Syntax/static checks do not validate Windows/Revit runtime behavior.
+
+See [duct scope, setup and mandatory host tests](revit-duct-connections.md) for existing round/rectangular duct sources.
 
 ## Start a new route without an existing pipe
 
@@ -106,7 +108,7 @@ Cancel, switching view/document, closing the source document and shutdown end th
 
 ## Deliberate limits
 
-This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight-pipe **open-end extension** and explicit **same-size 90° mid-pipe tee branching**. Reducing/wye/cross/tap branches, branches from fitting bodies, existing-duct connections and a far-end connection to another existing pipe are not implemented. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
+This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight pipe and round/rectangular duct **open-end extension** and explicit **same-size 90° mid-run tee branching**. Reducing/wye/cross/tap branches, branches from fitting bodies, existing oval/flex/fabrication/linked duct connections and a far-end connection to another existing run are not implemented. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
 
 Pipe-sized octagonal wireframes/centerlines are schematic, without actual elbow-family previews. No native object snaps during route capture, obstacle avoidance, collision/slope/fitting-clearance validation, or fabrication logic. Maximum 200 accepted points, offsets within 100 m of the source, Revit short-curve and model-coordinate limits apply. Camera navigation temporarily suspends point placement; the two are not simultaneous input actions.
 
@@ -141,7 +143,7 @@ Perspective views, plans, sections and templates are not supported. Graphics fol
 ## Unified entry point regression checks (not yet executed)
 
 - Ribbon must show **3D Routing**, not separate 3D Route and 3D Extend buttons. Original **Create Route** and **Extend Pipe** pad commands remain available.
-- With no active draft, the single chooser must offer New route, Connect to an open pipe end, and Branch along a pipe — 90° tee. Cancel/close must leave no session/preview/model changes.
+- With no active draft, the single chooser must offer New route, Connect to an open pipe / duct end, and Branch along a pipe / duct — 90° tee. Cancel/close must leave no session/preview/model changes.
 - New route must open standalone properties followed by viewport anchor placement, without a pipe picker. Open end must go straight to the existing endpoint picker; tee must go straight to the interior-position picker, without another mode dialog. Verify all three use the same Tab/Space/Create controls.
 - Clicking 3D Routing during any active/suspended draft must resume it without showing the chooser or discarding its source/points. Cancel and invoke it again to choose a different start.
 - Prior command classes are retained as aliases to the unified flow, and the old ViewportExtend ribbon ID is retained. A shortcut bound to the removed ViewportCreate button may need rebinding to 3D Routing.

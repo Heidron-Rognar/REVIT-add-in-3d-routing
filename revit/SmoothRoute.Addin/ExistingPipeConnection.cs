@@ -9,19 +9,25 @@ namespace SmoothRoute;
 internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId, XYZ Origin,
     XYZ OutwardDirection, ElementId TypeId, ElementId SystemTypeId, ElementId LevelId,
     double DiameterMm, double ElevationMm, int OtherEndId, XYZ OtherEndOrigin,
-    IReadOnlyList<ElementId> OtherEndNeighborIds) : IRoutePipeSource
+    IReadOnlyList<ElementId> OtherEndNeighborIds) : IRouteSource
 {
+    public ElementId SourceId => PipeId;
+    public bool IsPipe => true;
+    public double WidthMm => 400;
+    public double HeightMm => 200;
+    public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment) { }
+    public void VerifySegment(MEPCurve segment) { }
     public XYZ? DraftOutward => OutwardDirection;
     public XYZ? PerpendicularAxis => null;
     public string Label => $"Open end of pipe {PipeId}";
     public string CommitDescription => $"Connect to pipe {PipeId} using a union or elbow. The source may be trimmed.";
     public void Validate(Document document) => ResolveFreeEnd(document);
     public void ValidateDirection(XYZ nextPoint) => FittingFor(nextPoint);
-    public static ExistingPipeConnection Pick(UIDocument uiDocument)
+    public static ExistingPipeConnection Pick(UIDocument uiDocument, Reference? picked = null)
     {
         if (uiDocument.ActiveView is View3D { IsPerspective: true })
             throw new ArgumentException("Use a floor plan, section or orthographic 3D view to select the pipe end.");
-        var reference = uiDocument.Selection.PickObject(ObjectType.Element, new PipeFilter(),
+        var reference = picked ?? uiDocument.Selection.PickObject(ObjectType.Element, new PipeFilter(),
             "Select an existing straight pipe near the OPEN end to extend. Esc cancels. No tees or linked pipes.");
         var document = uiDocument.Document;
         var pipe = (Pipe)document.GetElement(reference.ElementId);

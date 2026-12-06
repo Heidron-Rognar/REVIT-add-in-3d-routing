@@ -502,4 +502,45 @@ Check("tee draft validates first direction atomically but permits later route tu
     Reject(() => draft.Accept(anchor with { X = 7000 }));
     Reject(() => new ViewportRouteDraft(anchor, null, 3, awaitingAnchor: true, branchAxis: new RoutePoint(1, 0, 0)));
 });
+Check("duct end direction supports straight and 90-degree turns, not reversing/angled starts", () =>
+{
+    var outward = new RoutePoint(1, 0, 0);
+    Assert(DuctGeometry.ValidateEndDirection(outward, new RoutePoint(2000, 0, 0)) == StartFittingKind.Union);
+    foreach (var turn in new[] { new RoutePoint(0, 2000, 0), new RoutePoint(0, -2000, 0), new RoutePoint(0, 0, 2000) })
+        Assert(DuctGeometry.ValidateEndDirection(outward, turn) == StartFittingKind.Elbow);
+    Reject(() => DuctGeometry.ValidateEndDirection(outward, new RoutePoint(-2000, 0, 0)));
+    Reject(() => DuctGeometry.ValidateEndDirection(outward, new RoutePoint(2000, 2000, 0)));
+    Reject(() => DuctGeometry.ValidateEndDirection(outward, new RoutePoint(0, 0, 0)));
+});
+Check("rectangular duct width follows horizontal bends and vertical risers without a width-height swap", () =>
+{
+    var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0); var z = new RoutePoint(0, 0, 1);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, x), y) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, y), new RoutePoint(-1, 0, 0)) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, z), y) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(z, x, z), new RoutePoint(-1, 0, 0)) < 1e-10);
+    var rolled = new RoutePoint(0, Math.Sqrt(0.75), 0.5);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(rolled, x, y), new RoutePoint(-Math.Sqrt(0.75), 0, 0.5)) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(y, x, new RoutePoint(-1, 0, 0)), y) < 1e-10);
+});
+Check("duct frame transport remains unit/perpendicular and reverses on oblique bends", () =>
+{
+    var a = new RoutePoint(1, 1, 0); var b = new RoutePoint(0, 1, 1); var width = new RoutePoint(0, 0, 1);
+    var transported = DuctGeometry.TransportWidth(width, a, b);
+    Assert(Math.Abs(ViewportGeometry.Dot(transported, transported) - 1) < 1e-10);
+    Assert(Math.Abs(ViewportGeometry.Dot(transported, b)) < 1e-10);
+    Assert(RouteGeometry.Distance(DuctGeometry.TransportWidth(transported, b, a), width) < 1e-10);
+    Reject(() => DuctGeometry.TransportWidth(new RoutePoint(1, 0, 0), new RoutePoint(1, 0, 0), b));
+    Reject(() => DuctGeometry.TransportWidth(width, new RoutePoint(0, 0, 0), b));
+    Reject(() => DuctGeometry.TransportWidth(width with { Z = double.NaN }, a, b));
+});
+Check("duct roll angles have the right handedness and preserve half-turn symmetry", () =>
+{
+    var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0); var z = new RoutePoint(0, 0, 1);
+    Assert(Math.Abs(DuctGeometry.RollAngle(x, y, z) - Math.PI / 2) < 1e-10);
+    Assert(Math.Abs(DuctGeometry.RollAngle(y, x, z) + Math.PI / 2) < 1e-10);
+    Assert(Math.Abs(DuctGeometry.RollAngle(y, new RoutePoint(0, -1, 0), z)) < 1e-10);
+    Assert(Math.Abs(DuctGeometry.RollAngle(new RoutePoint(Math.Sqrt(0.5), Math.Sqrt(0.5), 0), y, z) - Math.PI / 4) < 1e-10);
+    Reject(() => DuctGeometry.RollAngle(z, y, z));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

@@ -13,11 +13,11 @@ public static class BranchGeometry
             throw new ArgumentException("Tee picking requires finite points and positive end clearance.");
         var axis = ViewportGeometry.Subtract(end, start);
         var length = RouteGeometry.Distance(start, end);
-        if (length <= 2 * clearanceMm) throw new ArgumentException("This pipe is too short for an interior branch. Choose a longer pipe or use an open-end extension.");
+        if (length <= 2 * clearanceMm) throw new ArgumentException("This run is too short for an interior branch. Choose a longer run or use an open-end extension.");
         var x = ViewportGeometry.Dot(axis, viewRight); var y = ViewportGeometry.Dot(axis, viewUp);
         var denominator = x * x + y * y;
         if (denominator < 1 || Math.Sqrt(denominator) / length < 0.05)
-            throw new ArgumentException("The pipe is nearly end-on in this view. Orbit to see its length before picking a tee position.");
+            throw new ArgumentException("The run is nearly end-on in this view. Orbit to see its length before picking a tee position.");
         var delta = ViewportGeometry.Subtract(click, start);
         var t = (ViewportGeometry.Dot(delta, viewRight) * x + ViewportGeometry.Dot(delta, viewUp) * y) / denominator;
         if (t <= 0 || t >= 1 || t * length < clearanceMm || (1 - t) * length < clearanceMm)
@@ -32,6 +32,6 @@ public static class BranchGeometry
         if (!double.IsFinite(a) || !double.IsFinite(b) || a <= 1e-12 || b <= 1e-12)
             throw new ArgumentException("Tee directions must be finite and nonzero.");
         if (Math.Abs(ViewportGeometry.Dot(ViewportGeometry.Scale(runAxis, 1 / a), ViewportGeometry.Scale(branchDirection, 1 / b))) > 1e-6)
-            throw new ArgumentException("Mid-pipe tees currently require a 90° first branch segment, perpendicular to the selected pipe. Change the plane/direction; no inline or angled wye branch is supported.");
+            throw new ArgumentException("Mid-pipe tees currently require a 90° first branch segment, perpendicular to the selected run. Change the plane/direction; no inline or angled wye branch is supported.");
     }
 }

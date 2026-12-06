@@ -34,12 +34,12 @@ public sealed class ViewportRouteCommand : IExternalCommand
             var choice = new TaskDialog(title)
             {
                 MainInstruction = "How do you want to start the 3D route?",
-                MainContent = "All choices use the same viewport controls, preview and Create action. Existing-pipe connections inherit type/system/diameter. A mid-pipe tee requires a 90° first segment and only splits the source when Create is clicked. Cancel this dialog without changing the model.",
+                MainContent = "All choices use the same viewport controls, preview and Create action. Pipe and round/rectangular duct connections inherit type/system/profile/dimensions. A mid-run tee requires a 90° first segment and only splits the source when Create is clicked. Cancel this dialog without changing the model.",
                 CommonButtons = TaskDialogCommonButtons.Cancel
             };
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "New route", "Choose pipe/duct properties and click a standalone start point. No existing pipe required.");
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Connect to an open pipe end", "Pick near a free endpoint; connect using a union or elbow.");
-            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along a pipe — 90° tee", "Pick an interior point on a straight pipe. Preserve both outer connections or roll back.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "New route", "Choose pipe/duct properties and click a standalone start point. No existing source required.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Connect to an open pipe / duct end", "Pick near a free endpoint; connect using a union or elbow.");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Branch along a pipe / duct — 90° tee", "Pick an interior point on a straight pipe or duct. Preserve both outer connections or roll back.");
             var selected = choice.Show();
             if (selected == TaskDialogResult.CommandLink1)
             {
@@ -50,8 +50,7 @@ public sealed class ViewportRouteCommand : IExternalCommand
             }
             else if (selected is TaskDialogResult.CommandLink2 or TaskDialogResult.CommandLink3)
             {
-                IRoutePipeSource source = selected == TaskDialogResult.CommandLink3
-                    ? MidPipeConnection.Pick(uiDocument) : ExistingPipeConnection.Pick(uiDocument);
+                var source = MepSourcePicker.Pick(uiDocument, branch: selected == TaskDialogResult.CommandLink3);
                 ViewportRouteSession.Start(commandData.Application, source);
             }
             else return Result.Cancelled;

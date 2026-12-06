@@ -26,12 +26,12 @@ public sealed class App : IExternalApplication
         // The separate 3D Route button is replaced by this single entry point.
         var viewport = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.ViewportExtend", "3D\nRouting", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
-        viewport.ToolTip = "Start a new route, connect an open pipe end, or branch with a mid-pipe tee in one 3D workflow.";
-        viewport.LongDescription = "Choose New route, Open pipe end or Mid-pipe 90-degree tee, then use the same in-view preview and controls. " +
+        viewport.ToolTip = "Start a new route, connect an open pipe/duct end, or branch with a mid-run tee in one 3D workflow.";
+        viewport.LongDescription = "Choose New route, Open pipe/duct end or Mid-run 90-degree tee, then use the same in-view preview and controls. " +
             "Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Space cycles 45-degree planes. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. " +
             "Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
-            "No automatic far-end connection to a second existing pipe.";
+            "Round/rectangular ducts inherit profile/dimensions. No reducers, oval-duct connections or automatic far-end connection to another existing run.";
         return Result.Succeeded;
     }
 

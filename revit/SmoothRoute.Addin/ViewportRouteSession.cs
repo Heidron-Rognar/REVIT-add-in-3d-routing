@@ -14,7 +14,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly UIApplication _application;
     private readonly Document _document;
     private readonly ElementId _viewId;
-    private readonly IRoutePipeSource? _source;
+    private readonly IRouteSource? _source;
     private readonly RouteOptions _options;
     private readonly ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
@@ -34,7 +34,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string _message = "Click the model area to place the first point. Create real pipes commits clicked points immediately; no extra confirmation.";
 
     private ViewportRouteSession(UIApplication application, RouteOptions options, XYZ start,
-        IRoutePipeSource? source = null)
+        IRouteSource? source = null)
     {
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
@@ -54,10 +54,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _timer.Tick += Tick;
     }
 
-    public static void Start(UIApplication application, IRoutePipeSource source)
+    public static void Start(UIApplication application, IRouteSource source)
     {
-        var options = new RouteOptions(true, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
-            source.DiameterMm, 400, 200, null);
+        var options = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
+            source.DiameterMm, source.WidthMm, source.HeightMm, null);
         StartSession(application, options, source.Origin, source);
     }
 
@@ -83,7 +83,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         StartSession(application, options, Feet(seed));
     }
 
-    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRoutePipeSource? source = null)
+    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
@@ -203,7 +203,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         {
                             try
                             {
-                                if (!XYZ.IsWithinLengthLimits(Feet(pick))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
+                                ValidateCandidate(pick);
                                 _draft.Accept(pick);
                                 _message = "Point accepted. Tab changes the plane here; hold Space to navigate. Create commits the clicked route.";
                             }
@@ -239,8 +239,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     cursor = projected;
                     try
                     {
-                        _draft.Validate(projected);
-                        if (!XYZ.IsWithinLengthLimits(Feet(projected))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
+                        ValidateCandidate(projected);
                         valid = true;
                     }
                     catch (ArgumentException ex) { cursorMessage = ex.Message; }
@@ -270,6 +269,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             TaskDialog.Show("SmoothRoute 3D preview", ex.Message + "\n\nThe preview has been removed. No uncommitted draft elements are saved in the project.");
         }
         finally { _executing = false; }
+    }
+
+    private void ValidateCandidate(RoutePoint candidate)
+    {
+        _draft.Validate(candidate);
+        if (!_draft.AwaitingAnchor && _draft.Points.Count == 1) _source?.ValidateDirection(Feet(candidate));
+        if (!XYZ.IsWithinLengthLimits(Feet(candidate))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
     }
 
     private IReadOnlyList<PreviewLine> Preview(RoutePoint? cursor, bool valid)

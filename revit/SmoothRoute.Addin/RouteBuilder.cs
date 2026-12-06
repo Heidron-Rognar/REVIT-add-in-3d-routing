@@ -10,7 +10,7 @@ namespace SmoothRoute;
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        IRoutePipeSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true)
+        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
@@ -22,6 +22,7 @@ internal static class RouteBuilder
         // Preserve the exact connector anchor rather than its mm round-trip coordinates.
         if (source is not null)
         {
+            if (options.IsPipe != source.IsPipe) throw new ArgumentException("The route category does not match its source.");
             normalized[0] = source.Origin;
             source.Validate(document);
             source.ValidateDirection(normalized[1]); // Reject a reversal/non-perpendicular tee before a transaction.
@@ -37,8 +38,8 @@ internal static class RouteBuilder
                 MainContent = "Elbows will be created at turns using this project's routing preferences. " +
                     (source is null ? "The route will not be connected to existing elements. " :
                         source.CommitDescription + " " +
-                        "Revit may trim the source pipe to accommodate the fitting. Its type, system and diameter are inherited. ") +
-                    "No clash checking is performed. If any segment or fitting fails, all route and source-pipe changes are rolled back.",
+                        "Revit may trim the source to accommodate the fitting. Its type, system, profile and dimensions are inherited. ") +
+                    "No clash checking is performed. If any segment or fitting fails, all route and source changes are rolled back.",
                 CommonButtons = TaskDialogCommonButtons.Ok | TaskDialogCommonButtons.Cancel,
                 DefaultButton = TaskDialogResult.Cancel
             };
@@ -46,7 +47,7 @@ internal static class RouteBuilder
         }
 
         var failures = new RouteFailures();
-        using var transaction = new Transaction(document, source is null ? "SmoothRoute — Create route" : "SmoothRoute — Extend pipe");
+        using var transaction = new Transaction(document, source is null ? "SmoothRoute — Create route" : "SmoothRoute — Connect route");
         if (transaction.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Revit could not start a transaction. Finish any active edit mode and retry.");
         transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions()
@@ -60,6 +61,7 @@ internal static class RouteBuilder
                 : Duct.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1]);
             document.Regenerate(); // Ensure newly created duct connectors have a valid profile.
             SetSize(curve, options);
+            source?.PrepareSegment(document, curve, segments.LastOrDefault());
             segments.Add(curve);
         }
         document.Regenerate();
@@ -84,13 +86,14 @@ internal static class RouteBuilder
                     "and that adjacent segments leave enough space for the fitting. " + ex.Message, ex);
             }
         }
+        foreach (var segment in segments) source?.VerifySegment(segment);
         if (source is not null && sourceFittingId is not null)
             source.VerifyConnection(document, segments[0], sourceFittingId);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit did not commit the route. " + string.Join("; ", failures.Errors));
 
         if (showSuccessDialog) TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
-            (source is null ? "\n\n" : " Connected to the existing pipe with one additional fitting.\n\n") +
+            (source is null ? "\n\n" : " Connected to the existing source with one additional fitting.\n\n") +
             "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;
     }

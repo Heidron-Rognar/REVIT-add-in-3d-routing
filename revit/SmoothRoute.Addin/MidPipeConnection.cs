@@ -7,7 +7,7 @@ namespace SmoothRoute;
 
 // Snapshot only: source splitting and fitting creation happen exclusively in RouteBuilder's
 // explicit-Create transaction. Both original outer endpoints and their physical peers survive.
-internal sealed class MidPipeConnection : IRoutePipeSource
+internal sealed class MidPipeConnection : IRouteSource
 {
     private sealed record Peer(ElementId OwnerId, int ConnectorId);
     private sealed record EndSnapshot(XYZ Origin, IReadOnlyList<Peer> Neighbors);
@@ -23,6 +23,12 @@ internal sealed class MidPipeConnection : IRoutePipeSource
     public ElementId LevelId { get; }
     public double DiameterMm { get; }
     public double ElevationMm { get; }
+    public ElementId SourceId => PipeId;
+    public bool IsPipe => true;
+    public double WidthMm => 400;
+    public double HeightMm => 200;
+    public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment) { }
+    public void VerifySegment(MEPCurve segment) { }
     public XYZ? DraftOutward => null;
     public XYZ? PerpendicularAxis => _axis;
     public string Label => $"MID-PIPE TEE · pipe {PipeId} · 90° first segment";
@@ -36,9 +42,9 @@ internal sealed class MidPipeConnection : IRoutePipeSource
         _start = line.GetEndPoint(0); _end = line.GetEndPoint(1); _axis = line.Direction; _outerEnds = ends;
     }
 
-    public static MidPipeConnection Pick(UIDocument uiDocument)
+    public static MidPipeConnection Pick(UIDocument uiDocument, Reference? picked = null)
     {
-        var reference = uiDocument.Selection.PickObject(ObjectType.Element, new StraightPipeFilter(),
+        var reference = picked ?? uiDocument.Selection.PickObject(ObjectType.Element, new StraightPipeFilter(),
             "Pick the tee position ALONG a straight pipe. First branch segment must be 90°. No split until Create. Esc cancels.");
         var document = uiDocument.Document;
         var pipe = document.GetElement(reference.ElementId) as Pipe

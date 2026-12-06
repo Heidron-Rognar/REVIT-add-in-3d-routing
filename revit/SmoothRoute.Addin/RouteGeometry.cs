@@ -22,7 +22,7 @@ public static class RouteGeometry
         var b = Unit(routeDirection);
         var dot = a.X * b.X + a.Y * b.Y + a.Z * b.Z;
         if (dot < -1 + 1e-8)
-            throw new ArgumentException("The first segment doubles back into the existing pipe. Route outward or turn away from its open end.");
+            throw new ArgumentException("The first segment doubles back into the existing source. Route outward or turn away from its open end.");
         return dot > 1 - 1e-8 ? StartFittingKind.Union : StartFittingKind.Elbow;
     }
 

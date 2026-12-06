@@ -2,16 +2,19 @@ using Autodesk.Revit.DB;
 
 namespace SmoothRoute;
 
-// Common commit boundary; the original end connector and the new mid-pipe tee keep separate
+// Common pipe/duct commit boundary; end connectors and interior tees keep separate
 // snapshots/validation. No preview path is allowed to mutate the source.
-internal interface IRoutePipeSource
+internal interface IRouteSource
 {
-    ElementId PipeId { get; }
+    ElementId SourceId { get; }
+    bool IsPipe { get; }
     XYZ Origin { get; }
     ElementId TypeId { get; }
     ElementId SystemTypeId { get; }
     ElementId LevelId { get; }
     double DiameterMm { get; }
+    double WidthMm { get; }
+    double HeightMm { get; }
     double ElevationMm { get; }
     XYZ? DraftOutward { get; }
     XYZ? PerpendicularAxis { get; }
@@ -19,6 +22,8 @@ internal interface IRoutePipeSource
     string CommitDescription { get; }
     void Validate(Document document);
     void ValidateDirection(XYZ nextPoint);
+    void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment);
+    void VerifySegment(MEPCurve segment);
     ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint);
     void VerifyConnection(Document document, MEPCurve firstSegment, ElementId fittingId);
 }
