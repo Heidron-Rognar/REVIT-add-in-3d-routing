@@ -1068,4 +1068,27 @@ Check("BOM gap never permits dropping an original outer connection", () =>
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { near } }, remap, out _));
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { far with { OwnerId = 99 } } }, remap, out _));
 });
+Check("BOM opaque auxiliary requires positive evidence, not just a bare uncategorized Element", () =>
+{
+    Assert(!BomTrimAuxiliaryCheck.Allows(new(), out _));
+    Assert(!BomTrimAuxiliaryCheck.Allows(new() { AddedInThisTransaction = true, BareElement = true, EmptyIdentity = true, NoPresentation = true }, out _));
+});
+Check("BOM opaque auxiliary permits only a verified newly owned clone of original nonphysical metadata", () =>
+{
+    var verified = new BomTrimAuxiliaryEvidence
+    {
+        AddedInThisTransaction = true, BareElement = true, EmptyIdentity = true, NoPresentation = true,
+        NoPlacement = true, NoGeometryOrMaterials = true, NoOwnDependents = true,
+        MatchesOriginalDependentSchema = true, DependentOfNewRun = true, DependentOfOtherRetainedRoot = false
+    };
+    Assert(BomTrimAuxiliaryCheck.Allows(verified, out _));
+    foreach (var bad in new[]
+    {
+        verified with { AddedInThisTransaction = false }, verified with { BareElement = false },
+        verified with { EmptyIdentity = false }, verified with { NoPresentation = false },
+        verified with { NoPlacement = false }, verified with { NoGeometryOrMaterials = false },
+        verified with { NoOwnDependents = false }, verified with { MatchesOriginalDependentSchema = false },
+        verified with { DependentOfNewRun = false }, verified with { DependentOfOtherRetainedRoot = true }
+    }) Assert(!BomTrimAuxiliaryCheck.Allows(bad, out _));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

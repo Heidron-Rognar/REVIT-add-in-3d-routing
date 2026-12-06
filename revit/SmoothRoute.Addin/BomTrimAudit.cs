@@ -14,6 +14,12 @@ internal sealed class BomTrimAudit
     private readonly Dictionary<long, BomTrimState?> _before = new();
     private readonly Dictionary<long, string> _stateNotes = new();
     private readonly Dictionary<long, Dictionary<BomTrimLink, BomTrimLink>> _replacements = new();
+    private long? _originalRunId;
+    private readonly HashSet<string> _originalAuxiliarySchemas = new(StringComparer.Ordinal);
+    private string _auxiliaryCaptureNote = "Source dependent evidence was not captured.";
+    private readonly Dictionary<long, long> _verifiedAuxiliaries = new();
+    public string AuxiliarySummary => _verifiedAuxiliaries.Count == 0 ? "" :
+        " Verified nonphysical new-run dependents: " + string.Join(", ", _verifiedAuxiliaries.OrderBy(p => p.Key).Select(p => $"{p.Key} (run {p.Value})")) + ".";
     public HashSet<long> AllowedModified { get; } = new();
     public HashSet<long> AllowedAdded { get; } = new();
     public bool RequiresObservation { get; set; }
@@ -21,6 +27,78 @@ internal sealed class BomTrimAudit
     public BomTrimAudit(Document document, View view)
     {
         _document = document; _viewId = view.Id.Value;
+    }
+    public void CaptureRunAuxiliaries(MEPCurve original)
+    {
+        _originalRunId = original.Id.Value;
+        try
+        {
+            var dependents = BomTrimAuxiliaryReader.Dependents(original);
+            var candidates = 0; var incomplete = new List<string>();
+            foreach (var id in dependents)
+            {
+                var child = _document.GetElement(new ElementId(id));
+                if (child is null || child.GetType() != typeof(Element)) continue;
+                candidates++;
+                if (BomTrimAuxiliaryReader.TryRead(child, out _, out var schema, out var readReason)) _originalAuxiliarySchemas.Add(schema);
+                else if (incomplete.Count < 3) incomplete.Add($"{id}: {readReason}");
+            }
+            _auxiliaryCaptureNote = $"Source run {_originalRunId}: {dependents.Count} dependents, {candidates} bare Elements, {_originalAuxiliarySchemas.Count} verified nonphysical schemas. " + string.Join(" ", incomplete);
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception ex) { _originalAuxiliarySchemas.Clear(); _auxiliaryCaptureNote = "Could not capture source dependencies: " + ex.Message; }
+    }
+    private HashSet<long> VerifyAddedAuxiliaries()
+    {
+        _verifiedAuxiliaries.Clear();
+        var candidates = _added.Where(id => !AllowedAdded.Contains(id) && _document.GetElement(new ElementId(id)) is not MEPSystem).ToArray();
+        if (candidates.Length == 0) return new();
+        // Exactly one new native run per split, and a small bounded number of
+        // opaque children. Never apply this exception to an old/modified element.
+        if (!_originalRunId.HasValue || AllowedAdded.Count != 1 || candidates.Length > 8)
+        {
+            foreach (var id in candidates) _stateNotes[id] = "Auxiliary check requires one new run and at most eight candidate dependents. " + _auxiliaryCaptureNote;
+            return new();
+        }
+        try
+        {
+            var newRunId = AllowedAdded.Single();
+            if (_document.GetElement(new ElementId(newRunId)) is not MEPCurve newRun || !BomTrimReader.IsStraightRun(newRun)) return new();
+            var newDependents = BomTrimAuxiliaryReader.Dependents(newRun);
+            var otherDependents = new HashSet<long>(); var remaining = 50000;
+            foreach (var rootId in _before.Keys.Append(_originalRunId.Value).Distinct())
+            {
+                var root = _document.GetElement(new ElementId(rootId)) ?? throw new InvalidOperationException("A retained dependency root is missing.");
+                var rootDependents = BomTrimAuxiliaryReader.Dependents(root);
+                remaining -= rootDependents.Count + 1;
+                if (remaining < 0) throw new InvalidOperationException("Retained-root dependency evidence exceeds its 50,000-step budget.");
+                otherDependents.UnionWith(rootDependents);
+            }
+            foreach (var id in candidates)
+            {
+                var child = _document.GetElement(new ElementId(id));
+                if (child is null) { _stateNotes[id] = "Added object is unavailable for dependency verification."; continue; }
+                var read = BomTrimAuxiliaryReader.TryRead(child, out var evidence, out var schema, out var readReason);
+                evidence = evidence with
+                {
+                    AddedInThisTransaction = _added.Contains(id),
+                    MatchesOriginalDependentSchema = read && _originalAuxiliarySchemas.Contains(schema),
+                    DependentOfNewRun = newDependents.Contains(id),
+                    DependentOfOtherRetainedRoot = otherDependents.Contains(id)
+                };
+                var allowed = BomTrimAuxiliaryCheck.Allows(evidence, out var reason);
+                _stateNotes[id] = reason + " " + readReason + " " + _auxiliaryCaptureNote +
+                    $" New run {newRunId} dependent={newDependents.Contains(id)}; other retained root dependent={otherDependents.Contains(id)}.";
+                if (allowed) _verifiedAuxiliaries.Add(id, newRunId);
+            }
+        }
+        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+        catch (Exception ex)
+        {
+            _verifiedAuxiliaries.Clear();
+            foreach (var id in candidates) _stateNotes[id] = "Incomplete auxiliary ownership evidence: " + ex.Message + " " + _auxiliaryCaptureNote;
+        }
+        return _verifiedAuxiliaries.Keys.ToHashSet();
     }
     public void TrackUnchanged(Element element)
     {
@@ -95,8 +173,9 @@ internal sealed class BomTrimAudit
     {
         const string phase = "straight-run split with gap";
         if (!_observed && RequiresObservation) throw new InvalidOperationException("Could not audit the committed " + phase + ".");
+        var verifiedAuxiliaries = VerifyAddedAuxiliaries();
         var unexpected = _deleted
-            .Concat(_added.Where(id => !AllowedAdded.Contains(id) && _document.GetElement(new ElementId(id)) is not MEPSystem))
+            .Concat(_added.Where(id => !AllowedAdded.Contains(id) && !verifiedAuxiliaries.Contains(id) && _document.GetElement(new ElementId(id)) is not MEPSystem))
             .Concat(_modified.Concat(_before.Keys).Distinct().Where(UnexpectedModification)).Distinct().Take(20).ToArray();
         if (unexpected.Length == 0) return;
         string Describe(long id)

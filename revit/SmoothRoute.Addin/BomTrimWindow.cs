@@ -13,6 +13,7 @@ internal sealed class BomTrimWindow : Window
     {
         Title = confirm ? "SmoothRoute — Review Split With Gap · 1 mm · keep both" : "SmoothRoute — Split With Gap results";
         Width = 1100; Height = 700; MinWidth = 800; MinHeight = 500; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var snapshot = rows.ToArray();
         var root = new DockPanel { Margin = new Thickness(18) }; Content = root;
         var header = new StackPanel(); DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         header.Children.Add(new TextBlock { Text = summary, TextWrapping = TextWrapping.Wrap, FontSize = 14 });
@@ -34,13 +35,36 @@ internal sealed class BomTrimWindow : Window
             consent.Checked += (_, _) => apply.IsEnabled = true; consent.Unchecked += (_, _) => apply.IsEnabled = false;
             apply.Click += (_, _) => DialogResult = true; buttons.Children.Add(apply);
         }
+        var copy = new Button { Content = "Copy full report", Margin = new Thickness(4), Padding = new Thickness(14, 8, 14, 8) };
+        copy.Click += (_, _) =>
+        {
+            try
+            {
+                Clipboard.SetText(summary + "\r\n\r\n" + string.Join("\r\n\r\n", snapshot.Select(Details)));
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                MessageBox.Show(this, "The clipboard is busy. Try again, or select text in the full-details box and press Ctrl+C.", "Copy full report");
+            }
+        };
+        buttons.Children.Add(copy);
         var close = new Button { Content = confirm ? "Cancel — no changes" : "Close", IsCancel = true, Margin = new Thickness(4), Padding = new Thickness(14, 8, 14, 8) };
         buttons.Children.Add(close);
         footer.Children.Add(new TextBlock { Text = "Select result rows and Ctrl+C to copy IDs, actions and reasons for manual review.", Margin = new Thickness(0, 6, 0, 0) });
+        var detailsPanel = new StackPanel { Margin = new Thickness(0, 8, 0, 4) };
+        DockPanel.SetDock(detailsPanel, Dock.Bottom); root.Children.Add(detailsPanel);
+        detailsPanel.Children.Add(new TextBlock { Text = "Full details for the selected row (select text / Ctrl+C):", Margin = new Thickness(0, 0, 0, 4) });
+        var details = new TextBox { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Height = 130, Padding = new Thickness(8) };
+        detailsPanel.Children.Add(details);
         var grid = new DataGrid { AutoGenerateColumns = false, IsReadOnly = true, ClipboardCopyMode = DataGridClipboardCopyMode.IncludeHeader, CanUserAddRows = false, CanUserDeleteRows = false,
-            EnableRowVirtualization = true, ItemsSource = rows.ToArray(), Margin = new Thickness(0, 6, 0, 6) };
+            EnableRowVirtualization = true, ItemsSource = snapshot, Margin = new Thickness(0, 6, 0, 6) };
         foreach (var (label, property, width) in new[] { ("Element ID", "Id", 95d), ("Category", "Category", 160d), ("Name", "Name", 200d), ("Action / status", "Status", 190d), ("Reason / manual review", "Reason", 520d) })
             grid.Columns.Add(new DataGridTextColumn { Header = label, Binding = new Binding(property), Width = width });
+        grid.SelectionChanged += (_, _) => details.Text = grid.SelectedItem is BomTrimResultRow row ? Details(row) : "";
         root.Children.Add(grid);
+        if (snapshot.Length > 0) grid.SelectedIndex = 0;
     }
+    private static string Details(BomTrimResultRow row) =>
+        $"Element ID: {row.Id} | {row.Category} | {row.Name} | {row.Status}\r\n{row.Reason}";
 }

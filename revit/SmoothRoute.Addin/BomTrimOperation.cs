@@ -66,6 +66,7 @@ internal static class BomTrimOperation
             if (element is not MEPCurve run || BomTrimReader.Protected(element)) throw new InvalidOperationException("No longer a supported native straight.");
             if (BomTrimReader.EditBlock(element) is { } blocked) throw new InvalidOperationException(blocked);
             audit.TrackNeighbors(new(new[] { item }, 0, 0));
+            audit.CaptureRunAuxiliaries(run); // before native edits; no guessed generic-Element whitelist
             GapResult result;
             using (var transaction = new Transaction(document, BomTrimAudit.TransactionName))
             {
@@ -79,7 +80,7 @@ internal static class BomTrimOperation
             ValidateResult(document, result);
             audit.Validate();
             if (group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize this gap split.");
-            return Row(item, "Split with 1 mm gap", $"Both pieces kept: IDs {result.First.Value} and {result.Second.Value}. Gap is 1 mm along the centerline, centered at the drawn elevation; both gap ends open. No outside-side deletion.");
+            return Row(item, "Split with 1 mm gap", $"Both pieces kept: IDs {result.First.Value} and {result.Second.Value}. Gap is 1 mm along the centerline, centered at the drawn elevation; both gap ends open. No outside-side deletion." + audit.AuxiliarySummary);
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }

@@ -25,5 +25,6 @@
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimGeometry.cs" Link="BomTrimGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimScope.cs" Link="BomTrimScope.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimState.cs" Link="BomTrimState.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/BomTrimAuxiliary.cs" Link="BomTrimAuxiliary.cs" />
   </ItemGroup>
 </Project>
