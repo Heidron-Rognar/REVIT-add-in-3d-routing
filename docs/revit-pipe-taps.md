@@ -50,6 +50,16 @@ Run the installer/core tests/native build first. Browser tests and C# syntax che
 7. **Undo/persistence:** after a successful source+destination tap route, Undo once restores both original mains and their prior takeoffs. Save/reopen a successful route and verify native physical connectivity remains.
 8. **Regression:** existing pipe Tee preference, pipe open-end joins, original pad/XYZ/horizontal commands, duct tee/takeoff, conduit workflows, standalone routes without finish snaps, Tab/Space navigation, point undo/cancel and browser lab behavior must remain functional.
 
+## If Enter / Create appears stuck on a cyan draft
+
+An accepted cyan route can be eligible for Create while Revit still rejects a junction, a later elbow, a connection verification or saved-label persistence. Successful Create closes routing immediately; failure must not be treated as success or leave partial model edits.
+
+The viewport now shows an explicit **Create did not complete — draft retained** error dialog on rejected Create, with expandable exception details and source/destination IDs, sizes and accepted coordinates. After closing it, a persistent error appears at the top of the routing panel; cursor-validation messages, navigation and HUD refreshes cannot overwrite it. It clears on an accepted point/finish, Undo, or a new Create attempt. Enter with no accepted segment now explains why instead of silently doing nothing. Dialogs appear only for failed actions; there is still no extra success confirmation.
+
+If a tee/tap still fails, expand the dialog and capture that exact message/details. This change fixes hidden failure feedback, **not an unverified fitting/content problem**. Keep the cyan draft to edit/retry or press Esc to cancel. Do not remove connectivity checks, force-close as if successful, silently change junction preference, or bypass rollback to make the preview disappear.
+
+Required host regression: test both Enter and the Create button on a one-leg accepted 90° source branch for Tee and Tap, as well as a route snapped into a main. Compatible content must commit and close with one Undo. Missing/incompatible junction rules or a forced later elbow/verification failure must produce one diagnostic dialog, no residual model edits, and a retained editable draft. Move the pointer across short/invalid legs and pan/orbit afterward; the failure must remain visible. Test point/finish acceptance and Undo clear the banner; a retry shows fresh details; Esc cancels. The full native C# test suite/build and these Revit checks are still required; pure feedback-state tests do not prove fitting creation.
+
 ## Update
 
 Close Revit, launch **Update SmoothRoute** from Windows Start, review the commit and enter **Y**. The updater downloads this branch's latest source and runs the regular tests/build/backup/install. See [updating](updating.md). Do not bypass a failing build with SkipBuild.

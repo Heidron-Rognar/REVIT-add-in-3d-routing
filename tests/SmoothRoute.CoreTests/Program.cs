@@ -736,4 +736,43 @@ Check("3D annotation geometry is finite and bounded for crowded views and end-on
     Assert(lines.All(l => double.IsFinite(l.A.X + l.A.Y + l.A.Z + l.B.X + l.B.Y + l.B.Z)));
     Assert(AnnotationGeometry.Build(new[] { label with { EnvelopeRadiusMm = double.NaN } }, camera).Count == 0);
 });
+Check("Create failure stays visible through cursor validation and navigation refreshes", () =>
+{
+    var feedback = new RouteCommitFeedback();
+    Assert(feedback.Status("Ready", "") == "Ready");
+    Assert(feedback.Status("Ready", "Cursor too short") == "Cursor too short");
+    feedback.Reject(new InvalidOperationException("Pipe tap creation failed"), "PIPE TAP · main 123");
+    Assert(feedback.Error is not null && feedback.Error.Contains("Pipe tap creation failed"));
+    for (var i = 0; i < 100; i++)
+    {
+        Assert(feedback.Status("Plane changed", "Segment too short") == feedback.Error);
+        Assert(feedback.Status("Hold Space to navigate", "") == feedback.Error);
+    }
+    Assert(feedback.Details!.Contains("PIPE TAP · main 123"));
+});
+Check("Create feedback preserves nested errors and only clears on explicit reset", () =>
+{
+    var feedback = new RouteCommitFeedback();
+    feedback.Reject(new InvalidOperationException("Could not create tee", new ArgumentException("No compatible fitting size")), "MID-PIPE TEE");
+    Assert(feedback.Details!.Contains("Could not create tee") && feedback.Details.Contains("No compatible fitting size"));
+    feedback.Clear();
+    Assert(feedback.Error is null && feedback.Details is null);
+    Assert(feedback.Status("Point accepted", "") == "Point accepted");
+    Assert(feedback.Status("Point accepted", "Cursor invalid") == "Cursor invalid");
+    feedback.Reject(new InvalidOperationException("Second attempt failed"), "Retry");
+    Assert(feedback.Error!.Contains("Second attempt failed") && !feedback.Details!.Contains("Could not create tee"));
+});
+Check("a single accepted perpendicular cyan leg is eligible for tee or tap Create", () =>
+{
+    var draft = new ViewportRouteDraft(new(0, 0, 0), null, 3, branchAxis: new RoutePoint(1, 0, 0));
+    Assert(!draft.CanCommit);
+    draft.Accept(new(0, 1000, 0));
+    Assert(draft.CanCommit && draft.ClickedCount == 2);
+    var feedback = new RouteCommitFeedback();
+    feedback.Reject(new InvalidOperationException("Host fitting failure"), "TEE/TAP");
+    // Failure feedback is not allowed to erase/reposition accepted route points.
+    Assert(draft.CanCommit && draft.Anchor == new RoutePoint(0, 1000, 0));
+    draft.Undo(); feedback.Clear();
+    Assert(!draft.CanCommit && draft.ClickedCount == 1 && feedback.Error is null);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

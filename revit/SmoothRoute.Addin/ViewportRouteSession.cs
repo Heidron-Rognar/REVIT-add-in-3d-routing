@@ -17,6 +17,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly IRouteSource? _source;
     private readonly RouteOptions _options;
     private RouteDestination? _destination;
+    private readonly RouteCommitFeedback _commitFeedback = new();
     private bool _liveDimensions = true, _keepDimensions;
     private readonly double _annotationLevelMm, _annotationRadiusMm;
     private readonly string _annotationSize;
@@ -237,7 +238,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             if (destination.Point.DistanceTo(shown.Point) > 1e-6)
                                 throw new ArgumentException("The highlighted snap point changed. Hover again before using it.");
                             ValidateCandidate(Mm(destination.Point));
-                            _draft.Accept(Mm(destination.Point)); _destination = destination;
+                            _draft.Accept(Mm(destination.Point)); _destination = destination; _commitFeedback.Clear();
                             _message = destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
                         }
                         catch (Exception ex) { _message = "Nearby snap not accepted; draft unchanged. " + ex.Message; }
@@ -257,7 +258,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.Snap: _draft.SetSnap(request.Value); redraw = true; break;
                     case ViewportOperation.Undo:
                         if (_destination is not null) { _destination = null; _message = "Finish snap removed. Continue routing or pick another destination."; }
-                        _draft.Undo(); redraw = true;
+                        _draft.Undo(); _commitFeedback.Clear(); redraw = true;
                         if (_draft.AwaitingAnchor) _message = "Click a new START point on the level + offset XY plane.";
                         break;
                     case ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
@@ -270,7 +271,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                                 request.Operation == ViewportOperation.FinishTakeoff, _source?.SourceId);
                             var point = Mm(destination.Point);
                             ValidateCandidate(point);
-                            _draft.Accept(point); _destination = destination;
+                            _draft.Accept(point); _destination = destination; _commitFeedback.Clear();
                             _message = destination.Label + ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
                         }
                         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
@@ -284,26 +285,38 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             try
                             {
                                 ValidateCandidate(pick);
-                                _draft.Accept(pick);
+                                _draft.Accept(pick); _commitFeedback.Clear();
                                 _message = "Point accepted. Tab changes the plane here; hold Space to navigate. Create commits the clicked route.";
                             }
                             catch (ArgumentException ex) { _message = ex.Message; }
                         }
                         redraw = true; break;
-                    case ViewportOperation.Create when _draft.CanCommit:
-                        // One explicit action commits only accepted points. Ignore queued duplicate Creates.
-                        _requests.Clear();
+                    case ViewportOperation.Create:
+                        // Enter and the button share this path. Never silently consume a Create.
+                        // Discard duplicates; no successful route gets a second confirmation dialog.
+                        _requests.Clear(); _pointer = null; _commitFeedback.Clear();
                         _overlay.HideForApi();
+                        var committed = false;
                         try
                         {
-                            if (RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(), requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions))
-                            { if (_keepDimensions) RouteAnnotationDisplay.SetVisible(true); StopInApi(); return; }
-                            _message = "Creation was not completed. Your draft is still available.";
+                            if (!_draft.CanCommit)
+                                throw new ArgumentException("Click to accept at least one route segment first. The gold cursor leg is not an accepted segment.");
+                            committed = RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(),
+                                requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions);
+                            if (!committed) throw new InvalidOperationException("Revit did not complete the Create action.");
                         }
                         catch (Exception ex)
                         {
-                            _message = "Creation failed; the route transaction was rolled back. Draft retained. " + ex.Message;
+                            // RouteBuilder's transaction is already disposed/rolled back here.
+                            // Cursor validation must not replace this diagnostic on the next tick.
+                            ReportCreateFailure(ex);
                         }
+                        if (committed)
+                        {
+                            if (_keepDimensions) RouteAnnotationDisplay.SetVisible(true);
+                            StopInApi(); return; // cleanup errors are not misreported as transaction failures
+                        }
+                        _requests.Clear(); // ignore any keystrokes generated while the error dialog was open
                         _overlay.ShowDrawing(bounds); redraw = true; break;
                 }
             }
@@ -352,12 +365,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _lastCandidate = cursor; _lastCandidateValid = valid;
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
             _overlay.UpdateHud(_draft.AwaitingAnchor ? "PLACE START POINT · XY plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
-                string.IsNullOrEmpty(cursorMessage) ? _message : cursorMessage,
+                _commitFeedback.Status(_message, cursorMessage),
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +
                 (_destination is not null ? "\n" + _destination.Label : "") +
                 (_options.IsConduit ? FormattableString.Invariant($" · Conduit Ø{_options.DiameterMm:0.##} mm") : _options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
-                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null);
+                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null, _commitFeedback.Error);
             if (redraw)
             {
                 _server.Update(Preview(cursor, valid), Dimensions(cursor, valid));
@@ -372,6 +385,27 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             TaskDialog.Show("SmoothRoute 3D preview", ex.Message + "\n\nThe preview has been removed. No uncommitted draft elements are saved in the project.");
         }
         finally { _executing = false; }
+    }
+
+    private void ReportCreateFailure(Exception exception)
+    {
+        var context = "SmoothRoute 3D Routing — rejected Create\n" +
+            (_source?.Label ?? "Standalone route") + "\n" + (_destination?.Label ?? "No destination snap") +
+            FormattableString.Invariant($"\nCategory: {_options.CategoryName}; type: {_options.TypeId}; level: {_options.LevelId}; system: {_options.SystemTypeId}\nDiameter: {_options.DiameterMm:0.###} mm; W/H: {_options.WidthMm:0.###}/{_options.HeightMm:0.###} mm; keep labels: {_keepDimensions}\nAccepted points: {_draft.ClickedCount}") +
+            "\n" + string.Join("\n", _draft.Points.Select((p, i) => FormattableString.Invariant($"{i}: {p.X:0.###}, {p.Y:0.###}, {p.Z:0.###} mm")));
+        _commitFeedback.Reject(exception, context);
+        _message = _commitFeedback.Error!;
+        Trace.TraceError(_commitFeedback.Details);
+        new TaskDialog("SmoothRoute — route not created")
+        {
+            MainInstruction = "Create did not complete — draft retained",
+            MainContent = exception.Message + "\n\nThe cyan route is still a draft, not a completed connection. " +
+                "Expand the details below for the exact error and route context. " +
+                "After closing this message you can edit/retry, Backspace to undo a point, or Esc to cancel. " +
+                "For a fitting failure, check the loaded junction family, size range and space for the fitting; do not switch Tee/Tap blindly.",
+            ExpandedContent = _commitFeedback.Details,
+            CommonButtons = TaskDialogCommonButtons.Close
+        }.Show();
     }
 
     private double NearbyReachMm => Math.Max(500, 2 * _draft.SnapMm);

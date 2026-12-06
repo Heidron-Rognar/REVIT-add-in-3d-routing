@@ -18,6 +18,8 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly Canvas _input = new() { Background = new SolidColorBrush(Color.FromArgb(2, 0, 0, 0)), Focusable = true, Cursor = Cursors.Cross };
     private readonly TextBlock _plane = new() { FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 10, 0, 10) };
+    private readonly TextBlock _commitError = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Salmon,
+        FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
     private readonly TextBlock _coordinates = new() { TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 11 };
     private readonly TextBlock _nearbyStatus = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.PaleGreen, FontSize = 11 };
     private readonly System.Windows.Shapes.Line _guideLine = new() { StrokeThickness = 2, StrokeDashArray = new DoubleCollection { 4, 4 }, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
@@ -53,6 +55,8 @@ internal sealed class ViewportRouteOverlay : Window
             Child = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
         root.Children.Add(border);
         panel.Children.Add(new TextBlock { Text = extending ? "3D ROUTING · EXISTING SOURCE" : "3D ROUTING · NEW ROUTE", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
+        // At the top of the scrolling panel, not hidden below the controls/cursor HUD.
+        panel.Children.Add(_commitError);
         panel.Children.Add(new TextBlock { Text = "Hold SPACE + middle-drag → PAN. Hold SPACE + SHIFT + middle-drag → ORBIT. SPACE + wheel → ZOOM. Release Space AND mouse buttons → continue routing.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 12, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);
@@ -225,9 +229,11 @@ internal sealed class ViewportRouteOverlay : Window
     }
     public void StopNavigation() => _navigation.Stop();
     public bool CanResumeNavigation => _navigation.CanResume;
-    public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false)
+    public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false, string? commitError = null)
     {
         _plane.Text = heading; _status.Text = status; _coordinates.Text = coordinates;
+        _commitError.Text = commitError ?? "";
+        _commitError.Visibility = commitError is null ? Visibility.Collapsed : Visibility.Visible;
         _updatingPlanes = true;
         try { _planes.SelectedValue = plane; } finally { _updatingPlanes = false; }
         _create.IsEnabled = pointCount >= 2;
