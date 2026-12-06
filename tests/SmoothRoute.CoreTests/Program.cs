@@ -692,7 +692,17 @@ Check("3D labels retain element anchors while strokes face an orbiting camera", 
     var a = AnnotationGeometry.Build(new[] { label }, front);
     var b = AnnotationGeometry.Build(new[] { label }, orbit);
     Assert(a.Count > 6 && b.Count > 6 && a[0].A == label.Start && a[1].A == label.End);
-    Assert(b[0].A == label.Start && b[1].A == label.End && a[0].B != b[0].B);
+    Assert(b[0].A == label.Start && b[1].A == label.End);
+    // These two frames legitimately share a world-Y dimension offset: front uses
+    // screen-up, while the end-on fallback uses screen-right. It is the text's
+    // camera plane, not a necessarily different extension endpoint, that must rotate.
+    Assert(a[0].B == b[0].B);
+    Assert(a[6].A != b[6].A); // first glyph follows the changed camera basis
+    var side = front with { Eye = new(0, 1000, 0), Up = new(0, 0, 1) };
+    var c = AnnotationGeometry.Build(new[] { label }, side);
+    Assert(c.Count > 6 && c[0].A == label.Start && c[1].A == label.End);
+    Assert(c[0].B != a[0].B); // this frame really does rotate the offset into world Z
+    Assert(c.Skip(6).All(l => Math.Abs(l.A.Y - l.B.Y) < 1e-8));
     Assert(a.Skip(6).All(l => Math.Abs(l.A.Z - l.B.Z) < 1e-8));
     Assert(b.Skip(6).All(l => Math.Abs(l.A.X - l.B.X) < 1e-8));
     Assert(a.All(l => l.Ink == PreviewInk.Dimension));
