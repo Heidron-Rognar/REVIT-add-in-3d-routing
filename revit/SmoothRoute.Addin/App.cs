@@ -27,7 +27,7 @@ public sealed class App : IExternalApplication
         viewport.ToolTip = "Preview an extension and working plane directly in an orthographic Revit 3D view.";
         viewport.LongDescription = "Select an open pipe end in a 3D view. Click route points over your model; Tab switches planes. " +
             "DirectContext3D draws the draft and active plane without creating model elements. " +
-            "Hold Space to pan/orbit/zoom, then release Space and mouse buttons to keep routing. Tab cycles axis, diagonal and sloped planes. Create commits clicked points immediately, without an extra review or confirmation. Original commands remain available as fallbacks.";
+            "Hold Space to pan/orbit/zoom, then release Space and mouse buttons to keep routing. Tab cycles XY/XZ/YZ; Tab then Space cycles 45-degree diagonal/sloped planes. Create commits clicked points immediately, without an extra review or confirmation. Original commands remain available as fallbacks.";
         return Result.Succeeded;
     }
 

@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY);
 
@@ -22,6 +22,7 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly ComboBox _planes;
     private readonly NavigationInputLease _navigation;
     private bool _updatingPlanes;
+    private readonly PlaneShortcutPrefix _planePrefix = new();
     private readonly Action<ViewportRequest> _request;
     private bool _allowClose;
     private bool _autoSuspend;
@@ -45,7 +46,7 @@ internal sealed class ViewportRouteOverlay : Window
         panel.Children.Add(new TextBlock { Text = "Hold SPACE → native pan / orbit / zoom. Release Space AND mouse buttons → continue routing.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 12, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);
-        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab cycles all 7 planes through the last point. Enter or Create real pipes commits clicked points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Space: 45° planes (within 1.2 s). Enter or Create real pipes commits clicked points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
         _planes = new ComboBox { ItemsSource = ViewportPlanes.All.Select(plane => new PlaneChoice(plane, ViewportPlanes.Label(plane))).ToArray(),
             DisplayMemberPath = nameof(PlaneChoice.Label), SelectedValuePath = nameof(PlaneChoice.Plane), SelectedValue = ViewportPlane.XY,
             Foreground = Brushes.Black, Margin = new Thickness(0, 4, 0, 6) };
@@ -55,7 +56,8 @@ internal sealed class ViewportRouteOverlay : Window
         };
         panel.Children.Add(_planes);
         var controls = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) }; panel.Children.Add(controls);
-        controls.Children.Add(Button("Cycle plane · Tab", () => Send(new(ViewportOperation.Cycle))));
+        controls.Children.Add(Button("Main plane · Tab", () => Send(new(ViewportOperation.Cycle))));
+        controls.Children.Add(Button("45° plane · Tab + Space", () => Send(new(ViewportOperation.CycleDiagonal))));
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
@@ -89,21 +91,24 @@ internal sealed class ViewportRouteOverlay : Window
         _input.MouseLeave += (_, _) => PointerChanged?.Invoke(null);
         _input.MouseLeftButtonDown += (_, e) =>
         {
-            _input.Focus();
+            _planePrefix.Cancel(); _input.Focus();
             var p = _input.PointToScreen(e.GetPosition(_input)); _request(new(ViewportOperation.Pick, new(p.X, p.Y)));
             e.Handled = true;
         };
-        _input.LostKeyboardFocus += (_, _) => _request(new(ViewportOperation.ClearPrefix));
+        _input.LostKeyboardFocus += (_, _) => ClearPrefixes();
         PreviewKeyDown += (_, e) =>
         {
             if (!_input.IsKeyboardFocusWithin || (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) != 0)
-            { _request(new(ViewportOperation.ClearPrefix)); return; }
+            { ClearPrefixes(); return; }
             if (e.Key == Key.Escape) { e.Handled = true; if (!e.IsRepeat) Send(new(ViewportOperation.Cancel)); return; }
             if (e.Key == Key.Space)
             {
                 e.Handled = true;
                 if (!e.IsRepeat)
                 {
+                    if (_planePrefix.TrySpace(Environment.TickCount64, out var reverse,
+                        Keyboard.IsKeyDown(Key.Tab), Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
+                    { Send(new(ViewportOperation.CycleDiagonal, Reverse: reverse)); return; }
                     try
                     {
                         _navigation.Begin(); HideForApi(); _request(new(ViewportOperation.HoldNavigation));
@@ -119,8 +124,14 @@ internal sealed class ViewportRouteOverlay : Window
             };
             if ((int)e.Key >= (int)Key.A && (int)e.Key <= (int)Key.Z)
                 action = new(ViewportOperation.Letter, Letter: (char)('A' + (int)e.Key - (int)Key.A));
-            if (action is null) { _request(new(ViewportOperation.ClearPrefix)); return; }
-            e.Handled = true; if (!e.IsRepeat) Send(action);
+            if (action is null) { ClearPrefixes(); return; }
+            e.Handled = true;
+            if (!e.IsRepeat)
+            {
+                var now = Environment.TickCount64;
+                if (e.Key == Key.Tab) _planePrefix.Arm(now, action.Reverse);
+                Send(action with { TimeMs = now });
+            }
         };
         Deactivated += (_, _) =>
         {
@@ -136,8 +147,13 @@ internal sealed class ViewportRouteOverlay : Window
         var button = new Button { Content = text, Padding = new Thickness(8, 6, 8, 6), Margin = new Thickness(2, 3, 2, 3), Foreground = Brushes.Black };
         button.Click += (_, _) => click(); return button;
     }
+    private void ClearPrefixes()
+    {
+        _planePrefix.Cancel(); _request(new(ViewportOperation.ClearPrefix));
+    }
     private void Send(ViewportRequest request)
     {
+        if (request.Operation != ViewportOperation.Cycle) _planePrefix.Cancel();
         // Release only our WPF capture surface immediately. Revit/API state changes stay queued.
         _request(request with { TimeMs = request.TimeMs == 0 ? Environment.TickCount64 : request.TimeMs });
         if (request.Operation is not (ViewportOperation.Cancel or ViewportOperation.Create)) _input.Focus();
@@ -154,7 +170,7 @@ internal sealed class ViewportRouteOverlay : Window
     {
         _autoSuspend = false; Place(bounds); Show(); Place(bounds); Activate(); _input.Focus(); _autoSuspend = true;
     }
-    public void HideForApi() { _autoSuspend = false; Hide(); }
+    public void HideForApi() { _planePrefix.Cancel(); _autoSuspend = false; Hide(); }
     // Called by the existing UI timer. Win32 input state only: no Revit document/view access.
     public void PollNavigation()
     {

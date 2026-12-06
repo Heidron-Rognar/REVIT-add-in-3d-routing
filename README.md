@@ -38,7 +38,7 @@ The self-contained `dist/index.html` can also be deployed to a static host. Font
 The experimental **3D Extend** command adds in-view routing for an existing pipe's open end:
 
 1. Open an **orthographic 3D view**, then choose **Add-Ins → SmoothRoute → 3D Extend** and select the source pipe near its open end.
-2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **XY/XZ/YZ, two diagonal vertical planes and two 45° sloped planes** through the last clicked point; a dropdown selects them directly.
+2. Move/click over the real model. DirectContext3D shows a pipe-sized wireframe and the active plane grid. **Tab / Shift+Tab** cycles **only XY/XZ/YZ** through the last clicked point. **Tab then Space** (within 1.2 s) cycles the four **45° diagonal/sloped planes**, not navigation. The dropdown selects any preset directly.
 3. **Hold Space**, then use Revit's middle-drag pan, Shift+middle orbit or wheel zoom. Release **Space and all mouse buttons** to continue placing points automatically. The former Free movement button is removed. A small recovery palette is used only if focus changes or automatic return is unsafe.
 4. **Create real pipes / Enter commits clicked points immediately**, without a separate review, second confirmation or success popup. The unclicked gold segment is excluded. Cancel removes temporary graphics without a transaction; Undo once removes a successfully committed route.
 

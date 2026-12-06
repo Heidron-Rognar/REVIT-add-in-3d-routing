@@ -270,13 +270,19 @@ Check("all viewport plane frames are orthonormal and cycle without altering lega
         Assert(Math.Abs(ViewportGeometry.Dot(f.U, f.V)) < 1e-10);
         Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.U)) < 1e-10);
         Assert(Math.Abs(ViewportGeometry.Dot(f.Normal, f.V)) < 1e-10);
-        Assert(ViewportPlanes.Cycle(ViewportPlanes.Cycle(plane), true) == plane);
+        if (!ViewportPlanes.IsDiagonal(plane)) Assert(ViewportPlanes.Cycle(ViewportPlanes.Cycle(plane), true) == plane);
+        else Assert(ViewportPlanes.CycleDiagonal(ViewportPlanes.CycleDiagonal(plane), true) == plane);
         Assert(!string.IsNullOrWhiteSpace(ViewportPlanes.Label(plane)));
     }
     var current = ViewportPlane.XY;
     var visited = new HashSet<ViewportPlane>();
-    for (var i = 0; i < 7; i++) { visited.Add(current); current = ViewportPlanes.Cycle(current); }
-    Assert(visited.Count == 7 && current == ViewportPlane.XY);
+    for (var i = 0; i < 3; i++) { visited.Add(current); current = ViewportPlanes.Cycle(current); }
+    Assert(visited.Count == 3 && current == ViewportPlane.XY);
+    current = ViewportPlane.VerticalNE; visited.Clear();
+    for (var i = 0; i < 4; i++) { visited.Add(current); current = ViewportPlanes.CycleDiagonal(current); }
+    Assert(visited.Count == 4 && current == ViewportPlane.VerticalNE);
+    Assert(ViewportPlanes.Cycle(ViewportPlane.SlopeX) == ViewportPlane.XY);
+    Assert(ViewportPlanes.Cycle(ViewportPlane.SlopeX, true) == ViewportPlane.YZ);
     Assert(PlaneRouting.Cycle(RoutingPlane.YZ) == RoutingPlane.XY);
     Reject(() => ViewportPlanes.Frame((ViewportPlane)100));
 });
@@ -328,7 +334,7 @@ Check("diagonal plane selection, Tab and compass locks preserve clicked points",
     draft.SelectPlane(ViewportPlane.VerticalNE);
     Assert(draft.Plane == ViewportPlane.VerticalNE && draft.Compass.Direction is null);
     draft.CyclePlane(false, 100);
-    Assert(draft.Plane == ViewportPlane.VerticalSE);
+    Assert(draft.Plane == ViewportPlane.XY);
     Assert(draft.TryLetter('E', 101) && draft.Compass.Direction == CompassDirection.East && draft.Plane == ViewportPlane.XZ);
     draft.CyclePlane(false, 200);
     Assert(draft.TryLetter('E', 201) && draft.Compass.Direction is null && draft.Plane == ViewportPlane.XZ);
@@ -337,7 +343,11 @@ Check("diagonal plane selection, Tab and compass locks preserve clicked points",
     Assert(Math.Abs((rise.X - draft.Anchor.X) - (rise.Z - draft.Anchor.Z)) < 1e-8);
     Assert(draft.Points.SequenceEqual(before));
     draft.CyclePlane(false, 300);
-    Assert(draft.TryLetter('F', 301) && draft.Plane == ViewportPlane.SlopeY);
+    Assert(draft.TryLetter('F', 301) && draft.Plane == ViewportPlane.XY);
+    draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.SlopeY); // remembered diagonal, not reset by Tab's main-plane step
+    draft.CyclePlane(false, 400); draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.VerticalNE && draft.Points.SequenceEqual(before));
 });
 Check("Space navigation resumes only after Space and all drag buttons release", () =>
 {
@@ -364,5 +374,31 @@ Check("Space navigation never resumes over another app/dialog and cancellation d
     Assert(state.Update(false, false, true) == HoldNavigationAction.None);
     state.Begin();
     Assert(state.Update(false, false, true) == HoldNavigationAction.ResumeRouting); // next session/gesture works
+});
+Check("Tab-Space prefix is one-shot, timed, reversible and can be cancelled before navigation", () =>
+{
+    var prefix = new PlaneShortcutPrefix();
+    Assert(!prefix.TrySpace(100, out _)); // plain Space starts navigation
+    prefix.Arm(100, false);
+    Assert(prefix.TrySpace(101, out var reverse) && !reverse); // no navigation
+    Assert(!prefix.TrySpace(102, out _)); // consumed
+    prefix.Arm(200, true);
+    Assert(prefix.TrySpace(200 + CompassShortcuts.PrefixTimeoutMs, out reverse) && reverse);
+    prefix.Arm(200, false);
+    Assert(!prefix.TrySpace(201 + CompassShortcuts.PrefixTimeoutMs, out _));
+    prefix.Arm(300, false); prefix.Cancel();
+    Assert(!prefix.TrySpace(301, out _)); // click, letter, control focus or unrelated key cancelled
+    Assert(prefix.TrySpace(99999, out reverse, tabHeld: true, shiftDown: true) && reverse);
+    Assert(prefix.TrySpace(100000, out reverse, tabHeld: true) && !reverse); // literal held Tab+Space chord
+    prefix.Arm(400, false);
+    Assert(!prefix.TrySpace(399, out _)); // clock rollback cannot arm navigation shortcut
+    var draft = new ViewportRouteDraft(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), 3);
+    draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.VerticalNE);
+    draft.CyclePlane(false, 500); draft.CycleDiagonalPlane(false);
+    Assert(draft.Plane == ViewportPlane.VerticalSE);
+    var backwards = new ViewportRouteDraft(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), 3);
+    backwards.CycleDiagonalPlane(true);
+    Assert(backwards.Plane == ViewportPlane.SlopeY);
 });
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

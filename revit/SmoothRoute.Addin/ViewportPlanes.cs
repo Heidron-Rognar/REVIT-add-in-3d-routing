@@ -15,7 +15,18 @@ public static class ViewportPlanes
     public static ViewportPlane Cycle(ViewportPlane plane, bool reverse = false)
     {
         _ = Frame(plane);
-        return (ViewportPlane)(((int)plane + (reverse ? All.Count - 1 : 1)) % All.Count);
+        if (IsDiagonal(plane)) return reverse ? ViewportPlane.YZ : ViewportPlane.XY;
+        return (ViewportPlane)(((int)plane + (reverse ? 2 : 1)) % 3);
+    }
+    public static bool IsDiagonal(ViewportPlane plane)
+    {
+        _ = Frame(plane);
+        return (int)plane >= (int)ViewportPlane.VerticalNE;
+    }
+    public static ViewportPlane CycleDiagonal(ViewportPlane plane, bool reverse = false)
+    {
+        if (!IsDiagonal(plane)) return reverse ? ViewportPlane.SlopeY : ViewportPlane.VerticalNE;
+        return (ViewportPlane)(3 + ((int)plane - 3 + (reverse ? 3 : 1)) % 4);
     }
     public static string Label(ViewportPlane plane) => plane switch
     {
@@ -52,5 +63,22 @@ public static class ViewportPlanes
         var v = Math.Round(ViewportGeometry.Dot(delta, frame.V) / snap, MidpointRounding.AwayFromZero) * snap;
         if (ortho) { if (Math.Abs(u) >= Math.Abs(v)) v = 0; else u = 0; }
         return ViewportGeometry.Add(anchor, ViewportGeometry.Add(ViewportGeometry.Scale(frame.U, u), ViewportGeometry.Scale(frame.V, v)));
+    }
+}
+
+// Resolved in the UI before releasing the overlay: Tab+Space takes priority over hold-Space
+// navigation even when Revit's ExternalEvent is delayed. Any next action consumes the prefix.
+public sealed class PlaneShortcutPrefix
+{
+    private long? _tabAt;
+    private bool _reverse;
+    public void Arm(long nowMs, bool reverse) { _tabAt = nowMs; _reverse = reverse; }
+    public void Cancel() => _tabAt = null;
+    public bool TrySpace(long nowMs, out bool reverse, bool tabHeld = false, bool shiftDown = false)
+    {
+        reverse = _reverse;
+        var armed = _tabAt; Cancel();
+        if (tabHeld) { reverse = shiftDown; return true; }
+        return armed is { } at && nowMs >= at && nowMs - at <= CompassShortcuts.PrefixTimeoutMs;
     }
 }

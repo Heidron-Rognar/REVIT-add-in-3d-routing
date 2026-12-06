@@ -109,15 +109,21 @@ public sealed class ViewportRouteDraft
     public RoutePoint Anchor => _points[^1];
     public CompassShortcuts Compass { get; } = new();
     private ViewportPlane _plane = ViewportPlane.XY;
+    private ViewportPlane? _lastDiagonal;
     public ViewportPlane Plane => Compass.Direction is null ? _plane : ViewportPlanes.FromAxis(Compass.Plane);
     public void SelectPlane(ViewportPlane plane)
     {
         _ = ViewportPlanes.Frame(plane); Compass.Select(null); _plane = plane;
+        if (ViewportPlanes.IsDiagonal(plane)) _lastDiagonal = plane;
     }
     public void CyclePlane(bool reverse, long timeMs)
     {
         var next = ViewportPlanes.Cycle(Plane, reverse);
         Compass.Cycle(reverse, timeMs); _plane = next;
+    }
+    public void CycleDiagonalPlane(bool reverse)
+    {
+        SelectPlane(ViewportPlanes.CycleDiagonal(_lastDiagonal ?? ViewportPlane.XY, reverse));
     }
     public bool TryLetter(char letter, long timeMs)
     {

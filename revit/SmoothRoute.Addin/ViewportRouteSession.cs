@@ -143,6 +143,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.Cycle:
                         _draft.CyclePlane(request.Reverse, request.TimeMs); redraw = true;
                         _message = "Plane changed through the last point. Tab then N/S/E/W/U/D selects an internal-axis direction lock."; break;
+                    case ViewportOperation.CycleDiagonal:
+                        _draft.CycleDiagonalPlane(request.Reverse); redraw = true;
+                        _message = "45° plane selected. Tab returns to main planes; Space alone holds navigation."; break;
                     case ViewportOperation.Letter:
                         if (_draft.TryLetter(request.Letter, request.TimeMs)) redraw = true;
                         break;
