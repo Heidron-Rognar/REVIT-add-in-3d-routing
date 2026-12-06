@@ -5,10 +5,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# This updater intentionally follows this project's experimental routing branch, not main.
+# Follow the published main branch; the add-in remains experimental.
 # Resolve it to an immutable commit BEFORE downloading/executing any source.
 $repository = 'Heidron-Rognar/REVIT-add-in-3d-routing'
-$branch = 'arena/3976ee1c-revit-add-in-3d-routing'
+$branch = 'main'
 $configPath = Join-Path $env:LOCALAPPDATA 'SmoothRoute\Updater\settings.json'
 $work = $null
 $mutex = $null

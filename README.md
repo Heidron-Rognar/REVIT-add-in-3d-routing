@@ -62,35 +62,35 @@ This uses a nearly transparent WPF input overlay aligned to the native viewport,
 
 **New: existing round/rectangular duct connections.** The unified open-end and tee choices now accept ducts with inherited profile/dimensions and rectangular roll preservation checks. [Scope and mandatory Revit tests](docs/revit-duct-connections.md). Experimental: no native compile/host test was possible here.
 
-## Install on your Revit computer
+## Install on another Revit computer
 
-1. Install **Revit 2026** and the **.NET 8 SDK (x64)**. Visual Studio 2022 with .NET desktop development is optional; PowerShell and the SDK are sufficient for the scripts.
-2. Download/extract this repository, or clone it. If downloading from the website, make sure you select the branch containing the `revit` and `scripts` folders, not an older version on `main`.
-3. Close every Revit session.
-4. Open PowerShell in the repository folder and run:
-
-   ```powershell
-   .\scripts\Install-Revit.ps1
-   ```
-
-   If Windows blocks locally downloaded scripts, review them first and, if you trust them, use a process-only policy (not a permanent machine-wide change):
+1. Install **Windows x64, Revit 2026 and the [.NET 8 SDK (x64)](https://dotnet.microsoft.com/en-us/download/dotnet/8.0)**. The runtime alone is not enough. Reopen PowerShell and check `dotnet --list-sdks` includes **8.0.xxx**.
+2. [Download the latest source ZIP from **main**](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/archive/refs/heads/main.zip). Right-click → **Extract All**. Open the extracted folder containing `scripts`, `revit` and `Update-SmoothRoute.cmd`; do not run from inside the ZIP.
+3. **Close all Revit windows.** In that extracted folder, type `powershell` into File Explorer's address bar and press Enter.
+4. Review the source, then run these commands if you trust it and your IT policy permits:
 
    ```powershell
-   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-   .\scripts\Install-Revit.ps1
+   Set-ExecutionPolicy -Scope Process Bypass
+   .\scripts\Install-Revit.ps1 -RevitInstallDir 'C:\Program Files\Autodesk\Revit 2026'
    ```
 
-   On a managed work computer, follow your IT policy instead of bypassing it.
-5. Start Revit 2026. Allow the unsigned add-in only if you trust its source and build.
-6. Open a **copy** of your project. Look under **Add-Ins → SmoothRoute → Create Route**.
+   **Replace the Revit path if needed.** Use the Revit 2026 folder containing `RevitAPI.dll` and `RevitAPIUI.dll`, not this extracted source folder. A custom-path example is `D:\Games\revit\Revit 2026`.
+5. Wait for successful geometry tests, **0 build errors**, and the **Installed:** / **Assembly:** messages. If a test/build fails, stop and copy the error; **do not bypass it with `-SkipBuild`**.
+6. Start Revit 2026, allow the unsigned add-in only if you trust it, and open a **disposable project copy**. Under **Add-Ins → SmoothRoute**, verify **3D Routing**, **3D Labels**, **System Families** and **Split With Gap** appear.
 
-No administrator access is normally required for this per-user deployment. If Revit is installed elsewhere:
+Installation is per Windows user; use the account that runs Revit. Administrator access is normally unnecessary for the add-in deployment. No Git, Node.js or Visual Studio installation is required. Internet access may be needed to restore .NET framework reference packs. Native builds and in-Revit behavior still need verification; test before relying on this experimental tool for work.
 
-```powershell
-.\scripts\Install-Revit.ps1 -RevitInstallDir 'D:\Autodesk\Revit 2026'
+### Later updates
+
+Close Revit, press **Win+R**, and run:
+
+```text
+%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd
 ```
 
-See [the Revit guide](revit/README.md) for usage, first-run checks, troubleshooting, limitations, and uninstall steps.
+Review the source/commit, type **Y**, wait for **Update installed successfully**, then reopen Revit. New installations follow **main**. An older installed updater may still show the development branch: installing the current main ZIP once replaces that launcher/feed configuration.
+
+See [the Revit guide](revit/README.md) for usage, troubleshooting and uninstall steps, and [updater details](docs/updating.md) for backups and update behavior. There is no precompiled DLL/installer download; the scripts build locally against your installed Revit 2026 API.
 
 ## What is implemented
 
