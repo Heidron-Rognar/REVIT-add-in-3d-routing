@@ -931,6 +931,39 @@ Check("missing or invalid size remains explicitly Not available rather than gues
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
 });
+Check("custom rectangular fitting local W/H swap is accepted only with exchanged physical axes", () =>
+{
+    var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0); var z = new RoutePoint(0, 0, 1);
+    Assert(DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, x, y, 0.001));
+    Assert(DuctGeometry.SameRectangularOpening(600, 500, x, y, 500, 600, y, x, 0.001));
+    Assert(DuctGeometry.SameRectangularOpening(600, 500, x, y, 500, 600, new(0, -1, 0), x, 0.001));
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 500, 600, x, y, 0.001)); // actually rotated opening
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, y, x, 0.001));
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 400, x, y, 0.001)); // reducer
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 500, 600, y, z, 0.001)); // different opening plane
+});
+Check("custom rectangular fitting comparison is independent of global duct roll and connector axis signs", () =>
+{
+    var x = new RoutePoint(0.6, 0, 0.8); var y = new RoutePoint(0, -1, 0);
+    Assert(DuctGeometry.SameRectangularOpening(600, 500, x, y, 500, 600, y, x, 0.001));
+    Assert(DuctGeometry.SameRectangularOpening(500, 600, y, x, 600, 500, x, y, 0.001));
+    Assert(DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, new(-0.6, 0, -0.8), new(0, 1, 0), 0.001));
+    var diagonal = new RoutePoint(Math.Sqrt(0.5), Math.Sqrt(0.5), 0);
+    var perpendicular = new RoutePoint(-Math.Sqrt(0.5), Math.Sqrt(0.5), 0);
+    Assert(!DuctGeometry.SameRectangularOpening(600, 600, new(1, 0, 0), new(0, 1, 0), 600, 600, diagonal, perpendicular, 0.001));
+    Assert(DuctGeometry.SameRectangularOpening(600, 600, new(1, 0, 0), new(0, 1, 0), 600, 600, new(0, 1, 0), new(-1, 0, 0), 0.001));
+});
+Check("custom rectangular fitting comparison rejects invalid dimensions and frame evidence", () =>
+{
+    var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0);
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, x, 600, 500, x, y, 0.001));
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, new(0, 0, 0), y, 0.001));
+    foreach (var invalid in new[] { 0d, -1d, double.NaN, double.PositiveInfinity })
+        Assert(!DuctGeometry.SameRectangularOpening(invalid, 500, x, y, 600, 500, x, y, 0.001));
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, x, y, -1));
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, x, y, double.NaN));
+    Assert(!DuctGeometry.SameRectangularOpening(600, 500, x with { X = double.NaN }, y, 600, 500, x, y, 0.001));
+});
 Check("finite samurai stroke cuts only projected centerline hits within its drawn span", () =>
 {
     var stroke = new BomCutStroke(50, 10, 30);

@@ -286,9 +286,9 @@ internal sealed class RouteDestination
             var pairs = (from p in ports from c in physical where p.IsConnectedTo(c) select (Port: p, Curve: c)).ToList();
             if (pairs.Count != 1) throw new InvalidOperationException("The finish fitting is not physically connected to every required owner.");
             var pair = pairs[0];
-            if (!SameProfile(pair.Port, pair.Curve) || (pair.Port.Shape == ConnectorProfileType.Rectangular && Math.Abs(pair.Port.CoordinateSystem.BasisX.DotProduct(pair.Curve.CoordinateSystem.BasisX)) < 1 - 1e-6))
-                throw new InvalidOperationException("A finish fitting has mismatched dimensions/profile or rectangular roll.");
-            if (Kind != DestinationKind.DuctTakeoff && !MatchesMain(pair.Port))
+            if (!SameProfile(pair.Port, pair.Curve))
+                throw new InvalidOperationException("A finish fitting has mismatched physical openings. Duct/run: " + ConnectorProfiles.Describe(pair.Curve) + ". Fitting: " + ConnectorProfiles.Describe(pair.Port));
+            if (Kind != DestinationKind.DuctTakeoff && !MatchesMain(pair.Curve))
                 throw new InvalidOperationException("A reducing finish fitting was created instead of a same-size join/tee.");
         }
         if (Kind == DestinationKind.DuctTakeoff)
@@ -315,7 +315,7 @@ internal sealed class RouteDestination
                 if (_routeWidths.TryGetValue(segment.Id, out var width) && Math.Abs(end.CoordinateSystem.BasisX.DotProduct(width)) < 1 - 1e-6)
                     throw new InvalidOperationException("A finish fitting changed the rectangular route roll.");
                 foreach (var peer in end.AllRefs.Cast<Connector>().Where(c => c.Owner.Id != segment.Id && c.ConnectorType != ConnectorType.Logical && end.IsConnectedTo(c)))
-                    if (!SameProfile(end, peer)) throw new InvalidOperationException("A route fitting changed the branch profile/dimensions.");
+                    if (!SameProfile(end, peer)) throw new InvalidOperationException("A route fitting changed the physical branch opening. Run: " + ConnectorProfiles.Describe(end) + ". Peer: " + ConnectorProfiles.Describe(peer));
             }
         }
     }
@@ -356,8 +356,9 @@ internal sealed class RouteDestination
         ? Math.Abs(c.Radius * 2 - _diameter) < 1e-6 : Math.Abs(c.Width - _width) < 1e-6 && Math.Abs(c.Height - _height) < 1e-6);
     private static Profile ReadProfile(Connector c) => c.Shape == ConnectorProfileType.Round
         ? new(c.Shape, c.Radius, 0) : new(c.Shape, c.Width, c.Height);
-    private static bool SameProfile(Connector a, Connector b) => a.Domain == b.Domain && a.Shape == b.Shape && (a.Shape == ConnectorProfileType.Round
-        ? Math.Abs(a.Radius - b.Radius) < 1e-6 : Math.Abs(a.Width - b.Width) < 1e-6 && Math.Abs(a.Height - b.Height) < 1e-6);
+    private static bool SameProfile(Connector a, Connector b) => a.Shape == ConnectorProfileType.Rectangular
+        ? ConnectorProfiles.SameOpening(a, b)
+        : a.Domain == b.Domain && a.Shape == b.Shape && a.Shape == ConnectorProfileType.Round && Math.Abs(a.Radius - b.Radius) < 1e-6;
     private static ElementId SystemId(MEPCurve main) => main is Conduit ? ElementId.InvalidElementId : main.get_Parameter(main is Pipe ? BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM : BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
     private static List<Connector> Ends(MEPCurve curve, bool allowTakeoff)
     {

@@ -20,12 +20,22 @@ Existing sources must be editable, unpinned, ungrouped native straight two-end d
 
 The wireframe is a **nominal circular guide**, using the largest rectangular dimension; it is not the actual rectangular envelope, fitting preview or clash/clearance check.
 
+## Custom rectangular elbows and connector frames
+
+The source-first 600 × 500 mm duct workflow was reported rolling back in `DuctConnection.CheckProfile` after Revit returned a fitting. The old check compared a fitting's local W/H labels directly with the source duct and required fitting X to align with duct X. This can reject a physically equivalent custom elbow port reporting 500 × 600 mm with its local X/Y axes exchanged. The screenshot alone does not establish that this is the actual family's convention.
+
+This branch now compares each connected fitting port with the actual duct port in world coordinates. It accepts either matching W/H and corresponding parallel axes, or exchanged W/H and exchanged parallel axes (axis signs may reverse). It does **not** accept exchanged dimensions alone, an opening in another plane, a 45° twist, a reducer or a changed native duct size/roll. Native duct type/system/level, canonical W/H and transported width-axis guards remain strict. Source joins, later route fittings and finish joins/takeoffs use the physical-opening comparison. Round-duct comparisons and pipe/conduit workflows remain size based.
+
+On a mismatch, the full report now includes expected native dimensions and/or both actual ports' owner IDs/names, shapes, domains, W/H in mm and world X/Y axes instead of only a generic profile error. Use those values to distinguish a label/frame convention from a genuine custom-family size/connector problem. This does not modify the custom family or its routing preferences and does not guarantee arbitrary custom content works.
+
+Native compilation and verification with the reported family are still required. In addition to the tests below, test a standard elbow, a custom unequal-W/H elbow with exchanged local axes, a falsely swapped opening, a reducer and vertical/rolled bends; only physically matching openings may commit. The complete route must roll back for every rejected fitting.
+
 ## Mandatory Windows/Revit checks
 
 This workspace cannot run .NET or Revit. C# syntax/static checks and browser tests do **not** prove the native build or duct fitting behavior. Run the installer (which runs the core tests and build), then test in a disposable project copy before replacing production workflows:
 
 1. Round duct: extend each free end straight and in both horizontal/vertical 90° directions. Inspect actual diameter, type, system, level and physical union/elbow connections. Confirm Create real ducts is the action label.
-2. Rectangular **unequal W/H** duct: repeat for horizontal, vertical and rolled source ducts. Inspect width/height and roll at every fitting; add multiple bends/riser segments. A width/height swap or twisted source is a failure, not acceptable fitting adaptation.
+2. Rectangular **unequal W/H** duct: repeat for horizontal, vertical and rolled source ducts. Inspect width/height and roll at every fitting; add multiple bends/riser segments. Native duct W/H swaps or twisted sources are failures. A custom fitting may report exchanged local W/H only when its exchanged world X/Y axes prove the exact same physical opening.
 3. Tee: use round and unequal W/H rectangular mains with **both original outer ends connected**. Branch to both sides and vertically. Confirm three physical tee connections, no reducer, main centreline unchanged, original outer endpoint positions and neighbors intact. Test reversed endpoint directions and rotated/rolled mains.
 4. Inspect each successful route, Undo once and verify the original unsplit duct/outer connections are restored. Save/reopen a successful route to confirm native elements persist.
 5. Before Create: Cancel, Esc and point undo must leave no split/fitting/route. Attempt occupied ends, oval/flex/fabrication/linked ducts, pinned/grouped ducts, taps, near-end picks, nearly end-on view picks, nonperpendicular tee starts and angled duct-end starts; reject safely.

@@ -11,6 +11,25 @@ public static class DuctGeometry
         if (!double.IsFinite(length) || length <= 1e-12) throw new ArgumentException("Duct frame vectors must be finite and nonzero.");
         return ViewportGeometry.Scale(v, 1 / length);
     }
+    // Fitting families may label the same physical opening with W/H swapped
+    // and their local X/Y axes exchanged. Never accept swapped numbers alone,
+    // or rotate/resize a native duct to accommodate an incompatible fitting.
+    public static bool SameRectangularOpening(double widthA, double heightA, RoutePoint xA, RoutePoint yA,
+        double widthB, double heightB, RoutePoint xB, RoutePoint yB, double sizeTolerance)
+    {
+        if (!double.IsFinite(sizeTolerance) || sizeTolerance < 0 ||
+            new[] { widthA, heightA, widthB, heightB }.Any(d => !double.IsFinite(d) || d <= 0)) return false;
+        try
+        {
+            xA = Unit(xA); yA = Unit(yA); xB = Unit(xB); yB = Unit(yB);
+            if (Math.Abs(ViewportGeometry.Dot(xA, yA)) > 1e-6 || Math.Abs(ViewportGeometry.Dot(xB, yB)) > 1e-6) return false;
+            bool Parallel(RoutePoint a, RoutePoint b) => Math.Abs(ViewportGeometry.Dot(a, b)) >= 1 - 1e-6;
+            bool Size(double a, double b) => Math.Abs(a - b) <= sizeTolerance;
+            return (Size(widthA, widthB) && Size(heightA, heightB) && Parallel(xA, xB) && Parallel(yA, yB)) ||
+                (Size(widthA, heightB) && Size(heightA, widthB) && Parallel(xA, yB) && Parallel(yA, xB));
+        }
+        catch (ArgumentException) { return false; }
+    }
     public static StartFittingKind ValidateEndDirection(RoutePoint outward, RoutePoint direction)
     {
         var kind = RouteGeometry.ClassifyStartConnection(outward, direction);

@@ -158,9 +158,7 @@ internal sealed class DuctConnection : IRouteSource
         foreach (var end in Ends(duct))
         foreach (var peer in end.AllRefs.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End && c.Owner.Id != duct.Id && end.IsConnectedTo(c)))
         {
-            CheckProfile(peer);
-            if (_shape == ConnectorProfileType.Rectangular && Math.Abs(end.CoordinateSystem.BasisX.DotProduct(peer.CoordinateSystem.BasisX)) < 1 - 1e-6)
-                throw new InvalidOperationException("A duct route fitting has mismatched rectangular width-axis orientation.");
+            CheckConnectedProfile(end, peer);
         }
     }
 
@@ -240,10 +238,7 @@ internal sealed class DuctConnection : IRouteSource
             var ends = Ends(owner);
             var pairs = (from f in fittingEnds from e in ends where f.IsConnectedTo(e) select (Fitting: f, Duct: e)).ToList();
             if (pairs.Count != 1) throw new InvalidOperationException("The fitting is not physically joined to every expected duct.");
-            CheckProfile(pairs[0].Fitting);
-            if (_shape == ConnectorProfileType.Rectangular &&
-                Math.Abs(pairs[0].Fitting.CoordinateSystem.BasisX.DotProduct(pairs[0].Duct.CoordinateSystem.BasisX)) < 1 - 1e-6)
-                throw new InvalidOperationException("Rectangular fitting and duct connector width axes do not align.");
+            CheckConnectedProfile(pairs[0].Duct, pairs[0].Fitting);
         }
     }
 
@@ -260,7 +255,15 @@ internal sealed class DuctConnection : IRouteSource
             (_shape == ConnectorProfileType.Round
                 ? Math.Abs(connector.Radius * 2 * 304.8 - DiameterMm) > 0.001
                 : Math.Abs(connector.Width * 304.8 - WidthMm) > 0.001 || Math.Abs(connector.Height * 304.8 - HeightMm) > 0.001))
-            throw new InvalidOperationException("Duct profile/dimensions changed or a reducing fitting was created; only matching round/rectangular sizes are supported.");
+            throw new InvalidOperationException(FormattableString.Invariant($"Native duct profile changed. Expected {_shape}, diameter={DiameterMm:0.######} mm, W/H={WidthMm:0.######}/{HeightMm:0.######} mm. Actual: ") + ConnectorProfiles.Describe(connector));
+    }
+    private void CheckConnectedProfile(Connector duct, Connector fitting)
+    {
+        CheckProfile(duct); // canonical inherited W/H on the actual duct stays strict
+        if (!ConnectorProfiles.SameOpening(duct, fitting))
+            throw new InvalidOperationException("Duct/fitting openings differ in size, shape or physical orientation. " +
+                "A W/H swap is accepted only with matching exchanged world axes; no reducer or twisted duct is allowed. " +
+                "Duct: " + ConnectorProfiles.Describe(duct) + ". Fitting: " + ConnectorProfiles.Describe(fitting));
     }
     private void CheckSavedEnd(IReadOnlyList<Connector> ends, EndState saved)
     {
