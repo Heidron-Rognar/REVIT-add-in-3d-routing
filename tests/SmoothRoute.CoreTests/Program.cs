@@ -887,13 +887,50 @@ Check("the bend mode keeps 45, 90 or both and nothing else", () =>
     Assert(only45.Options.All(option => option.Route.Nineties == 0 && option.Route.FortyFives == option.Route.Elbows));
     Assert(only45.Options.All(option => option.Style == SuggestionStyle.Allow45));
     Assert(only45.Options[0].Route.Elbows == 2 && Math.Abs(only45.Options[0].Route.LengthMm - 5828.427) < 1);
-    // A right-angle pair cannot be done with 45° elbows only, and says so by returning nothing.
+    // A right-angle pair is reachable with 45° elbows only: the corner is cut with two 45°
+    // elbows and a short diagonal, so "45° only" changes the geometry instead of doing nothing.
     var tee = new RouteTerminal(new RoutePoint(3000, -4000, 0), new RoutePoint(0, 1, 0));
-    Assert(SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only45).Options.Count == 0);
-    Assert(SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only90).Options.Count > 0);
+    var cut45 = SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only45);
+    Assert(cut45.Options.Count > 0);
+    Assert(cut45.Options.All(option => option.Route.Nineties == 0 && option.Route.FortyFives == option.Route.Elbows));
+    Assert(cut45.Options.All(option => option.Route.Diagonals >= 1));
+    Assert(cut45.Options[0].Route.Elbows == 2 && Math.Abs(cut45.Options[0].Route.LengthMm - 6941.421) < 1);
+    // Cut corner: back off 100 mm, 45° diagonal of 100√2, then 45° back onto the run.
+    var cutPoints = cut45.Options[0].Route.Points;
+    Assert(cutPoints.Count == 4);
+    Assert(Math.Abs(cutPoints[1].X - 2900) < 1e-6 && Math.Abs(cutPoints[1].Y) < 1e-6);
+    Assert(Math.Abs(cutPoints[2].X - 3000) < 1e-6 && Math.Abs(cutPoints[2].Y + 100) < 1e-6);
+    var rightAngles = SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only90);
+    Assert(rightAngles.Options.Count > 0);
+    // Fewer fittings, but genuinely different geometry: 45° only needs two elbows to turn one corner.
+    Assert(rightAngles.Options[0].Route.Elbows == 1 && cut45.Options[0].Route.Elbows == 2);
+    Assert(rightAngles.Options.All(option => option.Route.Nineties == option.Route.Elbows));
     Assert(SuggestionRouting.BendsLabel(SuggestionBends.Only45) == "45° only");
     Assert(SuggestionRouting.BendsLabel(SuggestionBends.Both) != SuggestionRouting.BendsLabel(SuggestionBends.Only90));
 });
+Check("the leads leave room for the fitting the route joins", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    foreach (var option in SuggestionSet.Plan(new[] { start }, new[] { end }, minimumSegmentMm: 200,
+                 startLeadMm: 400, endLeadMm: 400).Options)
+    {
+        var first = RouteGeometry.Distance(option.Route.Points[0], option.Route.Points[1]);
+        var last = RouteGeometry.Distance(option.Route.Points[^2], option.Route.Points[^1]);
+        Assert(first >= 400 - 1e-6 && last >= 400 - 1e-6);
+    }
+    foreach (var option in SuggestionSet.Plan(new[] { start }, new[] { end }, minimumSegmentMm: 200,
+                 bends: SuggestionBends.Only45, startLeadMm: 400, endLeadMm: 400).Options)
+    {
+        var first = RouteGeometry.Distance(option.Route.Points[0], option.Route.Points[1]);
+        var last = RouteGeometry.Distance(option.Route.Points[^2], option.Route.Points[^1]);
+        Assert(first >= 400 - 1e-6 && last >= 400 - 1e-6);
+        Assert(option.Route.Nineties == 0);
+    }
+    // Zero still means "one minimum leg", so the old callers keep their geometry.
+    Assert(SuggestionSet.Plan(new[] { start }, new[] { end }, minimumSegmentMm: 200).Options.Count > 0);
+});
+
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
     var anchor = new RoutePoint(0, 0, 0);

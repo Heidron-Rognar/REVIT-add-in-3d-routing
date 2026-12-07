@@ -53,11 +53,17 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             // run cannot seat an elbow in 100 mm, which is what made Create fail on a tight leg.
             var minimumLeg = SuggestionFitRoom.MinimumLegMm(!source.IsPipe && !source.IsConduit,
                 source.DiameterMm, source.WidthMm, source.HeightMm);
+            // The first bend has to clear the fitting that joins the route to its source (a union
+            // or elbow at an end, a tee at a branch), and the last one has to clear the fitting
+            // that joins the target. One minimum leg is the room a bend needs by itself, so both
+            // leads get two — a bend 200 mm from a fresh tee has nothing left to be built in.
+            var startLead = 2 * minimumLeg;
             var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
-                maxResults: 8, clearance: clearance);
+                maxResults: 8, clearance: clearance, startLeadMm: startLead, endLeadMm: 2 * minimumLeg);
             if (plan.Options.Count == 0)
             {
-                var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg, maxResults: 8);
+                var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
+                    maxResults: 8, startLeadMm: startLead, endLeadMm: 2 * minimumLeg);
                 throw new ArgumentException(unfiltered.Options.Count > 0
                     ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
                     : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");

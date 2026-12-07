@@ -12,7 +12,7 @@ Each proposal is scored on the things you actually care about:
 | **Quickest** | total centreline length; ranking can be *fewest elbows first* or *shortest first* |
 | **Clash avoidance** | every candidate is tested against the pipe/duct/conduit centre-lines around the two picks — **with their insulation thickness added** — and against the bodies of **fittings and mechanical equipment**. A route closer than *(new radius + their radius + 50 mm)*, or one that passes through a fitting/equipment box, is thrown away before ranking. If nothing survives, you are told that instead of being shown the hit |
 | **Room for the fitting** | every leg is at least **two run sizes long** (floor 100 mm) — a Ø300 run gets 600 mm legs — because a socket elbow takes roughly its own diameter out of each side. The sideways leg of a detour scales the same way |
-| **Bends allowed** | panel control: `45° and 90°`, `45° only` or `90° only`. A 45-only route needs every bend to be 45°, so it can honestly return nothing where the run has to turn a right angle |
+| **Bends allowed** | panel control: `45° and 90°`, `45° only` or `90° only`. `45° only` never emits a 90° elbow: a right-angle turn is **cut** with two 45° elbows and a short diagonal, so the geometry really changes (two fittings where one 90° would do). `90° only` never emits a 45° |
 | **Fitting count you want** | the panel's **Fittings the auto route must use** list filters the proposals to routes using exactly that many elbows (0 = straight run). If nothing needs that many, the closest counts are shown and the status line says so instead of silently ignoring you |
 
 ## How to use it
@@ -26,7 +26,7 @@ Each proposal is scored on the things you actually care about:
    - **Fittings the auto route must use** — exactly that many elbows (0 = straight); the closest counts come back when the number is impossible.
    - **Bends the auto route may use** — `45° and 90°`, `45° only` or `90° only`.
    - **First run / Second run: connect at** — `End` or `Middle`, whichever the pick supports. Both first-run connections are built **up front, when Suggest route starts** (so a tap's branch-size dialog appears there, and cancelling it just hides the Middle option). Changing the second run only re-plans; changing the first run swaps to the connection that was already built — nothing is created or prompted at switch time.
-   All of these keep the clash field. If a choice leaves nothing buildable — most often `45° only` on a route that has to turn a right angle — the panel says so in red and keeps the draft you already had, rather than silently showing the old 90° route as if the control did nothing.
+   All of these keep the clash field. If a choice leaves nothing buildable, the panel says so in red **and clears the previous proposal**, so a route that contradicts the settings can never be created by accident.
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
 
 Every change re-plans from the same two picks and keeps the clash field. The HUD prints the
@@ -79,6 +79,8 @@ in the HUD:
 
 - `RouteTerminal(Point, Outward)` — the route leaves `Point` along `Outward` and arrives at the other terminal travelling against its `Outward`. That single rule encodes "connect to the end" vs "branch off the side/top/bottom": an interior branch is just a terminal at the perpendicular foot whose outward is the chosen side.
 - Generates a bounded family of paths: every ordering of the axis moves (3 axes → ≤6), plus, when 45° is allowed, one family per horizontal axis that rides with the elevation change at exactly 45° (with the leftover run placed before or after).
+- `45° only` also tries the same paths with **every right angle cut**: the route backs off `d` along the incoming leg, takes a 45° diagonal of `d√2`, and returns at 45° onto the outgoing leg (with the leads doubled so the cut still leaves a full leg at each connection). Each cut corner costs two 45° elbows, which is the only way to turn with 45s alone.
+- The **leads** are the straight the route must leave before its first bend and keep after its last one. They default to one minimum leg, but the panel asks for two: the fitting that joins the route to its source (a new tee/tap) and to its target also needs straight, which is what made Create fail with a 200 mm first leg next to a fresh tee.
 - Rejects candidates that would be unbuildable: legs shorter than the minimum (default 100 mm, configurable fitting room), a first/last segment that does not leave/arrive along its connector, and **any bend that is not exactly 90° or 45°**. That last rule removes the "V" bends: a 135° fold-back is not a fitting, so it is never offered even though the maths can produce it.
 - Adds a **detour family**: the same moves wrapped in a perpendicular 300 mm out-and-back leg. That is how the route turns around when both connectors face the same way, or when the target sits behind the source — cases that previously produced a sharp V or nothing at all. Detour proposals are labelled `· detour` and rank after the direct ones.
 - Deduplicates geometry, then ranks by elbows-then-length or length-then-elbows.
@@ -118,7 +120,7 @@ tap family for the branch size; the add-in never substitutes a tee or a reducer.
 about the missing junction rule before you draw, and the **First run: connect at** control lets
 you switch that side to `End` and retry without re-picking.
 
-**When Create refuses an elbow**, the message names the route point, the bend angle and the two leg lengths around it, and says whether the leg is too short or the type is missing that angle. If the legs look long enough, the type has no elbow for that angle: switch **Bends** to `90° only` or add the 45° elbow family to the type's routing preferences.
+**When Create refuses an elbow**, the message names the route point, the bend angle and the two leg lengths around it, and says whether the leg is too short or the type is missing that angle. It measures "long enough" with the same fit-room rule the suggestion engine used (two outer sizes), and doubles it for the first bend after a new tee/tap, because that fitting takes straight of its own — the earlier message blamed the elbow family while the real problem was a 200 mm stub beside a fresh tee. If the legs look long enough, the type has no elbow for that angle: switch **Bends** to `90° only` or add the 45° elbow family to the type's routing preferences.
 
 **Known gaps in this first pass:** equipment/family connectors are not suggestion endpoints yet (use `Snap finish · FAMILY CONNECTOR`), rotated/sloped connectors are refused, and the detour offset is a fixed 300 mm.
 
