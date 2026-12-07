@@ -23,6 +23,9 @@ concurrency:
 
 permissions:
   contents: read
+  # Used only by the failure-detail publisher below, so a red run can be read
+  # through the API (hosted job logs are not always reachable).
+  checks: write
 
 jobs:
   core-checks:
@@ -34,7 +37,18 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Run route/branch geometry checks
-        run: dotnet run --configuration Release --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj
+        run: |
+          set -o pipefail
+          dotnet run --configuration Release --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj 2>&1 | tee core-checks.log
+      - name: Publish failure detail
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '```'; tail -n 80 core-checks.log; echo '```'; } > detail.md
+          jq -n --arg sha "${GITHUB_SHA}" --arg title "Core checks output (tail)" --rawfile body detail.md \
+            '{name:"core-check-detail",head_sha:$sha,status:"completed",conclusion:"failure",output:{title:$title,summary:$body}}' > payload.json
+          gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input payload.json > /dev/null
       - name: Summarize
         if: always()
         run: echo "Core checks cover geometry, plane snapping, branch angles, wye pre-flight and BOM state; see docs/testing.md."

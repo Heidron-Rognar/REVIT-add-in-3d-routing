@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, NextSuggestion, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, NextSuggestion, SetFittings, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY, AnnotationTextColor TextColor = AnnotationTextColor.Default);
 
@@ -129,7 +129,22 @@ internal sealed class ViewportRouteOverlay : Window
         _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
         panel.Children.Add(_finish);
         if (!isPipe && !isConduit) panel.Children.Add(_takeoff);
-        if (suggestions) panel.Children.Add(Button("Next suggestion", () => Send(new(ViewportOperation.NextSuggestion))));
+        if (suggestions)
+        {
+            panel.Children.Add(Button("Next suggestion", () => Send(new(ViewportOperation.NextSuggestion))));
+            panel.Children.Add(new TextBlock { Text = "Fittings the auto route must use", Foreground = Brushes.LightCyan,
+                Margin = new Thickness(0, 8, 0, 2) });
+            var fittings = new ComboBox { Width = 130, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
+            fittings.ItemsSource = new[] { "Any number", "0 · straight", "1", "2", "3", "4", "5", "6", "7", "8" };
+            fittings.SelectedIndex = 0;
+            fittings.SelectionChanged += (_, _) =>
+            {
+                if (fittings.SelectedIndex < 0) return;
+                Send(new(ViewportOperation.SetFittings, Value: fittings.SelectedIndex - 1));
+            };
+            panel.Children.Add(fittings);
+            panel.Children.Add(new TextBlock { Text = "Pick a count and the proposals are filtered to routes using exactly that many elbows. If nothing needs that many, the closest counts are shown and the status line says so. Only 45° and 90° bends are ever proposed: a sharper \"V\" bend is not a real fitting.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+        }
         panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference; the first segment may leave at 45° (wye/lateral, needs matching content) or 90°. " : "Duct/conduit branches stay 90°. ") + "Pick a run or use FAMILY CONNECTOR for an exact free equipment/fitting port. Family finishes require a straight outward approach. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         snapRow.Children.Add(new TextBlock { Text = "Snap (mm)  ", VerticalAlignment = VerticalAlignment.Center });

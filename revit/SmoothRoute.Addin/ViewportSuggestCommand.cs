@@ -34,10 +34,7 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             var target = SuggestionPicks.Read(uiDocument, second, takeoff: false);
             var source = MepSourcePicker.PickFrom(uiDocument, first, branch: !start.IsEnd, allow45: true)
                 ?? throw new ArgumentException("The first run could not be used as a route source.");
-            var options = SuggestionSet.Build(start.Terminals, target.Terminals, SuggestionRanking.FewestElbows, maxResults: 8);
-            if (options.Count == 0)
-                throw new ArgumentException("No route fits these two connections with the current minimum leg. Route it manually.");
-            ViewportRouteSession.StartSuggestions(application, source, target, options);
+            ViewportRouteSession.StartSuggestions(application, source, target, start.Terminals, target.Terminals);
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }

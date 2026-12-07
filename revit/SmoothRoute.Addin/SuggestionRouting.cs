@@ -18,25 +18,31 @@ public enum SuggestionRanking { FewestElbows, Shortest }
 // against End.Outward (a new pipe in front of a connector faces back into it).
 public readonly record struct RouteTerminal(RoutePoint Point, RoutePoint Outward);
 
-public sealed record RouteSuggestion(IReadOnlyList<RoutePoint> Points, int Elbows, int Diagonals, double LengthMm)
+public sealed record RouteSuggestion(IReadOnlyList<RoutePoint> Points, int Elbows, int Diagonals, double LengthMm,
+    bool Detour = false)
 {
-    public string Summary => Diagonals == 0
+    public string Summary => (Diagonals == 0
         ? $"{Elbows} × 90° elbow, {LengthMm:0} mm"
-        : $"{Elbows} elbow(s), {Diagonals} at 45°, {LengthMm:0} mm";
+        : $"{Elbows} elbow(s), {Diagonals} at 45°, {LengthMm:0} mm") + (Detour ? " · detour" : "");
 }
 
 public static class SuggestionRouting
 {
     private const double Tol = 1e-6;
+    // cos(45°): the only bend other than 90° that a real pipe/duct elbow can make.
+    private const double DiagonalDot = 0.70710678118654752;
 
     // `style` chooses which elbow families are generated (90° only, or 45° risers too);
     // `ranking` chooses the sort key. `minimumSegmentMm` is the shortest leg a candidate
     // may contain (fitting room); the first and last leads are exactly this long.
     public static IReadOnlyList<RouteSuggestion> Suggest(RouteTerminal start, RouteTerminal end, SuggestionStyle style,
-        SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 3)
+        SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 3,
+        double detourMm = 300)
     {
         if (!double.IsFinite(minimumSegmentMm) || minimumSegmentMm <= 0)
             throw new ArgumentException("Suggestion routing needs a positive minimum segment length.");
+        if (!double.IsFinite(detourMm) || detourMm < 0)
+            throw new ArgumentException("The detour offset must be zero or positive.");
         if (maxResults is < 1 or > 9) throw new ArgumentException("Ask for between 1 and 9 suggestions.");
         if (!Finite(start.Point) || !Finite(end.Point))
             throw new ArgumentException("Suggestion routing needs finite connection points.");
@@ -49,18 +55,31 @@ public static class SuggestionRouting
         var e0 = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, minimumSegmentMm));
         var delta = ViewportGeometry.Subtract(e0, s0);
         var found = new List<RouteSuggestion>();
+        void Consider(IReadOnlyList<RoutePoint> moves, bool detour)
+        {
+            var points = new List<RoutePoint>(moves.Count + 3) { start.Point, s0 };
+            var cursor = s0;
+            foreach (var move in moves) { cursor = ViewportGeometry.Add(cursor, move); points.Add(cursor); }
+            points.Add(end.Point);
+            if (Simplify(points) is not { } simplified) return;
+            if (!Valid(simplified, u0, u1, minimumSegmentMm)) return;
+            found.Add(Measure(simplified, detour));
+        }
         foreach (var moves in MoveFamilies(delta, style))
         {
-            foreach (var order in Permutations(moves))
-            {
-                var points = new List<RoutePoint> { start.Point, s0 };
-                var cursor = s0;
-                foreach (var move in order) { cursor = ViewportGeometry.Add(cursor, move); points.Add(cursor); }
-                points.Add(end.Point);
-                if (Simplify(points) is not { } simplified) continue;
-                if (!Valid(simplified, u0, u1, minimumSegmentMm)) continue;
-                found.Add(Measure(simplified));
-            }
+            foreach (var order in Permutations(moves)) Consider(order, detour: false);
+            // A perpendicular out-and-back leg inserted around the same moves lets the route
+            // turn around when the two connectors face the same way (or the target is behind
+            // the source). It also gives the "exactly N fittings" request something to aim at.
+            if (detourMm <= 0) continue;
+            foreach (var axis in PerpendicularAxes(u0))
+                foreach (var order in Permutations(moves))
+                {
+                    var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, detourMm) };
+                    loop.AddRange(order);
+                    loop.Add(ViewportGeometry.Scale(axis, -detourMm));
+                    Consider(loop, detour: true);
+                }
         }
         var ranked = found
             .GroupBy(candidate => Key(candidate.Points))
@@ -166,12 +185,26 @@ public static class SuggestionRouting
         if (directions.Count == 0) return false;
         if (ViewportGeometry.Dot(directions[0], startOutward) < 1 - 1e-9) return false;
         if (ViewportGeometry.Dot(directions[^1], ViewportGeometry.Scale(endOutward, -1)) < 1 - 1e-9) return false;
+        // Only two fittings exist: 90° and 45°. Anything sharper than 45° (the 135° "V" bend, a
+        // 30° kink or a 180° hairpin) cannot be built and is never offered.
         for (var i = 1; i < directions.Count; i++)
-            if (ViewportGeometry.Dot(directions[i - 1], directions[i]) < -1 + 1e-9) return false;  // 180° reversal
+        {
+            var dot = ViewportGeometry.Dot(directions[i - 1], directions[i]);
+            if (Math.Abs(dot) <= 1e-6) continue;                    // 90° elbow
+            if (Math.Abs(dot - DiagonalDot) <= 1e-6) continue;      // 45° elbow
+            return false;
+        }
         return true;
     }
 
-    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points)
+    // The two axes a route can step sideways on before it turns around.
+    private static IEnumerable<RoutePoint> PerpendicularAxes(RoutePoint outward) => outward.X != 0
+        ? new[] { new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1) }
+        : outward.Y != 0
+            ? new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1) }
+            : new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0) };
+
+    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points, bool detour)
     {
         var length = 0d; var diagonals = 0;
         for (var i = 1; i < points.Count; i++)
@@ -181,7 +214,7 @@ public static class SuggestionRouting
                 ((Math.Abs(direction.X) > 1e-9 ? 1 : 0) + (Math.Abs(direction.Y) > 1e-9 ? 1 : 0) + (Math.Abs(direction.Z) > 1e-9 ? 1 : 0)) > 1)
                 diagonals++;
         }
-        return new RouteSuggestion(points.ToArray(), points.Count - 2, diagonals, length);
+        return new RouteSuggestion(points.ToArray(), points.Count - 2, diagonals, length, detour);
     }
 
     private static RoutePoint? Direction(RoutePoint from, RoutePoint to)
