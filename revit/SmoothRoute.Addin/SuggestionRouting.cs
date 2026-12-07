@@ -74,12 +74,15 @@ public static class SuggestionRouting
             // turn around when the two connectors face the same way (or the target is behind
             // the source). It also gives the "exactly N fittings" request something to aim at.
             if (detourMm <= 0) continue;
+            // The sideways loop is a leg like any other, so it must be long enough for a fitting
+            // on this size too — a 300 mm step is no use on a Ø300 run.
+            var detour = Math.Max(detourMm, minimumSegmentMm);
             foreach (var axis in PerpendicularAxes(u0))
                 foreach (var order in Permutations(moves))
                 {
-                    var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, detourMm) };
+                    var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, detour) };
                     loop.AddRange(order);
-                    loop.Add(ViewportGeometry.Scale(axis, -detourMm));
+                    loop.Add(ViewportGeometry.Scale(axis, -detour));
                     Consider(loop, detour: true);
                 }
         }

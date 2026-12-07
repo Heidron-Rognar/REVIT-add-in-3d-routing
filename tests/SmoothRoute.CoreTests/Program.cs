@@ -858,6 +858,13 @@ Check("a bend needs straight scaled to the run size, not a fixed 100 mm", () =>
         var last = RouteGeometry.Distance(option.Route.Points[^2], option.Route.Points[^1]);
         Assert(first >= 600 - 1e-6 && last >= 600 - 1e-6);
     }
+    // The sideways detour leg scales with the size as well, instead of staying at 300 mm.
+    var sameFacing = new RouteTerminal(new RoutePoint(5000, 0, 0), new RoutePoint(1, 0, 0));
+    var big = SuggestionRouting.Suggest(start, sameFacing, SuggestionStyle.Orthogonal, minimumSegmentMm: 600);
+    Assert(big.Count > 0 && big[0].Elbows == 4 && Math.Abs(big[0].LengthMm - 7400) < 1e-6);
+    foreach (var suggestion in big)
+        for (var i = 1; i < suggestion.Points.Count; i++)
+            Assert(RouteGeometry.Distance(suggestion.Points[i - 1], suggestion.Points[i]) >= 600 - 1e-6);
     // Points closer than one leg are refused (no proposal) instead of an unbuildable route.
     var tooClose = SuggestionSet.Plan(new[] { start },
         new[] { new RouteTerminal(new RoutePoint(400, 0, 0), new RoutePoint(-1, 0, 0)) }, minimumSegmentMm: 600);
