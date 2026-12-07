@@ -299,7 +299,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             var point = Mm(destination.Point);
                             ValidateCandidate(point);
                             _draft.Accept(point); _destination = destination; _commitFeedback.Clear();
-                            _message = destination.Label + ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
+                            _message = (destination.ContentMissing ? "WARNING · " : "") + destination.Label +
+                                ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
                         }
                         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
                         catch (System.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }

@@ -601,6 +601,27 @@ Check("wye content memory is session-scoped and keyed by pipe type id", () =>
     WyeContentMemory.Clear();
     Assert(WyeContentMemory.Learned(42) is null);
 });
+Check("finish pre-flight warns before Create when the destination type has no routing rule", () =>
+{
+    var none = new FittingGroupContent(0, Array.Empty<string>());
+    var two = new FittingGroupContent(2, new[] { "Union - Generic", "Pipe Fittings" });
+    var ok = FinishContentAdvisor.Describe(FinishNeed.EndJoin, two, two, none, strict: true);
+    Assert(ok.Contains("union + elbow") && ok.Contains("still verified"));
+    var missingUnion = FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, two, none, strict: true);
+    Assert(missingUnion.Contains("no union rule") && missingUnion.Contains("will fail"));
+    Assert(FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, two, none, true));
+    Assert(FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, none, none, true));
+    Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, two, two, none, true));
+    // Interior tee/tap needs a junction rule; present rules are reported but still verified.
+    Assert(FinishContentAdvisor.KnownMissing(FinishNeed.InteriorBranch, two, two, none, true));
+    Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.InteriorBranch, two, two, two, true));
+    Assert(FinishContentAdvisor.Describe(FinishNeed.InteriorBranch, two, two, two, true).Contains("junction rule"));
+    // Ducts/conduits make no claim from an empty rule group, and never block.
+    Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, none, none, strict: false).Length == 0);
+    Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, none, none, strict: false));
+    Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, two, two, none, strict: false).Contains("union + elbow"));
+    Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, two, none, strict: false).Contains("likely fail"));
+});
 Check("duct end direction supports straight, 45 and 90-degree turns, not reverse/arbitrary starts", () =>
 {
     var outward = new RoutePoint(1, 0, 0);
