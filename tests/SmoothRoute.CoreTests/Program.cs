@@ -627,8 +627,10 @@ Check("suggestion routing connects facing ends straight and offsets with the few
     var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
     var straightEnd = new RouteTerminal(new RoutePoint(5000, 0, 0), new RoutePoint(-1, 0, 0));
     var straight = SuggestionRouting.Suggest(start, straightEnd, SuggestionStyle.Orthogonal);
-    Assert(straight.Count == 1 && straight[0].Elbows == 0 && straight[0].Diagonals == 0);
+    Assert(straight[0].Elbows == 0 && straight[0].Diagonals == 0);
     Assert(Math.Abs(straight[0].LengthMm - 5000) < 1e-6 && straight[0].Points.Count == 2);
+    // The detour family is offered too, but only as the longer alternatives behind it.
+    Assert(straight.Skip(1).All(suggestion => suggestion.Detour && suggestion.Elbows > 0));
     var offsetEnd = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
     var offset = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Orthogonal);
     Assert(offset.Count > 0 && offset[0].Elbows == 2 && offset[0].Diagonals == 0);
