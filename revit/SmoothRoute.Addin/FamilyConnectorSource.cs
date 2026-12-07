@@ -19,7 +19,7 @@ internal sealed record FamilyConnectorPick(
     XYZ Origin, XYZ Outward, XYZ BasisX, XYZ BasisY,
     ConnectorProfileType Shape, Domain FlowDomain,
     double DiameterMm, double WidthMm, double HeightMm,
-    ElementId? AssignedSystemTypeId)
+    ElementId? AssignedSystemTypeId, string Classification)
 {
     public bool IsPipe => FlowDomain == Domain.DomainPiping;
     public bool IsConduit => FlowDomain == Domain.DomainCableTrayConduit;
@@ -128,7 +128,7 @@ internal sealed class FamilyConnectorSource : IRouteSource
             port.Shape == ConnectorProfileType.Round ? port.Radius * 2 * 304.8 : Math.Max(port.Width, port.Height) * 304.8,
             port.Shape == ConnectorProfileType.Rectangular ? port.Width * 304.8 : 0,
             port.Shape == ConnectorProfileType.Rectangular ? port.Height * 304.8 : 0,
-            assigned);
+            assigned, isConduit ? "" : isPipe ? port.PipeSystemType.ToString() : port.DuctSystemType.ToString());
     }
 
     public void ValidateRouteOptions(Document document, RouteOptions options)

@@ -61,9 +61,20 @@ public sealed class ViewportRouteCommand : IExternalCommand
         if (MepSourcePicker.PickAuto(uiDocument) is not { } auto) return Result.Cancelled;
         if (auto.Family is { } familyPick)
         {
-            var familyWindow = new RouteOptionsWindow(uiDocument.Document, useViewport: true, familyPick: familyPick);
-            _ = new WindowInteropHelper(familyWindow) { Owner = commandData.Application.MainWindowHandle };
-            if (familyWindow.ShowDialog() != true || familyWindow.Options is not { } familyOptions) return Result.Cancelled;
+            // Dialog-free: the connector decides category/system/size, the project
+            // supplies the last-used (or first matching) type and the nearest level.
+            // Only if that cannot be derived (no matching type/system, odd family)
+            // does the explicit properties window appear as a fallback.
+            RouteOptions? familyOptions = null;
+            try { familyOptions = RouteDefaults.ForFamily(uiDocument.Document, familyPick); }
+            catch (ArgumentException) { /* fall back to the properties window below */ }
+            if (familyOptions is null)
+            {
+                var familyWindow = new RouteOptionsWindow(uiDocument.Document, useViewport: true, familyPick: familyPick);
+                _ = new WindowInteropHelper(familyWindow) { Owner = commandData.Application.MainWindowHandle };
+                if (familyWindow.ShowDialog() != true || familyWindow.Options is not { } chosen) return Result.Cancelled;
+                familyOptions = chosen;
+            }
             ViewportRouteSession.Start(commandData.Application, familyPick, familyOptions);
             return Result.Succeeded;
         }

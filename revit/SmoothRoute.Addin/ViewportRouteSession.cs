@@ -109,6 +109,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
+        RouteDefaults.Remember(options); // later dialog-free equipment picks reuse this type/system
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
         var session = new ViewportRouteSession(application, options, start, source);
         Current = session;
