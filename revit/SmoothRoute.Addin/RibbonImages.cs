@@ -11,7 +11,8 @@ internal static class RibbonImages
     // Embedded PNGs ship inside the existing DLL; no installer copy rules, external
     // image paths, network access, Python or SVG runtime are required on the user's PC.
     private static readonly Dictionary<string, BitmapSource> Cache = new();
-    public static void Apply(PushButton button, RibbonIcon icon)
+    // RibbonButton covers PushButton and the SplitButton/PulldownButton family.
+    public static void Apply(RibbonButton button, RibbonIcon icon)
     {
         try
         {

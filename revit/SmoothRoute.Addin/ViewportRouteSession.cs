@@ -63,6 +63,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null);
         if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
         else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + " First segment must be perpendicular (90°). No main edits occur during preview.";
+        else if (source is FamilyConnectorSource) _message = source.CommitDescription + " The first segment is locked to the connector's outward arrow; nothing connects until Create.";
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
@@ -79,6 +80,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
         StartSession(application, options, source.Origin, source);
     }
+
+    public static void Start(UIApplication application, FamilyConnectorPick pick, RouteOptions options) =>
+        Start(application, FamilyConnectorSource.Create(application.ActiveUIDocument.Document, pick, options));
 
     public static void StartNew(UIApplication application, RouteOptions options)
     {

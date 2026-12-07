@@ -21,6 +21,7 @@ internal sealed class RouteOptionsWindow : Window
     private sealed record Choice(ElementId Id, string Name);
     private readonly Document _document;
     private readonly ExistingPipeConnection? _source;
+    private readonly FamilyConnectorPick? _familyPick;
     private readonly bool _useViewport;
     private readonly ComboBox _kind = new();
     private readonly ComboBox _type = new();
@@ -39,11 +40,12 @@ internal sealed class RouteOptionsWindow : Window
 
     public RouteOptions? Options { get; private set; }
 
-    public RouteOptionsWindow(Document document, ExistingPipeConnection? source = null, bool useViewport = false)
+    public RouteOptionsWindow(Document document, ExistingPipeConnection? source = null, bool useViewport = false, FamilyConnectorPick? familyPick = null)
     {
         _document = document;
-        _source = source; _useViewport = useViewport;
-        Title = useViewport ? "SmoothRoute — New 3D Route" : source is null ? "SmoothRoute — Create Route" : "SmoothRoute — Extend Existing Pipe";
+        _source = source; _useViewport = useViewport; _familyPick = familyPick;
+        Title = familyPick is not null ? "SmoothRoute — Start from Family Connector"
+            : useViewport ? "SmoothRoute — New 3D Route" : source is null ? "SmoothRoute — Create Route" : "SmoothRoute — Extend Existing Pipe";
         Width = 540;
         Height = 780;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -52,7 +54,9 @@ internal sealed class RouteOptionsWindow : Window
         Content = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         content.Children.Add(new TextBlock
         {
-            Text = useViewport
+            Text = familyPick is not null
+                ? $"Start the route directly from the free family connector on “{familyPick.FamilyName}”. Category, system and connector size are inherited and locked; the first segment leaves straight along the connector's outward arrow. No fitting, reducer, elbow or family move is added. Choose the segment type and reference level, then click the first route point beyond the connector."
+                : useViewport
                 ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; choose 3D Routing → Connect to an open pipe / duct / conduit end (or Mid-run branch — pipes follow Tee/Tap preference) for an existing connection."
                 : source is null
                 ? "Create a standalone pipe, duct or conduit route. To connect to an existing pipe, use the Extend Pipe ribbon command."
@@ -115,6 +119,28 @@ internal sealed class RouteOptionsWindow : Window
             foreach (var field in new Control[] { _kind, _type, _system, _level, _diameter, _elevation, _width, _height })
                 field.IsEnabled = false;
         }
+        if (familyPick is not null)
+        {
+            // Inherit the outlet's category and exact size; only native type and
+            // reference level stay choosable (the type must match the profile).
+            _kind.SelectedIndex = familyPick.IsPipe ? 0 : familyPick.IsConduit ? 2 : 1;
+            _kind.IsEnabled = false;
+            if (familyPick.AssignedSystemTypeId is { } assigned && ((IEnumerable<Choice>)_system.ItemsSource).Any(x => x.Id == assigned))
+                Select(_system, assigned);
+            _system.IsEnabled = false;
+            _diameter.Text = familyPick.DiameterMm.ToString("R", CultureInfo.InvariantCulture);
+            _width.Text = familyPick.WidthMm.ToString("R", CultureInfo.InvariantCulture);
+            _height.Text = familyPick.HeightMm.ToString("R", CultureInfo.InvariantCulture);
+            void ShowFamilyElevation()
+            {
+                if (_level.SelectedItem is Choice choice && document.GetElement(choice.Id) is Level pickedLevel)
+                    _elevation.Text = ((familyPick.Origin.Z - pickedLevel.ProjectElevation) * 304.8).ToString("R", CultureInfo.InvariantCulture);
+            }
+            ShowFamilyElevation();
+            _level.SelectionChanged += (_, _) => ShowFamilyElevation();
+            foreach (var field in new Control[] { _diameter, _width, _height, _elevation })
+                field.IsEnabled = false;
+        }
     }
 
     private static void Select(ComboBox combo, ElementId id)
@@ -167,6 +193,19 @@ internal sealed class RouteOptionsWindow : Window
             if (_source is not null)
                 Options = Options with { IsPipe = true, TypeId = _source.TypeId, SystemTypeId = _source.SystemTypeId,
                     LevelId = _source.LevelId, ElevationMm = _source.ElevationMm, DiameterMm = _source.DiameterMm };
+            if (_familyPick is { } pick)
+            {
+                if (document.GetElement(type.Id) is DuctType ductType && !pipe && !conduit && ductType.Shape != pick.Shape)
+                    throw new ArgumentException("Choose a duct type with the same profile as the family connector; no transition is inserted.");
+                if (_document.GetElement(level.Id) is not Level familyLevel)
+                    throw new ArgumentException("Select a reference level for the family start.");
+                if (!pick.IsConduit && pick.AssignedSystemTypeId is { } assignedId && Options.SystemTypeId != assignedId)
+                    throw new ArgumentException("This family connector is locked to its assigned system type. If that type is not offered, cancel and repick the start.");
+                Options = Options with { IsPipe = pick.IsPipe, IsConduit = pick.IsConduit,
+                    SystemTypeId = pick.IsConduit ? Options.SystemTypeId : pick.AssignedSystemTypeId ?? Options.SystemTypeId,
+                    ElevationMm = (pick.Origin.Z - familyLevel.ProjectElevation) * 304.8,
+                    DiameterMm = pick.DiameterMm, WidthMm = pick.WidthMm, HeightMm = pick.HeightMm };
+            }
             DialogResult = true;
         }
         catch (ArgumentException ex)

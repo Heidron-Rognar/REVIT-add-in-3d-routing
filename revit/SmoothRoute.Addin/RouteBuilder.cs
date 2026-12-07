@@ -56,9 +56,10 @@ internal static class RouteBuilder
             if (confirmation.Show() != TaskDialogResult.Ok) return false;
         }
 
-        // A family connection is also checked after commit/updaters. Keep a
-        // rollback boundary until that verification passes; still one Undo.
-        using var familySafety = destination?.IsFamilyConnector == true ? new TransactionGroup(document, "SmoothRoute — Route to family connector") : null;
+        // A route that starts from, or finishes on, a family connector is re-verified
+        // after commit/updaters. Keep a rollback boundary until that passes; one Undo.
+        using var familySafety = destination?.IsFamilyConnector == true || source is FamilyConnectorSource
+            ? new TransactionGroup(document, "SmoothRoute — Family connector route") : null;
         if (familySafety is not null && familySafety.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Could not start the family-connection safety group.");
         var failures = new RouteFailures();
@@ -122,14 +123,17 @@ internal static class RouteBuilder
         if (familySafety is not null)
         {
             foreach (var segment in segments) source?.VerifySegment(segment);
-            destination!.VerifySegments(segments);
-            destination.Verify(document, segments[^1], destinationFittingId!);
+            if (destination is not null)
+            {
+                destination.VerifySegments(segments);
+                destination.Verify(document, segments[^1], destinationFittingId!);
+            }
             if (source is not null && sourceFittingId is not null) source.VerifyConnection(document, segments[0], sourceFittingId);
             if (familySafety.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize the verified family route.");
         }
 
         if (showSuccessDialog) TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
-            (source is null ? "" : " Connected to the existing source with one additional fitting.") +
+            (source is null ? "" : source is FamilyConnectorSource ? " Connected directly to the selected family connector." : " Connected to the existing source with one additional fitting.") +
             (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
             "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;

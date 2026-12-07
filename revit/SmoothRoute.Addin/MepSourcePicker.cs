@@ -7,6 +7,11 @@ using Autodesk.Revit.UI.Selection;
 
 namespace SmoothRoute;
 
+// Smart-start result: exactly one of Source/Family is set. A family pick has
+// already resolved its exact free connector (and is waiting for route options);
+// a curve pick is a ready IRouteSource with inherited type/system/size.
+internal sealed record AutoPick(IRouteSource? Source, FamilyConnectorPick? Family);
+
 internal static class MepSourcePicker
 {
     public static IRouteSource? Pick(UIDocument uiDocument, bool branch)
@@ -14,7 +19,27 @@ internal static class MepSourcePicker
         var reference = uiDocument.Selection.PickObject(ObjectType.Element, new StraightSourceFilter(), branch
             ? "Pick an interior branch position on a straight PIPE, DUCT or CONDUIT. Pipe Tee/Tap follows its main type preference. 90° branch; no edits until Create."
             : "Pick a straight PIPE, DUCT or CONDUIT near the OPEN end to extend. No occupied fitting replacement.");
-        return uiDocument.Document.GetElement(reference.ElementId) switch
+        return Pick(uiDocument, reference, branch);
+    }
+
+    // Smart start: one pick, no mode switch. The picked element decides:
+    //   near a free end  -> open-end connection (union/elbow or coupling)
+    //   interior of run  -> 90° branch (tee/tap/coupling rules unchanged)
+    //   equipment family -> start from its exact free connector
+    // Explicit start links remain for deterministic overrides.
+    public static AutoPick? PickAuto(UIDocument uiDocument)
+    {
+        var reference = uiDocument.Selection.PickObject(ObjectType.Element, new AutoSourceFilter(),
+            "Pick near a free PIPE / DUCT / CONDUIT end to extend it, an interior point on a straight run for a 90° branch, or an equipment FAMILY to start from its free connector. Esc cancels.");
+        var element = uiDocument.Document.GetElement(reference.ElementId);
+        if (element is FamilyInstance family && family.MEPModel?.ConnectorManager is not null)
+            return FamilyConnectorSource.Pick(uiDocument, reference) is { } pick ? new AutoPick(null, pick) : null;
+        return Pick(uiDocument, reference, IsInteriorPick(uiDocument, reference)) is { } source
+            ? new AutoPick(source, null) : null;
+    }
+
+    private static IRouteSource? Pick(UIDocument uiDocument, Reference reference, bool branch) =>
+        uiDocument.Document.GetElement(reference.ElementId) switch
         {
             Pipe pipe => !branch ? ExistingPipeConnection.Pick(uiDocument, reference)
                 : PipeJunctionPreference.UsesTap(pipe) ? PipeTapConnection.Pick(uiDocument, reference) : MidPipeConnection.Pick(uiDocument, reference),
@@ -22,11 +47,41 @@ internal static class MepSourcePicker
             Conduit => ConduitConnection.Pick(uiDocument, reference, branch),
             _ => throw new ArgumentException("Choose a native straight pipe, conduit or round/rectangular duct, not a link/fitting/flex/fabrication part.")
         };
+
+    // Same view-plane projection and clearance values the branch pickers use, so
+    // smart start can never call a pick "interior" that the tee would reject.
+    private static bool IsInteriorPick(UIDocument uiDocument, Reference reference)
+    {
+        if (uiDocument.Document.GetElement(reference.ElementId) is not MEPCurve { Location: LocationCurve { Curve: Line line } } curve)
+            return false;
+        var view = uiDocument.ActiveView;
+        var size = SizeMm(curve);
+        var clearance = Math.Max(100, Math.Max(2 * size, uiDocument.Document.Application.ShortCurveTolerance * 304.8 * 1.01));
+        return BranchGeometry.IsInteriorPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(reference.GlobalPoint),
+            V(view.RightDirection), V(view.UpDirection), clearance);
     }
+
+    private static double SizeMm(MEPCurve curve) =>
+        curve.ConnectorManager.Connectors.Cast<Connector>()
+            .Where(c => c.ConnectorType == ConnectorType.End)
+            .Select(c => c.Shape == ConnectorProfileType.Round ? c.Radius * 2 * 304.8 : Math.Max(c.Width, c.Height) * 304.8)
+            .DefaultIfEmpty(0).Max();
+
     private sealed class StraightSourceFilter : ISelectionFilter
     {
         public bool AllowElement(Element element) => (element is Pipe or Duct or Conduit) &&
             element.Location is LocationCurve { Curve: Line };
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
+
+    private sealed class AutoSourceFilter : ISelectionFilter
+    {
+        public bool AllowElement(Element element) =>
+            ((element is Pipe or Duct or Conduit) && element.Location is LocationCurve { Curve: Line }) ||
+            (element is FamilyInstance family && family.MEPModel?.ConnectorManager is not null);
+        public bool AllowReference(Reference reference, XYZ position) => false;
+    }
+
+    private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
+    private static RoutePoint V(XYZ p) => new(p.X, p.Y, p.Z);
 }

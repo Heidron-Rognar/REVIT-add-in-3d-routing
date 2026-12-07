@@ -478,6 +478,23 @@ Check("tee picking rejects endpoints, near-end/short pipes and end-on/invalid pi
     Reject(() => BranchGeometry.ProjectPick(a, b, a with { X = double.NaN }, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 200));
     Reject(() => BranchGeometry.ProjectPick(a, b, a, new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), 0));
 });
+Check("smart start classifies a run pick as interior only away from both ends", () =>
+{
+    var right = new RoutePoint(1, 0, 0); var up = new RoutePoint(0, 1, 0);
+    var start = new RoutePoint(0, 0, 0); var end = new RoutePoint(6000, 0, 0);
+    Assert(BranchGeometry.IsInteriorPick(start, end, new RoutePoint(3000, 0, 0), right, up, 300));
+    Assert(BranchGeometry.IsInteriorPick(start, end, new RoutePoint(5000, 0, 0), right, up, 300));
+    Assert(!BranchGeometry.IsInteriorPick(start, end, new RoutePoint(200, 0, 0), right, up, 300));
+    Assert(!BranchGeometry.IsInteriorPick(start, end, new RoutePoint(5900, 0, 0), right, up, 300));
+    Assert(!BranchGeometry.IsInteriorPick(start, end, new RoutePoint(-50, 0, 0), right, up, 300));
+    Assert(!BranchGeometry.IsInteriorPick(start, end, new RoutePoint(6500, 0, 0), right, up, 300));
+    // A run with no room for an interior split always falls back to the end pick.
+    Assert(!BranchGeometry.IsInteriorPick(start, new RoutePoint(500, 0, 0), new RoutePoint(250, 0, 0), right, up, 300));
+    // A vertical run is edge-on in a plan-style view: refuse rather than guess.
+    Reject(() => BranchGeometry.IsInteriorPick(start, new RoutePoint(0, 0, 6000), new RoutePoint(0, 0, 3000), right, up, 300));
+    Reject(() => BranchGeometry.IsInteriorPick(start, end, new RoutePoint(double.NaN, 0, 0), right, up, 300));
+    Reject(() => BranchGeometry.IsInteriorPick(start, end, new RoutePoint(3000, 0, 0), right, up, 0));
+});
 Check("tee starts require true 90-degree branches, not inline/reverse/wye directions", () =>
 {
     BranchGeometry.ValidatePerpendicular(new RoutePoint(10, 0, 0), new RoutePoint(0, 10, 10));
@@ -1019,6 +1036,31 @@ Check("family connector finish requires a usable straight outward approach", () 
     Reject(() => FamilyConnectorGeometry.ValidateApproach(point, new(1, 0, 0), new(double.NaN, 200, 300), 3));
     Reject(() => FamilyConnectorGeometry.ValidateApproach(point, new(1, 0, 0), new(1100, 200, 300), -1));
     Reject(() => FamilyConnectorGeometry.ValidateApproach(point, new(double.MaxValue, 0, 0), new(1100, 200, 300), 3));
+});
+Check("family connector sizing is exact and rectangular W/H may be exchanged", () =>
+{
+    Assert(FamilyConnectorGeometry.SameRound(100, 100.0005));
+    Assert(!FamilyConnectorGeometry.SameRound(100, 100.002));
+    Assert(!FamilyConnectorGeometry.SameRound(0, 0));
+    Assert(!FamilyConnectorGeometry.SameRound(double.NaN, 100));
+    Assert(FamilyConnectorGeometry.SameRectangle(400, 200, 400, 200));
+    Assert(FamilyConnectorGeometry.SameRectangle(400, 200, 200, 400));
+    Assert(!FamilyConnectorGeometry.SameRectangle(400, 200, 400, 201));
+    Assert(!FamilyConnectorGeometry.SameRectangle(400, 200, 400, 0));
+});
+Check("starting from a family connector departs straight along its outward axis", () =>
+{
+    var point = new RoutePoint(100, 200, 300);
+    FamilyConnectorGeometry.ValidateDeparture(point, new(1, 0, 0), new(1100, 200, 300), 3);
+    FamilyConnectorGeometry.ValidateDeparture(point, new(0, 0, 1), new(100, 200, 900), 3);
+    FamilyConnectorGeometry.ValidateDeparture(point, new(-1, 0, 0), new(-900, 200, 300), 3);
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(1, 0, 0), new(-900, 200, 300), 3));
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(1, 0, 0), new(1100, 1200, 300), 3));
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(1, 0, 0), new(101, 200, 300), 3));
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(1, 0, 0), point, 3));
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(0, 0, 0), new(1100, 200, 300), 3));
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(double.NaN, 0, 0), new(1100, 200, 300), 3));
+    Reject(() => FamilyConnectorGeometry.ValidateDeparture(point, new(1, 0, 0), new(1100, 200, 300), 0));
 });
 Check("family connector ledger permits only the explicit new port link and no geometry/metadata changes", () =>
 {

@@ -10,7 +10,7 @@ The add-in reads the main's preference; it does not rewrite any type/rules. The 
 
 ## Start a branch from the main
 
-1. **3D Routing → Branch along pipe / duct / conduit — 90°**.
+1. **3D Routing ▾ → Branch 90°** (or click the main **3D Routing** button and pick the pipe's interior).
 2. Pick an interior point on a native straight main pipe.
 3. If its Pipe Type prefers **Tap**, a branch diameter dialog opens. Choose a positive diameter **equal to or smaller than the main**. Branch type, piping system type and reference level remain inherited. Cancel exits without a draft or model changes.
 4. Draw the 90° branch from above, below or either side. The HUD says **PIPE TAP · preference: Tap · main not split**.

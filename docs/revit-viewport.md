@@ -18,7 +18,7 @@
 
 ## Latest workflow
 
-**Add-Ins → SmoothRoute → 3D Routing → New route** starts a new standalone pipe or duct directly over an **orthographic Revit 3D view**. **3D Routing** offers **Open end** (union/elbow) or **Branch along pipe / duct / conduit — 90°** (same-size interior branch on a straight pipe or round/rectangular duct). The tee mode splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). Neither opens the original 2D pad.
+**Add-Ins → SmoothRoute → 3D Routing** starts routing over an **orthographic Revit 3D view** with **no dialog**: the next pick is Smart start (free end, interior run for a 90° branch, or equipment connector). The button's arrow offers **New Route** (standalone), **Open End** and **Branch 90°** as explicit overrides. The tee/branch splits only on Create and preserves both outer connections or rolls back; [see its dedicated guide and tests](revit-tee-branch.md). None of these opens the original 2D pad.
 
 - DirectContext3D draws a cyan accepted draft, gold cursor segment, red invalid segment and blue/violet plane grid in the actual model viewport.
 - Left-click the model input area to accept a route point. **Tab / Shift+Tab** cycles only **XY → XZ → YZ** through the **last accepted point**. **Tab then Q**, within 1.2 seconds, restores that pre-Tab plane and toggles a four-diagonal 45° lock within it. **Tab then Space**, within 1.2 seconds, cycles the four 45° diagonal/sloped presets. Shift+Tab then Space reverses that group. The dropdown selects any preset directly.
@@ -32,7 +32,7 @@ See [duct scope, setup and mandatory host tests](revit-duct-connections.md) for 
 
 ## Start a new route without an existing pipe
 
-1. Open an orthographic 3D view at an isometric or Top angle, then choose **3D Routing → New route**. If another viewport draft is active, the 3D Routing command resumes it; cancel it before starting a different route.
+1. Open an orthographic 3D view at an isometric or Top angle, then use **3D Routing ▾ → New Route**. If another viewport draft is active, the 3D Routing command resumes it; cancel it before starting a different route.
 2. Select Pipe or Duct, segment/system type, reference level, dimensions and start elevation offset. This mode hides the old pad/XYZ/horizontal input selector. The route will be standalone, not connected merely because a point is near an existing object.
 3. Continue to the viewport. A horizontal XY grid is seeded at the screen-centre ray's intersection with the selected **level ProjectElevation + offset**, using internal coordinates. This is only a visual guide, not an accepted point or native work plane. An edge-on starting XY plane is rejected before a session starts; orbit to isometric/Top and retry.
 4. Click to choose the actual **start point**. The first pick is projected onto the chosen elevation, not snapped to existing geometry or rounded relative to the screen-centre seed. Until then, there is no draft segment, Create is disabled, and plane changes are disabled. You can still hold Space to navigate.
@@ -148,19 +148,19 @@ Perspective views, plans, sections and templates are not supported. Graphics fol
 
 ## Additional standalone-route smoke tests (not yet executed)
 
-- Verify **3D Routing → New route** opens properties, not an existing-pipe picker or old 2D pad. Cancel there: no preview/server/model elements should remain. No system/type/level must produce a useful settings validation error.
+- Verify **3D Routing ▾ → New Route** opens properties, not an existing-pipe picker or old 2D pad. Cancel there: no preview/server/model elements should remain. No system/type/level must produce a useful settings validation error.
 - Start from a nonzero level + offset without an active native work plane. Before the first click verify a grid/cursor cross only, zero accepted points, disabled Create/plane controls and no phantom seed-to-cursor pipe. Compare the actual clicked start Z to ProjectElevation + offset.
 - Hold Space and Shift+middle-drag to orbit **before** placing the start and after several points. Confirm native Shift arrives unchanged and plain middle-drag still pans. Test Space release before/after mouse release and the suspension/recovery paths.
 - Choose the first point far from the initial screen-centre seed, then route initially west/south/down. No artificial source-direction check should reject it; extent limits should use the clicked start. Plane changes activate only after it is chosen.
 - Undo all standalone points including the start, repick a different start, then create. The old seed/start must never become a committed segment or count toward the 200-point maximum. Regression-test protected connector anchors in 3D Routing.
 - Create standalone pipes, round ducts and rectangular/oval ducts where supported by loaded types/families. Inspect actual dimensions, system, level, start elevation, connectivity between new segments, rollback on unsupported fittings and one-step Undo. Confirm no unintended connection or edit to any existing model element.
-- Click 3D Routing while a draft is active. It must resume the same session without another chooser, overlapping overlays or lost points. Cancel before starting a different source/choice.
+- Click 3D Routing while a draft is active. It must resume the same session without any pick or dialog, overlapping overlays or lost points. Cancel before starting a different source/choice.
 
 ## Unified entry point regression checks (not yet executed)
 
 - Ribbon must show **3D Routing**, not separate 3D Route and 3D Extend buttons. Original **Create Route** and **Extend Pipe** pad commands remain available.
-- With no active draft, the single chooser must offer New route, Connect to an open pipe / duct end, and Branch along pipe / duct / conduit — 90°. Cancel/close must leave no session/preview/model changes.
-- New route must open standalone properties followed by viewport anchor placement, without a pipe picker. Open end must go straight to the existing endpoint picker; tee must go straight to the interior-position picker, without another mode dialog. Verify all three use the same Tab/Space/Create controls.
-- Clicking 3D Routing during any active/suspended draft must resume it without showing the chooser or discarding its source/points. Cancel and invoke it again to choose a different start.
+- With no active draft, clicking the main **3D Routing** button must show **no start dialog at all** — it must go straight to the viewport pick. That single pick must behave as Smart start: a free end becomes an end source, an interior pick on a straight run becomes a 90° branch, and an equipment family opens the connector list (auto-selected only when exactly one free port). The button's arrow must offer New Route, Open End and Branch 90°, and those must skip any mode dialog too. Cancel/Esc at any step must leave no session/preview/model changes.
+- New Route must open standalone properties followed by viewport anchor placement, without a pipe picker or mode dialog. Open End must go straight to the existing endpoint picker; Branch 90° must go straight to the interior-position picker. Verify all three use the same Tab/Space/Create controls.
+- Clicking 3D Routing during any active/suspended draft must resume it without a dialog or discarding its source/points. Cancel and invoke it again to choose a different start.
 - Prior command classes are retained as aliases to the unified flow, and the old ViewportExtend ribbon ID is retained. A shortcut bound to the removed ViewportCreate button may need rebinding to 3D Routing.
 - Repeat successful creation, one-step Undo, tee failure rollback and view/document-change cleanup in each applicable mode. No geometry, joining, navigation or transaction implementation was changed by entry-point unification.
