@@ -47,7 +47,7 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             {
                 var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8);
                 throw new ArgumentException(unfiltered.Options.Count > 0
-                    ? $"Every candidate route hits one of the {clearance.Obstacles.Count} nearby pipe/duct/conduit runs. Choose another end or side, or route it manually."
+                    ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
                     : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
             }
             ViewportRouteSession.StartSuggestions(application, source, target,
