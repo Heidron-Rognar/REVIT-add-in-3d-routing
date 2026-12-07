@@ -25,6 +25,8 @@ Each proposal is scored on the things you actually care about:
 6. Optional controls, all of which re-plan from the same two picks:
    - **Fittings the auto route must use** — exactly that many elbows (0 = straight); the closest counts come back when the number is impossible.
    - **Bends the auto route may use** — `45° and 90°`, `45° only` or `90° only`.
+   - **First run / Second run: connect at** — `End` or `Middle`, whichever the pick supports. Changing the second run only re-plans; changing the first run rebuilds the connection (end ↔ tee/tap) from the same pick, without asking you to pick again.
+   All of these keep the clash field. If a choice leaves nothing buildable — most often `45° only` on a route that has to turn a right angle — the panel says so in red and keeps the draft you already had, rather than silently showing the old 90° route as if the control did nothing.
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
 
 Every change re-plans from the same two picks and keeps the clash field. The HUD prints the
@@ -56,6 +58,7 @@ that Revit accepts the route at Create. So Suggest route now pre-flights the con
 in the HUD:
 
 - `no elbow rule on this duct type · Create will fail on any bend until one is added`
+- `no junction/takeoff rule on this pipe type · a tap cannot be created` — shown when the first run is connected at its **middle** on a pipe type whose Preferred Junction Type is Tap; switch that side to **End**, set the type to Tee, or add tap content
 - `elbow content does not name a 45° family · if a 45° bend fails, set Bends to 90° only`
 
 ### Five-minute host check, once per category
@@ -108,6 +111,12 @@ Note the fourth row: *fewest elbows* and *shortest* genuinely disagree — that 
 3. `SuggestionPicks` turns each pick into terminals: a free end gives the connector origin + `BasisZ`; an interior pick gives the projected centreline point + four perpendicular directions (both sides, up, down). Interior picks reuse the branch clearance guard, so a suggestion never starts where the tee/tap would refuse.
 4. `SuggestionPicks` now returns *both* terminal sets per pick (every free connector, and the four middle directions), and `ViewportSuggestCommand` asks which connection type to use. `SuggestionSet.Plan` ranks up to 8 clash-free proposals across both elbow styles, honouring the requested fitting count when one is set.
 5. `ViewportRouteSession.StartSuggestions` opens the normal draft with the first proposal already validated (`ViewportRouteDraft.Replace`), captures the real destination for that proposal, and the panel's **Next suggestion** cycles the rest. A proposal rejected by validation or destination capture is skipped with its reason. The panel keeps both terminal sets and the clearance field, so changing the fitting count re-plans without another pick and without losing the clash check. **◀ Previous suggestion** cycles backwards (wrapping).
+
+**When Create refuses a tap** (`Pipe tap creation failed …`), the route's first connection is a
+takeoff on the main. That needs the main pipe type's Preferred Junction Type set to Tap *and* a
+tap family for the branch size; the add-in never substitutes a tee or a reducer. The HUD warns
+about the missing junction rule before you draw, and the **First run: connect at** control lets
+you switch that side to `End` and retry without re-picking.
 
 **When Create refuses an elbow**, the message names the route point, the bend angle and the two leg lengths around it, and says whether the leg is too short or the type is missing that angle. If the legs look long enough, the type has no elbow for that angle: switch **Bends** to `90° only` or add the 45° elbow family to the type's routing preferences.
 

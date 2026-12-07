@@ -16,7 +16,7 @@ internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> O
     IReadOnlyList<RouteTerminal> StartEnds, IReadOnlyList<RouteTerminal> StartMiddles,
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
     bool StartIsEnd, bool EndIsEnd, int? Fittings, SuggestionBends Bends, double MinimumSegmentMm, string Note,
-    RouteClearanceField? Clearance);
+    RouteClearanceField? Clearance, Reference? StartReference = null);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -24,12 +24,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly UIApplication _application;
     private readonly Document _document;
     private readonly ElementId _viewId;
-    private readonly IRouteSource? _source;
-    private readonly RouteOptions _options;
+    private IRouteSource? _source;
+    private RouteOptions _options;
     private RouteDestination? _destination;
     private readonly RouteCommitFeedback _commitFeedback = new();
     private bool _liveDimensions = true, _keepDimensions;
-    private readonly double _annotationRadiusMm;
+    private double _annotationRadiusMm;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
@@ -42,6 +42,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private int? _suggestionFittings;
     private SuggestionBends _suggestionBends = SuggestionBends.Both;
     private double _suggestionMinimumMm = 100;
+    private double _draftMinimumMm = 3;
+    private Reference? _suggestionStartReference;
+    private string _suggestionNotice = "";
     private string _suggestionNote = "";
     private string _suggestionContentNote = "";
     private ElementId? _suggestionTargetId;
@@ -55,7 +58,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RoutePoint? _nearbyCursor;
     private string _nearbyError = "";
     private NearbySnapChoice? Highlighted => _nearbyChoices.Count > _nearbyIndex ? _nearbyChoices[_nearbyIndex] : null;
-    private readonly ViewportRouteDraft _draft;
+    private ViewportRouteDraft _draft;
     private readonly RoutePreviewServer _server;
     private readonly ViewportRouteOverlay _overlay;
     private readonly ViewportRecoveryWindow _recoveryWindow;
@@ -88,6 +91,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionFittings = suggestions?.Fittings;
         _suggestionBends = suggestions?.Bends ?? SuggestionBends.Both;
         _suggestionMinimumMm = suggestions?.MinimumSegmentMm ?? 100;
+        _suggestionStartReference = suggestions?.StartReference;
         _suggestionNote = suggestions?.Note ?? "";
         _suggestionContentNote = suggestions is null
             ? ""
@@ -100,6 +104,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         var round = shape == ConnectorProfileType.Round;
         _annotationRadiusMm = round ? options.DiameterMm / 2 : Math.Sqrt(options.WidthMm * options.WidthMm + options.HeightMm * options.HeightMm) / 2;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
+        _draftMinimumMm = minimum;
         _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
             awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null,
             allow45Branch: source?.Allows45Branch == true);
@@ -110,7 +115,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         else if (source is FamilyConnectorSource) _message = source.CommitDescription + " The first segment is locked to the connector's outward arrow; nothing connects until Create.";
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit,
-            suggestions: _suggestions.Count > 0); _overlay.PointerChanged += PointerChanged;
+            suggestions: _suggestions.Count > 0
+                ? new ViewportSuggestionModes(_suggestionStartEnds.Count > 0, _suggestionStartMiddles.Count > 0,
+                    _suggestionEndEnds.Count > 0, _suggestionEndMiddles.Count > 0, _suggestionStartIsEnd, _suggestionEndIsEnd)
+                : null); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
         _ = new WindowInteropHelper(_recoveryWindow) { Owner = application.MainWindowHandle };
@@ -245,12 +253,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     // The panel's fitting count re-plans from the terminals the picks produced, so changing it
     // never asks for another pick. A count nothing can satisfy keeps the current draft.
-    private void ReplanSuggestions(int? fittings, SuggestionBends bends)
+    private void ReplanSuggestions(int? fittings, SuggestionBends bends, bool force = false)
     {
         var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
         var ends = _suggestionEndIsEnd ? _suggestionEndEnds : _suggestionEndMiddles;
         if (starts.Count == 0 || ends.Count == 0) return;
-        if (fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
+        if (!force && fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
             return;   // same request, same draft
         var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, _suggestionMinimumMm,
             maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends);
@@ -259,15 +267,80 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionContentNote = SuggestionContent.Describe(_document, _options.TypeId, _options.CategoryName, bends);
         if (plan.Options.Count == 0)
         {
-            _message = plan.Note.Length > 0
-                ? $"No buildable route here · {plan.Note}. Keeping the current draft."
-                : "No buildable route from these connectors. Keeping the current draft.";
+            _suggestionNotice = bends == SuggestionBends.Only45
+                ? "No route can be built from 45° bends alone here: a right-angle turn needs a 90° elbow, so the draft on screen is unchanged. Set Bends back to 45° + 90°."
+                : plan.Note.Length > 0
+                    ? $"No route matches these settings · {plan.Note}. The draft on screen is unchanged."
+                    : "No clash-free route matches the current connection type, fittings or bends. The draft on screen is unchanged.";
+            _message = _suggestionNotice;
             _dirty = true;
             return;
         }
+        _suggestionNotice = "";
         _suggestions = plan.Options;
         _suggestionNote = plan.Note;
         AdoptSuggestion(1);
+    }
+
+    // Panel: second run End <-> Middle. Only the terminal list and the destination mode change,
+    // so the draft is simply re-planned against the same source.
+    private void SwitchEndMode(bool isEnd)
+    {
+        if (isEnd == _suggestionEndIsEnd) return;
+        var terminals = isEnd ? _suggestionEndEnds : _suggestionEndMiddles;
+        if (terminals.Count == 0)
+        {
+            _suggestionNotice = $"The second run cannot be connected at its {(isEnd ? "end" : "middle")}. The draft is unchanged.";
+            _dirty = true;
+            return;
+        }
+        _suggestionEndIsEnd = isEnd;
+        _suggestionTargetIsEnd = isEnd;
+        ReplanSuggestions(_suggestionFittings, _suggestionBends, force: true);
+    }
+
+    // Panel: first run End <-> Middle. This changes the connection itself, so the source, the
+    // options and the draft are rebuilt from the same pick — never from a second prompt.
+    private void SwitchStartMode(bool isEnd)
+    {
+        if (isEnd == _suggestionStartIsEnd) return;
+        if (_suggestionStartReference is not { } reference) return;
+        var terminals = isEnd ? _suggestionStartEnds : _suggestionStartMiddles;
+        if (terminals.Count == 0)
+        {
+            _suggestionNotice = $"The first run cannot be connected at its {(isEnd ? "end" : "middle")}. The draft is unchanged.";
+            _dirty = true;
+            return;
+        }
+        try
+        {
+            var source = MepSourcePicker.PickFrom(_application.ActiveUIDocument, reference, branch: !isEnd, allow45: true);
+            if (source is null)
+            {
+                _suggestionNotice = "That run could not be used as a source. The draft is unchanged.";
+                _dirty = true;
+                return;
+            }
+            _source = source;
+            _options = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
+                source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
+            _annotationRadiusMm = source.IsPipe || source.IsConduit
+                ? source.DiameterMm / 2
+                : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
+            _draft = new ViewportRouteDraft(Mm(source.Origin),
+                source.DraftOutward is { } outward ? Direction(outward) : null, _draftMinimumMm,
+                awaitingAnchor: false, branchAxis: source.PerpendicularAxis is { } axis ? Direction(axis) : null,
+                allow45Branch: source.Allows45Branch);
+            _destination = null;
+            _suggestionStartIsEnd = isEnd;
+            _suggestionNotice = "";
+            ReplanSuggestions(_suggestionFittings, _suggestionBends, force: true);
+        }
+        catch (Exception ex)
+        {
+            _suggestionNotice = $"Could not switch the first run to its {(isEnd ? "end" : "middle")}: {ex.Message} The draft is unchanged.";
+            _dirty = true;
+        }
     }
 
     private void PointerChanged(ScreenPosition? pointer) { _pointer = pointer; _dirty = true; }
@@ -442,6 +515,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.SetBends when _suggestionStartEnds.Count + _suggestionStartMiddles.Count > 0:
                         ReplanSuggestions(_suggestionFittings, (SuggestionBends)Math.Clamp((int)Math.Round(request.Value), 0, 2));
                         redraw = true; break;
+                    case ViewportOperation.SetStartMode:
+                        SwitchStartMode(request.Value > 0); redraw = true; break;
+                    case ViewportOperation.SetEndMode:
+                        SwitchEndMode(request.Value > 0); redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
                         if (_destination is not null) { _message = "Finish is locked. Create to connect, or Backspace to remove the finish and keep drawing."; break; }
                         if (!Project(screen, out var pick, out var pickError)) _message = pickError;
@@ -534,7 +611,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 (_destination is not null ? "\n" + _destination.Label : "") +
                 (_options.IsConduit ? FormattableString.Invariant($" · Conduit Ø{_options.DiameterMm:0.##} mm") : _options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
-                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null, _commitFeedback.Error);
+                (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null,
+                _commitFeedback.Error ?? (_suggestionNotice.Length > 0 ? _suggestionNotice : null));
             if (redraw)
             {
                 _server.Update(Preview(cursor, valid), Dimensions(cursor, valid));

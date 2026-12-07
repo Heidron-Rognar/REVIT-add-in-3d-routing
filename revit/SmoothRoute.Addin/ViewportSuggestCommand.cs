@@ -55,10 +55,13 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                     ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
                     : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
             }
+            var tapNote = startIsEnd ? "" : SuggestionContent.DescribeTapStart(uiDocument.Document, first.ElementId);
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
                     start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
-                    startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg, plan.Note, clearance));
+                    startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg,
+                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)),
+                    clearance, first));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
