@@ -839,6 +839,40 @@ Check("fitting and equipment bodies are avoided as inflated boxes", () =>
     var insulated = new RouteClearanceField(42.5, new[] { new RouteObstacle(obstacle.Start, obstacle.End, 75 + 300) });
     Assert(bare.IsClear(passing) && !insulated.IsClear(passing));
 });
+Check("a bend needs straight scaled to the run size, not a fixed 100 mm", () =>
+{
+    Assert(SuggestionFitRoom.MinimumLegMm(false, 100, 0, 0) == 200);
+    Assert(SuggestionFitRoom.MinimumLegMm(false, 300, 0, 0) == 600);
+    Assert(SuggestionFitRoom.MinimumLegMm(true, 100, 400, 200) == 800);          // duct: widest side
+    Assert(SuggestionFitRoom.MinimumLegMm(false, 20, 0, 0) == SuggestionFitRoom.FloorMm);
+    Assert(SuggestionFitRoom.MinimumLegMm(false, 0, 0, 0) == SuggestionFitRoom.FloorMm);
+    Assert(SuggestionFitRoom.MinimumLegMm(false, double.NaN, 0, 0) == SuggestionFitRoom.FloorMm);
+    // The legs really do come from that number: a Ø300 run leaves 600 mm, not 100 mm.
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var plan = SuggestionSet.Plan(new[] { start }, new[] { end }, minimumSegmentMm: 600);
+    Assert(plan.Options.Count > 0);
+    foreach (var option in plan.Options)
+    {
+        var first = RouteGeometry.Distance(option.Route.Points[0], option.Route.Points[1]);
+        var last = RouteGeometry.Distance(option.Route.Points[^2], option.Route.Points[^1]);
+        Assert(first >= 600 - 1e-6 && last >= 600 - 1e-6);
+    }
+    // Points closer than one leg are refused (no proposal) instead of an unbuildable route.
+    var tooClose = SuggestionSet.Plan(new[] { start },
+        new[] { new RouteTerminal(new RoutePoint(400, 0, 0), new RoutePoint(-1, 0, 0)) }, minimumSegmentMm: 600);
+    Assert(tooClose.Options.Count == 0);
+});
+Check("90 degrees only drops the 45 degree proposals", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var both = SuggestionSet.Plan(new[] { start }, new[] { end });
+    Assert(both.Options.Any(option => option.Route.Diagonals > 0));
+    var only90 = SuggestionSet.Plan(new[] { start }, new[] { end }, allow45: false);
+    Assert(only90.Options.Count > 0);
+    Assert(only90.Options.All(option => option.Route.Diagonals == 0 && option.Style == SuggestionStyle.Orthogonal));
+});
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
     var anchor = new RoutePoint(0, 0, 0);

@@ -100,9 +100,23 @@ internal static class RouteBuilder
             }
             catch (Exception ex)
             {
-                throw new InvalidOperationException($"Could not place the elbow at route point {i + 2}. " +
-                    "Check the selected type's routing preferences, loaded elbow families, supported angles/sizes, " +
-                    "and that adjacent segments leave enough space for the fitting. " + ex.Message, ex);
+                // Say what Revit was asked to build: the bend angle and the two legs it had to
+                // fit into. "Check your routing preferences" alone never told anyone anything.
+                var before = normalized[i].DistanceTo(normalized[i + 1]) * 304.8;
+                var after = normalized[i + 1].DistanceTo(normalized[i + 2]) * 304.8;
+                var incoming = normalized[i + 1] - normalized[i];
+                var outgoing = normalized[i + 2] - normalized[i + 1];
+                var cosine = incoming.DotProduct(outgoing) / (incoming.GetLength() * outgoing.GetLength());
+                var angle = Math.Acos(Math.Clamp(cosine, -1, 1)) * 180 / Math.PI;
+                var bend = Math.Round(angle / 45, MidpointRounding.AwayFromZero) * 45;
+                var wanted = Math.Max(SuggestionFitRoom.FloorMm, Math.Round(2 * Math.Max(options.DiameterMm, Math.Max(options.WidthMm, options.HeightMm)) / 10) * 10);
+                throw new InvalidOperationException(
+                    $"Could not place the elbow at route point {i + 2}: a {bend:0}° bend with {before:0} mm before it and {after:0} mm after it. " +
+                    $"Revit needs an elbow family that supports that angle, and roughly {wanted:0} mm of straight on each side of it for this size. " +
+                    (Math.Min(before, after) < wanted
+                        ? "This bend is too tight for the fitting — take a suggestion with wider legs, or move the connection further from the corner. "
+                        : "The legs are long enough, so the type most likely has no elbow for that angle — add the matching 45°/90° elbow to the type's routing preferences, or switch the panel's Bends control to 90° only. ") +
+                    ex.Message, ex);
             }
         }
         var destinationFittingId = destination?.Join(document, segments[^1], normalized[^2]);

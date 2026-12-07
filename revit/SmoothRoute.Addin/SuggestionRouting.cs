@@ -48,8 +48,9 @@ public static class SuggestionRouting
             throw new ArgumentException("Suggestion routing needs finite connection points.");
         var u0 = Axis(start.Outward, "start");
         var u1 = Axis(end.Outward, "end");
-        if (RouteGeometry.Distance(start.Point, end.Point) <= minimumSegmentMm)
-            throw new ArgumentException("The two connection points are closer than one minimum segment; draw this route manually.");
+        var separation = RouteGeometry.Distance(start.Point, end.Point);
+        if (separation <= minimumSegmentMm)
+            throw new ArgumentException($"The two connection points are only {separation:0} mm apart and this size needs {minimumSegmentMm:0} mm either side of a bend. Route this pair manually.");
 
         var s0 = ViewportGeometry.Add(start.Point, ViewportGeometry.Scale(u0, minimumSegmentMm));
         var e0 = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, minimumSegmentMm));
