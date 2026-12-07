@@ -1,4 +1,5 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Plumbing;
 
 namespace SmoothRoute;
 
@@ -19,5 +20,23 @@ internal static class SuggestionContent
         return names.Contains("45", StringComparison.Ordinal)
             ? string.Empty
             : "elbow content does not name a 45° family · if a 45° bend fails, set Bends to 90° only";
+    }
+
+    // A middle start on a pipe whose type prefers a Tap needs a junction/takeoff rule. Nothing
+    // can be tapped without one, and the failure only shows up after Create, so say it first.
+    public static string DescribeTapStart(Document document, ElementId runId)
+    {
+        try
+        {
+            if (document.GetElement(runId) is not Pipe main) return string.Empty;
+            if (!PipeJunctionPreference.UsesTap(main)) return string.Empty;
+            return PipeJunctionPreference.ReadJunctionContent(main).HasJunctionRules
+                ? string.Empty
+                : "no junction/takeoff rule on this pipe type · a tap cannot be created; set the type's Preferred Junction Type to Tee, add tap content, or connect to an end instead";
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
     }
 }
