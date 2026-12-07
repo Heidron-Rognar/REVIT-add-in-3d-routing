@@ -19,6 +19,8 @@ internal interface IRouteSource
     double ElevationMm { get; }
     XYZ? DraftOutward { get; }
     XYZ? PerpendicularAxis { get; }
+    // Interior pipe mains may accept a 45° wye as well as a 90° tee first segment.
+    bool Allows45Branch { get; }
     string Label { get; }
     string CommitDescription { get; }
     void Validate(Document document);

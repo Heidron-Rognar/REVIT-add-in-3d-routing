@@ -20,6 +20,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     public void VerifySegment(MEPCurve segment) { }
     public XYZ? DraftOutward => OutwardDirection;
     public XYZ? PerpendicularAxis => null;
+    public bool Allows45Branch => false;
     public string Label => $"Open end of pipe {PipeId}";
     public string CommitDescription => $"Connect to pipe {PipeId} using a union or elbow. The source may be trimmed.";
     public void Validate(Document document) => ResolveFreeEnd(document);

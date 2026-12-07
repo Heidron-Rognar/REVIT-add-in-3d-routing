@@ -32,6 +32,7 @@ internal sealed class DuctConnection : IRouteSource
     public double ElevationMm { get; }
     public XYZ? DraftOutward => _outward;
     public XYZ? PerpendicularAxis => IsBranch ? _axis : null;
+    public bool Allows45Branch => false;
     public string Label => (IsBranch ? "MID-DUCT TEE" : "OPEN DUCT END") + $" · duct {SourceId} · " +
         (_shape == ConnectorProfileType.Round ? $"Ø{DiameterMm:0.##} mm" : $"{WidthMm:0.##} × {HeightMm:0.##} mm");
     public string CommitDescription => IsBranch

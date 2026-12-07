@@ -520,6 +520,55 @@ Check("tee draft validates first direction atomically but permits later route tu
     Reject(() => draft.Accept(anchor with { X = 7000 }));
     Reject(() => new ViewportRouteDraft(anchor, null, 3, awaitingAnchor: true, branchAxis: new RoutePoint(1, 0, 0)));
 });
+Check("pipe branches allow exact 45-degree wyes and 90-degree tees, nothing in between", () =>
+{
+    var axis = new RoutePoint(0, 0, 1);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 0), false) == 90);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(0, -3, 0), true) == 90);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 1), true) == 45);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(-1, 0, 1), true) == 45);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, -1), true) == 45);
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 1), false));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 0.5), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(0, 0, 1), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(0, 0, 0), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(double.NaN, 0, 1), true));
+});
+Check("branch snaps the picked point onto the exact 45/90 ray that will be created", () =>
+{
+    var axis = new RoutePoint(0, 0, 1); var anchor = new RoutePoint(0, 0, 0);
+    var wye = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(2600, 0, 3000), true);
+    Assert(Math.Abs(wye.X - 3000) < 1e-6 && Math.Abs(wye.Z - 3000) < 1e-6 && wye.Y == 0);
+    var tee = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(3000, 0, 600), true);
+    Assert(Math.Abs(tee.X - 3000) < 1e-6 && tee.Z == 0);
+    var mirrored = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(-3000, 0, -3000), true);
+    Assert(Math.Abs(mirrored.X + 3000) < 1e-6 && Math.Abs(mirrored.Z + 3000) < 1e-6);
+    var forced90 = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(2600, 0, 3000), false);
+    Assert(Math.Abs(forced90.X - 2600) < 1e-6 && forced90.Z == 0);
+    Assert(BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(0, 0, 3000), true) == new RoutePoint(0, 0, 3000));
+    Reject(() => BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(double.NaN, 0, 3000), true));
+    Reject(() => BranchGeometry.SnapBranchPoint(anchor, anchor, new RoutePoint(1, 0, 0), true));
+});
+Check("pipe branch draft previews and accepts a 45-degree wye first segment", () =>
+{
+    var anchor = new RoutePoint(0, 0, 0); var axis = new RoutePoint(0, 0, 1);
+    var draft = new ViewportRouteDraft(anchor, null, 3, branchAxis: axis, allow45Branch: true);
+    draft.SelectPlane(ViewportPlane.XZ); draft.Toggle45();
+    var wye = draft.Constrain(new RoutePoint(2600, 0, 2900));
+    Assert(Math.Abs(Math.Abs(wye.X) - Math.Abs(wye.Z)) < 1e-6);
+    draft.Accept(wye);
+    Assert(draft.CanCommit && draft.ClickedCount == 2);
+    // A source without 45° support (duct/conduit/tap) still refuses that geometry; its
+    // preview instead snaps to the 90° ray, which stays valid.
+    var strict = new ViewportRouteDraft(anchor, null, 3, branchAxis: axis);
+    strict.SelectPlane(ViewportPlane.XZ); strict.Toggle45();
+    Reject(() => strict.Accept(new RoutePoint(2750, 0, 2750)));
+    var teePoint = strict.Constrain(new RoutePoint(2600, 0, 2900));
+    Assert(teePoint.Z == 0 && Math.Abs(teePoint.X - 2750) < 1e-6);
+    strict.Accept(teePoint);
+    Assert(strict.CanCommit);
+});
 Check("duct end direction supports straight, 45 and 90-degree turns, not reverse/arbitrary starts", () =>
 {
     var outward = new RoutePoint(1, 0, 0);

@@ -33,6 +33,7 @@ internal sealed class PipeTapConnection : IRouteSource
     public double ElevationMm { get; }
     public XYZ? DraftOutward => null;
     public XYZ? PerpendicularAxis => _axis;
+    public bool Allows45Branch => false;
     public string Label => $"PIPE TAP · pipe {SourceId} · preference: Tap · branch Ø{DiameterMm:0.##} mm · main not split";
     public string CommitDescription => "Create a physical pipe tap/takeoff using the main Pipe Type's Tap preference. Preserve the unsplit main and existing connections. No fallback tee, reducer or main resizing.";
 
