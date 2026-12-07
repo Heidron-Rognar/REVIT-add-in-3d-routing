@@ -195,7 +195,7 @@ internal sealed class RouteOptionsWindow : Window
                     LevelId = _source.LevelId, ElevationMm = _source.ElevationMm, DiameterMm = _source.DiameterMm };
             if (_familyPick is { } pick)
             {
-                if (document.GetElement(type.Id) is DuctType ductType && !pipe && !conduit && ductType.Shape != pick.Shape)
+                if (_document.GetElement(type.Id) is DuctType ductType && !pipe && !conduit && ductType.Shape != pick.Shape)
                     throw new ArgumentException("Choose a duct type with the same profile as the family connector; no transition is inserted.");
                 if (_document.GetElement(level.Id) is not Level familyLevel)
                     throw new ArgumentException("Select a reference level for the family start.");

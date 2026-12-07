@@ -49,6 +49,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install --disable-pip-version-check tree_sitter tree_sitter_c_sharp
       - run: python scripts/check-csharp-syntax.py
+      - run: python scripts/check-revit-usings.py
 
   browser-lab:
     name: Browser lab
