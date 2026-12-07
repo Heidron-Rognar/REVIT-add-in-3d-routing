@@ -24,17 +24,52 @@ public sealed class App : IExternalApplication
             "Use the focused Tab routing pad to cycle XY/XZ/YZ planes, or Tab then N/S/E/W/U/D to lock an internal-axis direction (not Revit model-view Tab). " +
             "Inherits the source type, system and diameter. Uses a union for a straight extension or an elbow for a turn. " +
             "No mid-pipe tees, linked pipes, or connections to a second existing pipe.";
-        // Retain the existing command ID for open-end users' shortcut/custom ribbon bindings.
-        // The separate 3D Route button is replaced by this single entry point.
-        var viewport = (PushButton)panel.AddItem(new PushButtonData(
-            "SmoothRoute.ViewportExtend", "3D\nRouting", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
-        RibbonImages.Apply(viewport, RibbonIcon.Routing3D);
-        viewport.ToolTip = "Start a new route, connect an open pipe/duct/conduit end, or branch along a main in one 3D workflow.";
-        viewport.LongDescription = "Choose New route, Open pipe/duct/conduit end or Mid-run 90-degree branch, then use the same in-view preview and controls. " +
+        // Main 3D Routing button = smart start with NO dialog: the next click in
+        // the viewport decides end / branch / equipment. The split drop-down keeps
+        // New route and the explicit end and branch overrides. The smart button
+        // keeps the old command ID so existing shortcuts still work.
+        var routingDescription = "Smart start needs no dialog: the next viewport pick decides the source. A free pipe/duct/conduit end connects by union/elbow or coupling; an interior pick on a straight run makes a 90-degree branch (pipe Tee/Tap preference); an equipment family starts at its exact free connector with inherited category/system/size. " +
             "Use Snap finish · FAMILY CONNECTOR for a direct finish on an exact free matching family port. Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Q toggles a 45-degree lock in the same plane; Tab+Space cycles 45-degree planes. " +
-            "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. " +
-            "Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
+            "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
             "Pipe branches use the main Pipe Type’s Tee/Tap preference (tap = no main split); source taps can choose a smaller branch diameter. Round/rectangular ducts inherit profile/dimensions; conduits inherit type/level/diameter without a system type. Conduit tees are experimental and may be rejected by Revit/content. Nearby connection guides show dashed lines, target IDs and true 3D gaps; use the highlighted snap explicitly, or use native Snap finish to existing, to finish on a second run without restarting; true duct takeoffs have a separate action. No reducers, oval-duct connections or automatic proximity-based connection.";
+        try
+        {
+            var routing = (SplitButton)panel.AddItem(new SplitButtonData("SmoothRoute.ViewportRouting", "3D\nRouting"));
+            var smart = routing.AddPushButton(new PushButtonData(
+                "SmoothRoute.ViewportExtend", "3D\nRouting", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
+            RibbonImages.Apply(smart, RibbonIcon.Routing3D);
+            smart.ToolTip = "3D Routing — no dialog: pick a pipe/duct/conduit end, a branch position, or an equipment connector.";
+            smart.LongDescription = routingDescription;
+            var newRoute = routing.AddPushButton(new PushButtonData(
+                "SmoothRoute.ViewportNewRoute", "New\nRoute", typeof(App).Assembly.Location, typeof(ViewportNewRouteCommand).FullName!));
+            newRoute.ToolTip = "Start a standalone pipe, duct or conduit route. Choose type/system/level/size, then click the start point.";
+            newRoute.LongDescription = "Standalone viewport route with no existing connection. Opens the route properties window once; smart start (the main 3D Routing button) needs no dialog.";
+            var openEnd = routing.AddPushButton(new PushButtonData(
+                "SmoothRoute.ViewportOpenEnd", "Open\nEnd", typeof(App).Assembly.Location, typeof(ViewportOpenEndCommand).FullName!));
+            openEnd.ToolTip = "Force open-end mode: pick a straight run near the free end to extend.";
+            openEnd.LongDescription = "Explicit open-end override for when automatic detection should not decide. Connects with a union/elbow (pipe/duct) or coupling (conduit). No occupied fitting replacement.";
+            var branch = routing.AddPushButton(new PushButtonData(
+                "SmoothRoute.ViewportBranch", "Branch\n90°", typeof(App).Assembly.Location, typeof(ViewportBranchCommand).FullName!));
+            branch.ToolTip = "Force interior branch mode: pick an interior point on a straight run for a 90° branch.";
+            branch.LongDescription = "Explicit 90-degree branch override. Pipes follow the main Pipe Type’s Tee/Tap preference; ducts/conduits use a tee. Preserves existing connections or rolls back.";
+            RibbonImages.Apply(routing, RibbonIcon.Routing3D);
+            routing.ToolTip = "3D Routing — click for dialog-free smart start; use the arrow for New route, Open end or Branch 90°.";
+            routing.LongDescription = routingDescription;
+        }
+        catch (Exception ex)
+        {
+            // A split button must never block the add-in: fall back to the plain smart-start button.
+            System.Diagnostics.Trace.TraceError("SmoothRoute split routing button: " + ex);
+            try
+            {
+                var fallback = (PushButton)panel.AddItem(new PushButtonData(
+                    "SmoothRoute.ViewportSmartStart", "3D\nRouting", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
+                RibbonImages.Apply(fallback, RibbonIcon.Routing3D);
+                fallback.ToolTip = "3D Routing — no dialog: pick a pipe/duct/conduit end, a branch position, or an equipment connector.";
+                fallback.LongDescription = routingDescription;
+            }
+            catch (Exception fallbackError) { System.Diagnostics.Trace.TraceError("SmoothRoute fallback routing button: " + fallbackError); }
+        }
         var labels = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.3DLabels", "3D\nLabels", typeof(App).Assembly.Location, typeof(RouteAnnotationCommand).FullName!));
         RibbonImages.Apply(labels, RibbonIcon.Labels);
