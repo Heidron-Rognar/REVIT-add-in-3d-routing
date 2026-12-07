@@ -8,17 +8,18 @@ Each proposal is scored on the things you actually care about:
 | --- | --- |
 | **Number of elbows** | counted after merging collinear segments; every bend is one fitting |
 | **Elbow type** | `90° elbows only` vs `45° risers allowed` — the 45° variant changes elevation diagonally instead of up-then-across |
-| **Where it connects** | both terminals carry a direction: an **open end** (leave/approach along the connector) or an **interior branch** (leave the main on its left/right/top/bottom perpendicular). Those are the "sides vs top vs bottom" choices |
+| **Where it connects** | you choose it per side: **END** (the free connector) or **MIDDLE** (branch off the run). So end → end, end → middle, middle → end and middle → middle are all available. Each terminal carries a direction, and a middle connection carries four (both sides, up, down) so the engine can try each |
 | **Quickest** | total centreline length; ranking can be *fewest elbows first* or *shortest first* |
+| **Clash avoidance** | every candidate is tested against the existing pipe/duct/conduit centre-lines around the two picks; a route that comes closer than *(new radius + their radius + 50 mm)* is thrown away before ranking. If nothing survives, you are told that instead of being shown the hit |
 | **Fitting count you want** | the panel's **Fittings the auto route must use** list filters the proposals to routes using exactly that many elbows (0 = straight run). If nothing needs that many, the closest counts are shown and the status line says so instead of silently ignoring you |
 
 ## How to use it
 
 1. Update to a build that contains this feature, open an **orthographic 3D view**, and close any active draft.
 2. **Add-Ins → SmoothRoute → 3D Routing ▾ → Suggest route**.
-3. Pick the **first run**: near a free end to connect it, or inside it to branch off it.
-4. Pick the **second run** the same way. Both may be interior branches.
-5. The draft opens pre-filled with the best proposal. The HUD shows `Suggestion 1/N · …`; press **Next suggestion** in the panel to cycle. A proposal that cannot be adopted is skipped with its reason.
+3. Pick the **first run**, then the **second run** (a click near a free end, or inside the run).
+4. If both runs offer more than one option, a dialog asks **how to connect**: `END → END`, `END → MIDDLE`, `MIDDLE → END`, `MIDDLE → MIDDLE`. Only the combinations the two picks support are listed; when there is only one, the dialog is skipped. Every route is clash-checked against the nearby runs before it is offered.
+5. The draft opens pre-filled with the best proposal. The HUD shows `Suggestion 1/N · …`; **◀ Previous suggestion** and **Next suggestion ▶** cycle both ways, and a proposal that cannot be adopted is skipped with its reason.
 6. Optional: choose a number in **Fittings the auto route must use**. The proposals are re-planned from the same two picks (no re-picking) and filtered to routes with exactly that many elbows; if the count is impossible the nearest counts come back and the HUD says "no route needs exactly N fitting(s) · closest counts shown".
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
 
@@ -50,6 +51,8 @@ Real output from the checks (start at origin leaving +X):
 
 Note the fourth row: *fewest elbows* and *shortest* genuinely disagree — that is the trade-off the two ranking modes expose. The detour rows are the repair for the old sharp-V proposals: today those pairs get a buildable 4-elbow route (or an honest "cannot be joined" message) instead of a bend no fitting can make.
 
+- `RouteClearanceField` holds the nearby runs as centre-line segments with a radius, and rejects any candidate segment that comes within `route radius + obstacle radius + clearance` (default 50 mm) of one. Segment-to-segment distance is the standard clamped solution, so this is testable without Revit. The Revit side (`SuggestionObstacles.Collect`) only reads `Pipe`/`Duct`/`Conduit` centrelines whose bounding box is within 5 m of the picks, skipping the two runs being connected.
+
 **Also done (still Revit-free):** `SuggestionSet.Build` combines every start terminal with every end terminal, generates both elbow styles, drops duplicate geometry, skips pairs that cannot be connected at all, and returns one ranked list — i.e. the exact list the viewport will cycle through. `ViewportRouteDraft.Replace` adopts a chosen route atomically: the anchor is kept, every point is re-validated as if clicked, and a rejected route leaves the previous draft untouched.
 
 **Chosen UX (from the project owner):** *any* pair may be proposed — including a mid-pipe branch on either or both ends — and the viewport **cycles one suggestion at a time** (like the existing nearby-target chooser) instead of drawing three ghosts.
@@ -59,14 +62,14 @@ Note the fourth row: *fewest elbows* and *shortest* genuinely disagree — that 
 1. `SmoothRoute.ViewportSuggest` on the 3D Routing arrow → `ViewportSuggestCommand`.
 2. Picks two straight runs with a selection filter; the same pick is read once.
 3. `SuggestionPicks` turns each pick into terminals: a free end gives the connector origin + `BasisZ`; an interior pick gives the projected centreline point + four perpendicular directions (both sides, up, down). Interior picks reuse the branch clearance guard, so a suggestion never starts where the tee/tap would refuse.
-4. `SuggestionSet.Plan` ranks up to 8 proposals across both elbow styles, honouring the requested fitting count when one is set.
-5. `ViewportRouteSession.StartSuggestions` opens the normal draft with the first proposal already validated (`ViewportRouteDraft.Replace`), captures the real destination for that proposal, and the panel's **Next suggestion** cycles the rest. A proposal rejected by validation or destination capture is skipped with its reason. The panel keeps the two terminal lists, so changing the fitting count re-plans without another pick.
+4. `SuggestionPicks` now returns *both* terminal sets per pick (every free connector, and the four middle directions), and `ViewportSuggestCommand` asks which connection type to use. `SuggestionSet.Plan` ranks up to 8 clash-free proposals across both elbow styles, honouring the requested fitting count when one is set.
+5. `ViewportRouteSession.StartSuggestions` opens the normal draft with the first proposal already validated (`ViewportRouteDraft.Replace`), captures the real destination for that proposal, and the panel's **Next suggestion** cycles the rest. A proposal rejected by validation or destination capture is skipped with its reason. The panel keeps both terminal sets and the clearance field, so changing the fitting count re-plans without another pick and without losing the clash check. **◀ Previous suggestion** cycles backwards (wrapping).
 
-**Known gaps in this first pass:** equipment/family connectors are not suggestion endpoints yet (use `Snap finish · FAMILY CONNECTOR`), rotated/sloped connectors are refused, the detour offset is a fixed 300 mm (it is not measured against the model), and there is no obstacle avoidance.
+**Known gaps in this first pass:** equipment/family connectors are not suggestion endpoints yet (use `Snap finish · FAMILY CONNECTOR`), rotated/sloped connectors are refused, and the detour offset is a fixed 300 mm.
 
 ## Limits to keep honest
 
-- **No obstacle avoidance yet.** Proposals are geometric; they do not dodge columns, beams or other services. A future pass can reject candidates that intersect nearby solids and fall back to the next ranked route.
+- **Clash checking is centreline-only.** Only `Pipe`, `Duct` and `Conduit` runs within 5 m of the picks are considered, by centre-line distance with circular cross-sections (rectangular duct uses half its diagonal, which is conservative). Not covered: **fittings, equipment bodies, cable tray, structural members, walls, insulation** and any elevation/offset rule. A "clear" proposal is a strong hint, not a guarantee — Revit still decides at Create.
 - **No fitting-clearance solver.** The minimum leg is a floor, not a guarantee: Revit still has to seat the union/elbow/tee and the existing post-Create verification decides.
 - **Interior branches on both ends** need the main pipe's Tee/Tap preference and matching content — the same rules as manual branching (see [tee/wye branching](revit-tee-branch.md)).
 - **Rotated/sloped connectors** are refused for now; they need a local coordinate frame rather than world axes.

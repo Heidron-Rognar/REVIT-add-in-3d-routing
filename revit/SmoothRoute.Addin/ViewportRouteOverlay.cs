@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, NextSuggestion, SetFittings, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, NextSuggestion, PreviousSuggestion, SetFittings, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY, AnnotationTextColor TextColor = AnnotationTextColor.Default);
 
@@ -131,7 +131,10 @@ internal sealed class ViewportRouteOverlay : Window
         if (!isPipe && !isConduit) panel.Children.Add(_takeoff);
         if (suggestions)
         {
-            panel.Children.Add(Button("Next suggestion", () => Send(new(ViewportOperation.NextSuggestion))));
+            var suggestionRow = new WrapPanel();
+            suggestionRow.Children.Add(Button("◀ Previous suggestion", () => Send(new(ViewportOperation.PreviousSuggestion))));
+            suggestionRow.Children.Add(Button("Next suggestion ▶", () => Send(new(ViewportOperation.NextSuggestion))));
+            panel.Children.Add(suggestionRow);
             panel.Children.Add(new TextBlock { Text = "Fittings the auto route must use", Foreground = Brushes.LightCyan,
                 Margin = new Thickness(0, 8, 0, 2) });
             var fittings = new ComboBox { Width = 130, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
