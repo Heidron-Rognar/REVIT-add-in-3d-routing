@@ -693,12 +693,14 @@ Check("suggestion sets combine terminal pairs, drop duplicates and skip impossib
     var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
     var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
     var options = SuggestionSet.Build(new[] { start }, new[] { end });
-    // Two distinct 45° shapes (5282 mm) and the one 90° route (7000 mm) that both styles agree on.
-    Assert(options.Count == 3);
+    // Two 45° shapes (5828 mm) rank first; two distinct 90° shapes (7000 mm) follow, and the
+    // route both styles agree on appears once.
+    Assert(options.Count == 4);
     Assert(options[0].Route.Diagonals == 1 && Math.Abs(options[0].Route.LengthMm - 5828.427) < 1);
     Assert(options[^1].Route.Diagonals == 0 && Math.Abs(options[^1].Route.LengthMm - 7000) < 1e-6);
+    Assert(options.Select(option => string.Join(";", option.Route.Points)).Distinct().Count() == 4);
     Assert(options.All(option => option.Label.Contains("elbow")));
-    Assert(SuggestionSet.Describe(options, 2).Contains("2/3"));
+    Assert(SuggestionSet.Describe(options, 2).Contains("2/4"));
     // A rotated connector cannot be proposed; the healthy pair still is.
     var rotated = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0));
     var mixed = SuggestionSet.Build(new[] { rotated, start }, new[] { end }, maxResults: 2);
