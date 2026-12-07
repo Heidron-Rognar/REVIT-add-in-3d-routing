@@ -4,13 +4,13 @@
 
 ## Start a route from a family's connector
 
-1. Click **Add-Ins → SmoothRoute → 3D Routing**. There is **no start dialog**: the next viewport click is the smart pick, so click the equipment directly. The button's arrow keeps New Route, Open End and Branch 90° for deterministic overrides.
+1. Click **Add-Ins → SmoothRoute → 3D Routing**. There is **no start dialog**: the next viewport click is the smart pick, so click the equipment directly. The button's arrow keeps New Route, Open End and Branch 45/90° for deterministic overrides.
 2. Click a native MEP family instance (for example an AHU). A single free port is taken directly; with several free ports, choose the exact **connector ID** in the same list used by the family finish. The pick is read-only; nothing is connected or moved yet.
 3. There is **no properties dialog**. Category, system classification and the exact connector size come from the port. The native segment type is the last type used for a route in this Revit session when it still fits, otherwise the first loaded type with the matching profile; the reference level is the one nearest the connector. Rectangular duct W/H are inherited exactly and the first segment is rolled so its width axis matches the port, without rotating the family.
 4. The overlay starts the draft immediately **at the connector origin**, with the first segment constrained straight along the connector's **outward arrow** (same minimum length as the finish). Add ordinary route points/elbows after that first straight leg. If this project has no usable type/system for that connector, the route properties window opens as a fallback; nothing is guessed silently.
 5. **Create / Enter** creates the segments and one direct `ConnectTo` to the family port. **Backspace**/Esc cancel the draft. No fitting, reducer, auto-elbow, system rewrite or family move is inserted at the family.
 
-Smart start needs no mode decision: clicking a pipe/duct/conduit near a free end extends it, clicking the interior of a straight run branches 90° with the existing Tee/Tap/coupling rules, and clicking equipment opens this family connector flow. The same snapshot, guarded-domain, exact-size, occupied-port and post-commit verification rules apply as for a family finish; the family is verified against a before/after ledger and the route rolls back if anything else changed. Family start is viewport-only (orthographic 3D view); the original 2D pad commands and the pipe/duct/conduit end and branch modes are unchanged.
+Smart start needs no mode decision: clicking a pipe/duct/conduit near a free end extends it, clicking the interior of a straight run branches with the existing Tee/Tap rules — 45° wye/lateral or 90° tee for pipes (the drawn first segment decides), 90° for ducts/conduits, and clicking equipment opens this family connector flow. The same snapshot, guarded-domain, exact-size, occupied-port and post-commit verification rules apply as for a family finish; the family is verified against a before/after ledger and the route rolls back if anything else changed. Family start is viewport-only (orthographic 3D view); the original 2D pad commands and the pipe/duct/conduit end and branch modes are unchanged.
 
 ## Connect a running route to a family's connector
 
@@ -45,9 +45,9 @@ With the routing input area focused and a start point already accepted:
 - Press **Tab → Q again** to turn it off without changing planes. The old Ortho setting is retained. A **45° in this plane · Tab + Q** button performs the same toggle without a Tab cycle. The HUD shows whether the mode is active.
 - Tab alone still cycles XY/XZ/YZ. **Tab → Space** still selects a diagonal/sloped plane. Space alone still temporarily releases input for navigation. Compass locks remain available; choosing one or explicit Tab → F (Free) exits 45° lock. The Ortho button exits 45° mode before toggling Ortho.
 - The prefix is one-shot: a second letter, other action, focus loss or timeout consumes/cancels it. Q alone does nothing. If Q arrives after timeout, Tab's normal plane cycle remains in effect. Modifier shortcuts with Ctrl/Alt/Windows and text-field typing do not invoke it.
-- Explicit object finish snaps keep their exact connector point and required approach, rather than bending the final segment to the diagonal grid. Tee/tap first branches still require 90° to their main. An incompatible source or family approach must still be rejected.
+- Explicit object finish snaps keep their exact connector point and required approach, rather than bending the final segment to the diagonal grid. First branches must still leave their main at exactly 45° (pipe wye/lateral) or 90°; taps, ducts, conduits and family starts stay 90°. An incompatible source or family approach must still be rejected.
 
-45° geometry does **not** supply a missing 45° elbow family. The loaded pipe/duct/conduit routing content must support the requested angle, size and clearance. Existing duct open-end validation now allows straight, 45° or 90° starts; arbitrary-angle starts/reversals remain restricted. Interior duct tees remain 90°.
+45° geometry does **not** supply a missing 45° elbow family. The loaded pipe/duct/conduit routing content must support the requested angle, size and clearance. Existing duct open-end validation now allows straight, 45° or 90° starts; arbitrary-angle starts/reversals remain restricted. Interior duct tees remain 90°; only native pipe mains accept the 45° wye first segment (and only with matching junction content).
 
 ## Required Windows/Revit checks
 

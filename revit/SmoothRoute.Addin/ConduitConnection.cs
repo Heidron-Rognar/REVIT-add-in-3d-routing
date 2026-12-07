@@ -32,6 +32,7 @@ internal sealed class ConduitConnection : IRouteSource
     public double ElevationMm { get; }
     public XYZ? DraftOutward => _outward;
     public XYZ? PerpendicularAxis => IsBranch ? _axis : null;
+    public bool Allows45Branch => false;
     public string Label => $"{(IsBranch ? "CONDUIT TEE" : "OPEN CONDUIT END")} · conduit {SourceId} · Ø{DiameterMm:0.##} mm";
     public string CommitDescription => IsBranch
         ? "Attempt a same-size 90° conduit tee using loaded conduit fitting content. Split and both outer connections are restored if Revit rejects it. No junction-box substitution."

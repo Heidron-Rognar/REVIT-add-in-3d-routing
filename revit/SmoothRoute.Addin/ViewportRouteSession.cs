@@ -60,9 +60,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _annotationRadiusMm = round ? options.DiameterMm / 2 : Math.Sqrt(options.WidthMm * options.WidthMm + options.HeightMm * options.HeightMm) / 2;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
         _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
-            awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null);
+            awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null,
+            allow45Branch: source?.Allows45Branch == true);
         if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
-        else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + " First segment must be perpendicular (90°). No main edits occur during preview.";
+        else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + (source.Allows45Branch
+            ? " First segment snaps to 45° (wye/lateral) or 90° (tee) to the main. " + (source as MidPipeConnection)?.WyeHint + " No main edits occur during preview."
+            : " First segment must be perpendicular (90°). No main edits occur during preview.");
         else if (source is FamilyConnectorSource) _message = source.CommitDescription + " The first segment is locked to the connector's outward arrow; nothing connects until Create.";
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit); _overlay.PointerChanged += PointerChanged;
@@ -296,7 +299,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             var point = Mm(destination.Point);
                             ValidateCandidate(point);
                             _draft.Accept(point); _destination = destination; _commitFeedback.Clear();
-                            _message = destination.Label + ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
+                            _message = (destination.ContentMissing ? "WARNING · " : "") + destination.Label +
+                                ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
                         }
                         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
                         catch (System.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }

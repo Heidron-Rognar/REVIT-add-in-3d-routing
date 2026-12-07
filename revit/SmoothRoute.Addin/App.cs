@@ -28,7 +28,7 @@ public sealed class App : IExternalApplication
         // the viewport decides end / branch / equipment. The split drop-down keeps
         // New route and the explicit end and branch overrides. The smart button
         // keeps the old command ID so existing shortcuts still work.
-        var routingDescription = "Smart start needs no dialog: the next viewport pick decides the source. A free pipe/duct/conduit end connects by union/elbow or coupling; an interior pick on a straight run makes a 90-degree branch (pipe Tee/Tap preference); an equipment family starts at its exact free connector with inherited category/system/size. " +
+        var routingDescription = "Smart start needs no dialog: the next viewport pick decides the source. A free pipe/duct/conduit end connects by union/elbow or coupling; an interior pick on a straight run makes a branch whose first segment is a 45° wye/lateral or a 90° tee (pipe Tee/Tap preference; ducts/conduits stay 90°); an equipment family starts at its exact free connector with inherited category/system/size. " +
             "Use Snap finish · FAMILY CONNECTOR for a direct finish on an exact free matching family port. Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Q toggles a 45-degree lock in the same plane; Tab+Space cycles 45-degree planes. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
             "Pipe branches use the main Pipe Type’s Tee/Tap preference (tap = no main split); source taps can choose a smaller branch diameter. Round/rectangular ducts inherit profile/dimensions; conduits inherit type/level/diameter without a system type. Conduit tees are experimental and may be rejected by Revit/content. Nearby connection guides show dashed lines, target IDs and true 3D gaps; use the highlighted snap explicitly, or use native Snap finish to existing, to finish on a second run without restarting; true duct takeoffs have a separate action. No reducers, oval-duct connections or automatic proximity-based connection.";
@@ -49,11 +49,11 @@ public sealed class App : IExternalApplication
             openEnd.ToolTip = "Force open-end mode: pick a straight run near the free end to extend.";
             openEnd.LongDescription = "Explicit open-end override for when automatic detection should not decide. Connects with a union/elbow (pipe/duct) or coupling (conduit). No occupied fitting replacement.";
             var branch = routing.AddPushButton(new PushButtonData(
-                "SmoothRoute.ViewportBranch", "Branch\n90°", typeof(App).Assembly.Location, typeof(ViewportBranchCommand).FullName!));
-            branch.ToolTip = "Force interior branch mode: pick an interior point on a straight run for a 90° branch.";
-            branch.LongDescription = "Explicit 90-degree branch override. Pipes follow the main Pipe Type’s Tee/Tap preference; ducts/conduits use a tee. Preserves existing connections or rolls back.";
+                "SmoothRoute.ViewportBranch", "Branch\n45/90°", typeof(App).Assembly.Location, typeof(ViewportBranchCommand).FullName!));
+            branch.ToolTip = "Force interior branch mode: pick an interior point on a straight run. Pipes accept a 45° wye/lateral or 90° tee first segment; ducts/conduits stay 90°.";
+            branch.LongDescription = "Explicit branch override. The drawn first segment sets the angle: 45° wye/lateral or 90° tee for pipes (with the main Pipe Type’s Tee/Tap preference), 90° for ducts/conduits. The fitting angle is verified after Create; preserves existing connections or rolls back.";
             RibbonImages.Apply(routing, RibbonIcon.Routing3D);
-            routing.ToolTip = "3D Routing — click for dialog-free smart start; use the arrow for New route, Open end or Branch 90°.";
+            routing.ToolTip = "3D Routing — click for dialog-free smart start; use the arrow for New route, Open end or Branch 45/90°.";
             routing.LongDescription = routingDescription;
         }
         catch (Exception ex)

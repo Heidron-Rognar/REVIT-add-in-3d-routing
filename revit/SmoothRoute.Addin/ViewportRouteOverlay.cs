@@ -129,7 +129,7 @@ internal sealed class ViewportRouteOverlay : Window
         _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
         panel.Children.Add(_finish);
         if (!isPipe && !isConduit) panel.Children.Add(_takeoff);
-        panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference. " : "") + "Pick a run or use FAMILY CONNECTOR for an exact free equipment/fitting port. Family finishes require a straight outward approach. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+        panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference; the first segment may leave at 45° (wye/lateral, needs matching content) or 90°. " : "Duct/conduit branches stay 90°. ") + "Pick a run or use FAMILY CONNECTOR for an exact free equipment/fitting port. Family finishes require a straight outward approach. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         snapRow.Children.Add(new TextBlock { Text = "Snap (mm)  ", VerticalAlignment = VerticalAlignment.Center });
         var snap = new ComboBox { ItemsSource = new[] { 50d, 100d, 250d, 500d, 1000d }, SelectedIndex = 2, Width = 85, Foreground = Brushes.Black };

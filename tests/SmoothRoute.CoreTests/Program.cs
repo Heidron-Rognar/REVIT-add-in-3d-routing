@@ -520,6 +520,224 @@ Check("tee draft validates first direction atomically but permits later route tu
     Reject(() => draft.Accept(anchor with { X = 7000 }));
     Reject(() => new ViewportRouteDraft(anchor, null, 3, awaitingAnchor: true, branchAxis: new RoutePoint(1, 0, 0)));
 });
+Check("pipe branches allow exact 45-degree wyes and 90-degree tees, nothing in between", () =>
+{
+    var axis = new RoutePoint(0, 0, 1);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 0), false) == 90);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(0, -3, 0), true) == 90);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 1), true) == 45);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(-1, 0, 1), true) == 45);
+    Assert(BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, -1), true) == 45);
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 1), false));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(1, 0, 0.5), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(0, 0, 1), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(0, 0, 0), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), true));
+    Reject(() => BranchGeometry.RequestedBranchAngle(axis, new RoutePoint(double.NaN, 0, 1), true));
+});
+Check("branch snaps the picked point onto the exact 45/90 ray that will be created", () =>
+{
+    var axis = new RoutePoint(0, 0, 1); var anchor = new RoutePoint(0, 0, 0);
+    var wye = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(2600, 0, 3000), true);
+    Assert(Math.Abs(wye.X - 3000) < 1e-6 && Math.Abs(wye.Z - 3000) < 1e-6 && wye.Y == 0);
+    var tee = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(3000, 0, 600), true);
+    Assert(Math.Abs(tee.X - 3000) < 1e-6 && tee.Z == 0);
+    var mirrored = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(-3000, 0, -3000), true);
+    Assert(Math.Abs(mirrored.X + 3000) < 1e-6 && Math.Abs(mirrored.Z + 3000) < 1e-6);
+    var forced90 = BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(2600, 0, 3000), false);
+    Assert(Math.Abs(forced90.X - 2600) < 1e-6 && forced90.Z == 0);
+    Assert(BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(0, 0, 3000), true) == new RoutePoint(0, 0, 3000));
+    Reject(() => BranchGeometry.SnapBranchPoint(axis, anchor, new RoutePoint(double.NaN, 0, 3000), true));
+    Reject(() => BranchGeometry.SnapBranchPoint(anchor, anchor, new RoutePoint(1, 0, 0), true));
+});
+Check("pipe branch draft previews and accepts a 45-degree wye first segment", () =>
+{
+    var anchor = new RoutePoint(0, 0, 0); var axis = new RoutePoint(0, 0, 1);
+    var draft = new ViewportRouteDraft(anchor, null, 3, branchAxis: axis, allow45Branch: true);
+    draft.SelectPlane(ViewportPlane.XZ); draft.Toggle45();
+    var wye = draft.Constrain(new RoutePoint(2600, 0, 2900));
+    Assert(Math.Abs(Math.Abs(wye.X) - Math.Abs(wye.Z)) < 1e-6);
+    draft.Accept(wye);
+    Assert(draft.CanCommit && draft.ClickedCount == 2);
+    // A source without 45° support (duct/conduit/tap) still refuses that geometry; its
+    // preview instead snaps to the 90° ray, which stays valid.
+    var strict = new ViewportRouteDraft(anchor, null, 3, branchAxis: axis);
+    strict.SelectPlane(ViewportPlane.XZ); strict.Toggle45();
+    Reject(() => strict.Accept(new RoutePoint(2750, 0, 2750)));
+    var teePoint = strict.Constrain(new RoutePoint(2600, 0, 2900));
+    Assert(teePoint.Z == 0 && Math.Abs(teePoint.X - 2750) < 1e-6);
+    strict.Accept(teePoint);
+    Assert(strict.CanCommit);
+});
+Check("wye pre-flight prefers learned results and never over-claims from family names", () =>
+{
+    var none = new JunctionContent(false, Array.Empty<string>());
+    var teeOnly = new JunctionContent(true, new[] { "Tee - Generic", "Standard" });
+    var wyeType = new JunctionContent(true, new[] { "Wye - Generic", "Pipe Fittings" });
+    var lateral = new JunctionContent(true, new[] { "Lateral 45°", "Pipe Fittings" });
+    Assert(JunctionContentAdvisor.SupportAt45(null, none) == WyeAvailability.Unavailable);
+    Assert(JunctionContentAdvisor.SupportAt45(false, wyeType) == WyeAvailability.Unavailable);
+    Assert(JunctionContentAdvisor.SupportAt45(true, none) == WyeAvailability.Confirmed);
+    Assert(JunctionContentAdvisor.SupportAt45(null, teeOnly) == WyeAvailability.Unknown);
+    Assert(JunctionContentAdvisor.SupportAt45(null, wyeType) == WyeAvailability.Likely);
+    Assert(JunctionContentAdvisor.SupportAt45(null, lateral) == WyeAvailability.Likely);
+    Assert(JunctionContentAdvisor.SupportAt45(null, new JunctionContent(true, new[] { "WYE" })) == WyeAvailability.Likely);
+    // A name hit must never be reported as confirmed: only a real Create can do that.
+    Assert(JunctionContentAdvisor.SupportAt45(null, wyeType) != WyeAvailability.Confirmed);
+    Assert(JunctionContentAdvisor.FirstAngledName(wyeType) == "Wye - Generic");
+    var likelyText = JunctionContentAdvisor.Describe(WyeAvailability.Likely, wyeType);
+    Assert(likelyText.Contains("Wye") && likelyText.Contains("still verified"));
+    Assert(JunctionContentAdvisor.Describe(WyeAvailability.Unavailable, none).Contains("90°"));
+    Assert(JunctionContentAdvisor.Describe(WyeAvailability.Unknown, teeOnly).Contains("safe"));
+});
+Check("wye content memory is session-scoped and keyed by pipe type id", () =>
+{
+    WyeContentMemory.Clear();
+    Assert(WyeContentMemory.Learned(42) is null);
+    WyeContentMemory.Record(42, true);
+    Assert(WyeContentMemory.Learned(42) is true && WyeContentMemory.Learned(43) is null);
+    WyeContentMemory.Record(42, false);
+    Assert(WyeContentMemory.Learned(42) is false);
+    WyeContentMemory.Clear();
+    Assert(WyeContentMemory.Learned(42) is null);
+});
+Check("finish pre-flight warns before Create when the destination type has no routing rule", () =>
+{
+    var none = new FittingGroupContent(0, Array.Empty<string>());
+    var two = new FittingGroupContent(2, new[] { "Union - Generic", "Pipe Fittings" });
+    var ok = FinishContentAdvisor.Describe(FinishNeed.EndJoin, two, two, none, strict: true);
+    Assert(ok.Contains("union + elbow") && ok.Contains("still verified"));
+    var missingUnion = FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, two, none, strict: true);
+    Assert(missingUnion.Contains("no union rule") && missingUnion.Contains("will fail"));
+    Assert(FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, two, none, true));
+    Assert(FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, none, none, true));
+    Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, two, two, none, true));
+    // Interior tee/tap needs a junction rule; present rules are reported but still verified.
+    Assert(FinishContentAdvisor.KnownMissing(FinishNeed.InteriorBranch, two, two, none, true));
+    Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.InteriorBranch, two, two, two, true));
+    Assert(FinishContentAdvisor.Describe(FinishNeed.InteriorBranch, two, two, two, true).Contains("junction rule"));
+    // Ducts/conduits make no claim from an empty rule group, and never block.
+    Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, none, none, strict: false).Length == 0);
+    Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, none, none, strict: false));
+    Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, two, two, none, strict: false).Contains("union + elbow"));
+    Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, two, none, strict: false).Contains("likely fail"));
+});
+Check("suggestion routing connects facing ends straight and offsets with the fewest 90 elbows", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var straightEnd = new RouteTerminal(new RoutePoint(5000, 0, 0), new RoutePoint(-1, 0, 0));
+    var straight = SuggestionRouting.Suggest(start, straightEnd, SuggestionStyle.Orthogonal);
+    Assert(straight.Count == 1 && straight[0].Elbows == 0 && straight[0].Diagonals == 0);
+    Assert(Math.Abs(straight[0].LengthMm - 5000) < 1e-6 && straight[0].Points.Count == 2);
+    var offsetEnd = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var offset = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Orthogonal);
+    Assert(offset.Count > 0 && offset[0].Elbows == 2 && offset[0].Diagonals == 0);
+    Assert(Math.Abs(offset[0].LengthMm - 7000) < 1e-6);
+    Assert(offset[0].Points[0] == start.Point && offset[0].Points[^1] == offsetEnd.Point);
+});
+Check("suggestion routing offers 45-degree risers that shortens the same elbow count", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var offsetEnd = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var orthogonal = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Orthogonal);
+    var angled = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Allow45);
+    Assert(angled[0].Diagonals == 1 && angled[0].Elbows == orthogonal[0].Elbows);
+    Assert(angled[0].LengthMm < orthogonal[0].LengthMm - 1000);
+    // The 45 leg must move equally in the horizontal and vertical axes.
+    var diagonal = angled[0].Points.Zip(angled[0].Points.Skip(1), (a, b) => (a, b))
+        .First(pair => Math.Abs(pair.b.X - pair.a.X) > 1e-6 && Math.Abs(pair.b.Z - pair.a.Z) > 1e-6);
+    Assert(Math.Abs(Math.Abs(diagonal.b.X - diagonal.a.X) - Math.Abs(diagonal.b.Z - diagonal.a.Z)) < 1e-6);
+});
+Check("suggestion routing ranks fewest elbows and shortest as different choices", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(2000, 0, 3000), new RoutePoint(1, 0, 0));
+    var fewest = SuggestionRouting.Suggest(start, end, SuggestionStyle.Allow45, SuggestionRanking.FewestElbows);
+    var shortest = SuggestionRouting.Suggest(start, end, SuggestionStyle.Allow45, SuggestionRanking.Shortest);
+    Assert(fewest[0].Elbows == 2 && fewest[0].Diagonals == 0);
+    Assert(shortest[0].Diagonals == 1 && shortest[0].Elbows == 3);
+    Assert(shortest[0].LengthMm < fewest[0].LengthMm);
+    Assert(SuggestionRouting.RankingLabel(SuggestionRanking.Shortest) != SuggestionRouting.RankingLabel(SuggestionRanking.FewestElbows));
+});
+Check("suggestion routing respects terminal approach, never reverses and rejects unusable input", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(3000, -4000, 0), new RoutePoint(0, 1, 0));
+    foreach (var style in new[] { SuggestionStyle.Orthogonal, SuggestionStyle.Allow45 })
+    foreach (var ranking in new[] { SuggestionRanking.FewestElbows, SuggestionRanking.Shortest })
+    foreach (var suggestion in SuggestionRouting.Suggest(start, end, style, ranking))
+    {
+        var first = ViewportGeometry.Subtract(suggestion.Points[1], suggestion.Points[0]);
+        var last = ViewportGeometry.Subtract(suggestion.Points[^1], suggestion.Points[^2]);
+        var firstLength = Math.Sqrt(ViewportGeometry.Dot(first, first));
+        var lastLength = Math.Sqrt(ViewportGeometry.Dot(last, last));
+        Assert(ViewportGeometry.Dot(first, start.Outward) / firstLength > 1 - 1e-9);
+        Assert(ViewportGeometry.Dot(last, end.Outward) / lastLength < -1 + 1e-9);
+        for (var i = 2; i < suggestion.Points.Count; i++)
+        {
+            var before = ViewportGeometry.Subtract(suggestion.Points[i - 1], suggestion.Points[i - 2]);
+            var after = ViewportGeometry.Subtract(suggestion.Points[i], suggestion.Points[i - 1]);
+            var dot = ViewportGeometry.Dot(before, after) / (Math.Sqrt(ViewportGeometry.Dot(before, before)) * Math.Sqrt(ViewportGeometry.Dot(after, after)));
+            Assert(dot > -1 + 1e-9);
+        }
+    }
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0)), end, SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0)), end, SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(double.NaN, 0, 0), new RoutePoint(1, 0, 0)), end, SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(start, new RouteTerminal(new RoutePoint(50, 0, 0), new RoutePoint(-1, 0, 0)), SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, maxResults: 0));
+    Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, minimumSegmentMm: 0));
+});
+Check("suggestion sets combine terminal pairs, drop duplicates and skip impossible pairs", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var options = SuggestionSet.Build(new[] { start }, new[] { end });
+    // Two 45° shapes (5828 mm) rank first; two distinct 90° shapes (7000 mm) follow, and the
+    // route both styles agree on appears once.
+    Assert(options.Count == 4);
+    Assert(options[0].Route.Diagonals == 1 && Math.Abs(options[0].Route.LengthMm - 5828.427) < 1);
+    Assert(options[^1].Route.Diagonals == 0 && Math.Abs(options[^1].Route.LengthMm - 7000) < 1e-6);
+    Assert(options.Select(option => string.Join(";", option.Route.Points)).Distinct().Count() == 4);
+    Assert(options.All(option => option.Label.Contains("elbow")));
+    Assert(SuggestionSet.Describe(options, 2).Contains("2/4"));
+    // A rotated connector cannot be proposed; the healthy pair still is.
+    var rotated = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0));
+    var mixed = SuggestionSet.Build(new[] { rotated, start }, new[] { end }, maxResults: 2);
+    Assert(mixed.Count == 2 && mixed.All(option => option.StartIndex == 1));
+    Reject(() => SuggestionSet.Build(Array.Empty<RouteTerminal>(), new[] { end }));
+    Reject(() => SuggestionSet.Build(new[] { start }, Array.Empty<RouteTerminal>()));
+    Reject(() => SuggestionSet.Build(new[] { start }, new[] { end }, maxResults: 0));
+    Assert(SuggestionSet.Describe(Array.Empty<SuggestionOption>(), 1).Contains("manually"));
+});
+Check("suggestion ranking still exposes the fewest-elbow versus shortest trade-off", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(2000, 0, 3000), new RoutePoint(1, 0, 0));
+    var fewest = SuggestionSet.Build(new[] { start }, new[] { end }, SuggestionRanking.FewestElbows);
+    var shortest = SuggestionSet.Build(new[] { start }, new[] { end }, SuggestionRanking.Shortest);
+    Assert(fewest[0].Route.Elbows == 2 && fewest[0].Route.Diagonals == 0);
+    Assert(shortest[0].Route.Elbows == 3 && shortest[0].Route.Diagonals == 1);
+    Assert(shortest[0].Route.LengthMm < fewest[0].Route.LengthMm);
+});
+Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
+{
+    var anchor = new RoutePoint(0, 0, 0);
+    var draft = new ViewportRouteDraft(anchor, null, 3, branchAxis: new RoutePoint(0, 0, 1), allow45Branch: true);
+    var route = new[]
+    {
+        anchor, new RoutePoint(1400, 0, 1400), new RoutePoint(3000, 0, 1400), new RoutePoint(3000, 0, 400)
+    };
+    draft.Replace(route);
+    Assert(draft.ClickedCount == 4 && draft.CanCommit && draft.Points.SequenceEqual(route));
+    var accepted = draft.Points.ToArray();
+    Reject(() => draft.Replace(new[] { anchor, new RoutePoint(1000, 0, 400) }));      // 68° is not a wye/tee
+    Assert(draft.Points.SequenceEqual(accepted));
+    Reject(() => draft.Replace(new[] { new RoutePoint(10, 0, 0), new RoutePoint(10, 0, 2000) })); // wrong anchor
+    Reject(() => draft.Replace(new[] { anchor }));
+    Reject(() => draft.Replace(Array.Empty<RoutePoint>()));
+    Assert(draft.Points.SequenceEqual(accepted));
+});
 Check("duct end direction supports straight, 45 and 90-degree turns, not reverse/arbitrary starts", () =>
 {
     var outward = new RoutePoint(1, 0, 0);

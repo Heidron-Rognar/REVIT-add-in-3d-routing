@@ -7,7 +7,7 @@ For the newer **finish-on-existing** workflow and real duct takeoffs without res
 ## Duct workflow
 
 - **Connect to an open pipe / duct end**: pick near the desired free duct endpoint. An occupied or ambiguous end is rejected. The first segment must continue straight (union) or turn 45°/90° (elbow), not reverse or make an arbitrary-angle transition.
-- **Branch along a pipe / duct — 90° tee**: pick inside a straight duct, away from either end. The anchor is projected onto the true centreline. The first segment must be perpendicular to the main. The split and tee happen only on Create.
+- **Branch along a duct — 90° tee**: pick inside a straight duct, away from either end. (Native pipe mains also accept a 45° wye/lateral; ducts do not.) The anchor is projected onto the true centreline. The first segment must be perpendicular to the main. The split and tee happen only on Create.
 - Source duct type, HVAC system type, reference level and diameter or width/height are inherited; rectangular width-axis orientation is transported through bends and checked against fitting ports. Source duct rotation is never used to make a fitting fit.
 - Tab changes principal planes; Tab then Space selects diagonal planes. Hold Space for native navigation. Create/Enter commits only clicked points, without review. Cancel/preview/point undo do not change the source.
 - Source connections, any split, route segments and fittings share one transaction. Validation/fitting failures roll everything back. One Revit Undo removes a successful route and restores the original source.

@@ -1,0 +1,213 @@
+namespace SmoothRoute;
+
+// Revit-free "suggestion routing" engine.
+//
+// Given two connection terminals (a point plus the direction the route must leave /
+// approach along), enumerate a small, bounded family of routes, discard anything that
+// is geometrically invalid for a real fitting, then rank what is left. The Revit side
+// turns each terminal into a source/destination and every point below is committed by
+// the existing verified pipeline — this file never touches the model.
+//
+// Scope of v1: axis-aligned terminals (a straight connector's direction). Rotated or
+// sloped terminals are rejected with a clear message rather than being approximated.
+public enum SuggestionStyle { Orthogonal, Allow45 }
+public enum SuggestionRanking { FewestElbows, Shortest }
+
+// Point plus the unit direction pointing away from the element, along its connector.
+// The route leaves Start.Point along Start.Outward and arrives at End.Point travelling
+// against End.Outward (a new pipe in front of a connector faces back into it).
+public readonly record struct RouteTerminal(RoutePoint Point, RoutePoint Outward);
+
+public sealed record RouteSuggestion(IReadOnlyList<RoutePoint> Points, int Elbows, int Diagonals, double LengthMm)
+{
+    public string Summary => Diagonals == 0
+        ? $"{Elbows} × 90° elbow, {LengthMm:0} mm"
+        : $"{Elbows} elbow(s), {Diagonals} at 45°, {LengthMm:0} mm";
+}
+
+public static class SuggestionRouting
+{
+    private const double Tol = 1e-6;
+
+    // `style` chooses which elbow families are generated (90° only, or 45° risers too);
+    // `ranking` chooses the sort key. `minimumSegmentMm` is the shortest leg a candidate
+    // may contain (fitting room); the first and last leads are exactly this long.
+    public static IReadOnlyList<RouteSuggestion> Suggest(RouteTerminal start, RouteTerminal end, SuggestionStyle style,
+        SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 3)
+    {
+        if (!double.IsFinite(minimumSegmentMm) || minimumSegmentMm <= 0)
+            throw new ArgumentException("Suggestion routing needs a positive minimum segment length.");
+        if (maxResults is < 1 or > 9) throw new ArgumentException("Ask for between 1 and 9 suggestions.");
+        if (!Finite(start.Point) || !Finite(end.Point))
+            throw new ArgumentException("Suggestion routing needs finite connection points.");
+        var u0 = Axis(start.Outward, "start");
+        var u1 = Axis(end.Outward, "end");
+        if (RouteGeometry.Distance(start.Point, end.Point) <= minimumSegmentMm)
+            throw new ArgumentException("The two connection points are closer than one minimum segment; draw this route manually.");
+
+        var s0 = ViewportGeometry.Add(start.Point, ViewportGeometry.Scale(u0, minimumSegmentMm));
+        var e0 = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, minimumSegmentMm));
+        var delta = ViewportGeometry.Subtract(e0, s0);
+        var found = new List<RouteSuggestion>();
+        foreach (var moves in MoveFamilies(delta, style))
+        {
+            foreach (var order in Permutations(moves))
+            {
+                var points = new List<RoutePoint> { start.Point, s0 };
+                var cursor = s0;
+                foreach (var move in order) { cursor = ViewportGeometry.Add(cursor, move); points.Add(cursor); }
+                points.Add(end.Point);
+                if (Simplify(points) is not { } simplified) continue;
+                if (!Valid(simplified, u0, u1, minimumSegmentMm)) continue;
+                found.Add(Measure(simplified));
+            }
+        }
+        var ranked = found
+            .GroupBy(candidate => Key(candidate.Points))
+            .Select(group => group.OrderBy(candidate => candidate.LengthMm).First());
+        var ordered = ranking == SuggestionRanking.Shortest
+            ? ranked.OrderBy(candidate => candidate.LengthMm).ThenBy(candidate => candidate.Elbows)
+            : ranked.OrderBy(candidate => candidate.Elbows).ThenBy(candidate => candidate.LengthMm);
+        return ordered.Take(maxResults).ToList();
+    }
+
+    public static string StyleLabel(SuggestionStyle style) => style == SuggestionStyle.Allow45
+        ? "45° risers allowed" : "90° elbows only";
+
+    public static string RankingLabel(SuggestionRanking ranking) => ranking == SuggestionRanking.Shortest
+        ? "shortest first" : "fewest elbows first";
+
+    // One move list per elbow family: the plain orthogonal staircase, then one list per
+    // horizontal axis that can ride with the elevation change at exactly 45°.
+    private static IEnumerable<IReadOnlyList<RoutePoint>> MoveFamilies(RoutePoint delta, SuggestionStyle style)
+    {
+        var axes = new List<RoutePoint>(3);
+        if (Math.Abs(delta.X) > Tol) axes.Add(new RoutePoint(delta.X, 0, 0));
+        if (Math.Abs(delta.Y) > Tol) axes.Add(new RoutePoint(0, delta.Y, 0));
+        if (Math.Abs(delta.Z) > Tol) axes.Add(new RoutePoint(0, 0, delta.Z));
+        if (axes.Count > 0) yield return axes;
+        if (style != SuggestionStyle.Allow45 || Math.Abs(delta.Z) <= Tol) yield break;
+        foreach (var paired in new[] { new RoutePoint(delta.X, 0, 0), new RoutePoint(0, delta.Y, 0) })
+        {
+            var horizontal = paired.X != 0 ? paired.X : paired.Y;
+            if (Math.Abs(horizontal) <= Tol) continue;
+            var rise = Math.Min(Math.Abs(horizontal), Math.Abs(delta.Z));   // shared 45° offset
+            var diagonal = new RoutePoint(
+                paired.X == 0 ? 0 : Math.CopySign(rise, paired.X),
+                paired.Y == 0 ? 0 : Math.CopySign(rise, paired.Y),
+                Math.CopySign(rise, delta.Z));
+            var remainder = new List<RoutePoint> { diagonal };
+            var leftoverHorizontal = Math.Abs(horizontal) - rise;
+            if (leftoverHorizontal > Tol)
+                remainder.Add(paired.X != 0
+                    ? new RoutePoint(Math.CopySign(leftoverHorizontal, paired.X), 0, 0)
+                    : new RoutePoint(0, Math.CopySign(leftoverHorizontal, paired.Y), 0));
+            var leftoverRise = Math.Abs(delta.Z) - rise;
+            if (leftoverRise > Tol) remainder.Add(new RoutePoint(0, 0, Math.CopySign(leftoverRise, delta.Z)));
+            foreach (var axis in axes)
+            {
+                if (axis.X != 0 && paired.X != 0) continue;   // paired horizontal axis
+                if (axis.Y != 0 && paired.Y != 0) continue;
+                if (axis.Z != 0) continue;                    // elevation is on the diagonal
+                remainder.Add(axis);
+            }
+            if (remainder.Count > 1) yield return remainder;
+        }
+    }
+
+    private static IEnumerable<IReadOnlyList<RoutePoint>> Permutations(IReadOnlyList<RoutePoint> moves)
+    {
+        if (moves.Count == 0) { yield return Array.Empty<RoutePoint>(); yield break; }
+        if (moves.Count == 1) { yield return moves; yield break; }
+        for (var i = 0; i < moves.Count; i++)
+        {
+            var rest = moves.Where((_, index) => index != i).ToArray();
+            foreach (var tail in Permutations(rest))
+            {
+                var order = new List<RoutePoint>(moves.Count) { moves[i] };
+                order.AddRange(tail);
+                yield return order;
+            }
+        }
+    }
+
+    // Drops duplicate points and merges collinear neighbours. Two points (one straight
+    // segment) is a legitimate "no elbow needed" suggestion; anything shorter is not.
+    private static List<RoutePoint>? Simplify(IReadOnlyList<RoutePoint> points)
+    {
+        var unique = new List<RoutePoint>(points.Count) { points[0] };
+        foreach (var point in points.Skip(1))
+            if (RouteGeometry.Distance(unique[^1], point) > Tol) unique.Add(point);
+        if (unique.Count < 2) return null;
+        var merged = new List<RoutePoint>(unique.Count) { unique[0] };
+        for (var i = 1; i < unique.Count - 1; i++)
+        {
+            var incoming = Direction(merged[^1], unique[i]);
+            var outgoing = Direction(unique[i], unique[i + 1]);
+            // Drop a collinear corner; never extend the previous point, which would lose
+            // the segment's start when the corner follows the first point.
+            if (incoming is { } a && outgoing is { } b && ViewportGeometry.Dot(a, b) > 1 - 1e-9) continue;
+            merged.Add(unique[i]);
+        }
+        merged.Add(unique[^1]);
+        return merged.Count >= 2 ? merged : null;
+    }
+
+    private static bool Valid(IReadOnlyList<RoutePoint> points, RoutePoint startOutward, RoutePoint endOutward, double minimumSegmentMm)
+    {
+        var directions = new List<RoutePoint>(points.Count);
+        for (var i = 1; i < points.Count; i++)
+        {
+            var length = RouteGeometry.Distance(points[i - 1], points[i]);
+            if (length < minimumSegmentMm * 0.5 - Tol) return false;    // too short for a fitting
+            if (Direction(points[i - 1], points[i]) is not { } direction) return false;
+            directions.Add(direction);
+        }
+        if (directions.Count == 0) return false;
+        if (ViewportGeometry.Dot(directions[0], startOutward) < 1 - 1e-9) return false;
+        if (ViewportGeometry.Dot(directions[^1], ViewportGeometry.Scale(endOutward, -1)) < 1 - 1e-9) return false;
+        for (var i = 1; i < directions.Count; i++)
+            if (ViewportGeometry.Dot(directions[i - 1], directions[i]) < -1 + 1e-9) return false;  // 180° reversal
+        return true;
+    }
+
+    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points)
+    {
+        var length = 0d; var diagonals = 0;
+        for (var i = 1; i < points.Count; i++)
+        {
+            length += RouteGeometry.Distance(points[i - 1], points[i]);
+            if (Direction(points[i - 1], points[i]) is { } direction &&
+                ((Math.Abs(direction.X) > 1e-9 ? 1 : 0) + (Math.Abs(direction.Y) > 1e-9 ? 1 : 0) + (Math.Abs(direction.Z) > 1e-9 ? 1 : 0)) > 1)
+                diagonals++;
+        }
+        return new RouteSuggestion(points.ToArray(), points.Count - 2, diagonals, length);
+    }
+
+    private static RoutePoint? Direction(RoutePoint from, RoutePoint to)
+    {
+        var length = RouteGeometry.Distance(from, to);
+        return length <= Tol ? null : ViewportGeometry.Scale(ViewportGeometry.Subtract(to, from), 1 / length);
+    }
+
+    private static RoutePoint Axis(RoutePoint direction, string name)
+    {
+        if (!Finite(direction)) throw new ArgumentException($"The {name} connection direction must be finite.");
+        var length = Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y + direction.Z * direction.Z);
+        if (!double.IsFinite(length) || length <= Tol)
+            throw new ArgumentException($"The {name} connection direction must be nonzero.");
+        var unit = ViewportGeometry.Scale(direction, 1 / length);
+        var components = (Math.Abs(unit.X) > 1e-6 ? 1 : 0) + (Math.Abs(unit.Y) > 1e-6 ? 1 : 0) + (Math.Abs(unit.Z) > 1e-6 ? 1 : 0);
+        if (components != 1)
+            throw new ArgumentException($"The {name} connector is not axis-aligned. Suggestion routing currently handles straight connectors only; route this pair manually.");
+        return new RoutePoint(
+            Math.Abs(unit.X) > 1e-6 ? Math.Sign(unit.X) : 0,
+            Math.Abs(unit.Y) > 1e-6 ? Math.Sign(unit.Y) : 0,
+            Math.Abs(unit.Z) > 1e-6 ? Math.Sign(unit.Z) : 0);
+    }
+
+    private static bool Finite(RoutePoint point) => double.IsFinite(point.X) && double.IsFinite(point.Y) && double.IsFinite(point.Z);
+
+    private static string Key(IReadOnlyList<RoutePoint> points) =>
+        string.Join(";", points.Select(p => $"{Math.Round(p.X, 1)},{Math.Round(p.Y, 1)},{Math.Round(p.Z, 1)}"));
+}

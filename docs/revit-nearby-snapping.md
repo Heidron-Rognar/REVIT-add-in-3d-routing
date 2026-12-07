@@ -36,6 +36,7 @@ While a nearby guide is shown, its dashed final-leg preview replaces the ordinar
 ## Fitting modes and limits
 
 - Pipes: endpoint union/elbow; interior **Tee or Tap from the main Pipe Type's preference**. Taps may have an equal/smaller branch with the same system type. Tees/end joins stay matching-size. See [pipe taps](revit-pipe-taps.md).
+- Pipes: a branch start may be a 45° wye/lateral or a 90° tee (the drawn first segment decides; needs matching junction content). Ducts and conduits stay 90°.
 - Ducts: endpoint union/90° elbow; interior tee by default. Check **Guide duct takeoff (not tee)** to guide a true no-split duct takeoff instead. This does not change the Pipe Type preference or conduit behavior.
 - Conduits: endpoint coupling/elbow or experimental same-size tee, with the existing conduit API/content limitations. No pipe/duct system comparison or duct takeoff is applied. See [conduits](revit-conduits.md).
 - Native straight elements only; existing editability, group/pin, profile, dimensions, source/target snapshot, original-neighbor preservation and single-transaction rollback guards remain in the shared commit path.

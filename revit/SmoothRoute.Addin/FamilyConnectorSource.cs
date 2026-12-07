@@ -56,6 +56,7 @@ internal sealed class FamilyConnectorSource : IRouteSource
     // mirroring the finish rule: no elbow/fitting is ever accepted at the family.
     public XYZ? DraftOutward => Outward;
     public XYZ? PerpendicularAxis => null;
+    public bool Allows45Branch => false;
     public string Label { get; }
     public string CommitDescription => "Connect the first segment directly to the selected free family connector. No fitting, reducer or family move is added; the first segment must leave straight along the connector's outward axis.";
 

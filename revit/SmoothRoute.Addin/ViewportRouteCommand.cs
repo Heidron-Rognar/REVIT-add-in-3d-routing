@@ -94,7 +94,7 @@ public sealed class ViewportRouteCommand : IExternalCommand
 
     private static Result StartExisting(ExternalCommandData commandData, UIDocument uiDocument, bool branch)
     {
-        if (MepSourcePicker.Pick(uiDocument, branch) is not { } source) return Result.Cancelled;
+        if (MepSourcePicker.Pick(uiDocument, branch, allow45: branch) is not { } source) return Result.Cancelled;
         ViewportRouteSession.Start(commandData.Application, source);
         return Result.Succeeded;
     }

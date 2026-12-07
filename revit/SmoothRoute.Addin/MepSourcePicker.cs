@@ -14,35 +14,36 @@ internal sealed record AutoPick(IRouteSource? Source, FamilyConnectorPick? Famil
 
 internal static class MepSourcePicker
 {
-    public static IRouteSource? Pick(UIDocument uiDocument, bool branch)
+    public static IRouteSource? Pick(UIDocument uiDocument, bool branch, bool allow45 = false)
     {
         var reference = uiDocument.Selection.PickObject(ObjectType.Element, new StraightSourceFilter(), branch
-            ? "Pick an interior branch position on a straight PIPE, DUCT or CONDUIT. Pipe Tee/Tap follows its main type preference. 90° branch; no edits until Create."
+            ? "Pick an interior branch position on a straight PIPE, DUCT or CONDUIT. Pipes accept a 45° wye/lateral or 90° tee first segment (Tee/Tap follows the main type preference); ducts and conduits stay 90°. No edits until Create."
             : "Pick a straight PIPE, DUCT or CONDUIT near the OPEN end to extend. No occupied fitting replacement.");
-        return Pick(uiDocument, reference, branch);
+        return Pick(uiDocument, reference, branch, allow45);
     }
 
     // Smart start: one pick, no mode switch. The picked element decides:
     //   near a free end  -> open-end connection (union/elbow or coupling)
-    //   interior of run  -> 90° branch (tee/tap/coupling rules unchanged)
+    //   interior of run  -> 45° wye or 90° tee branch (pipe mains; tee/tap rules unchanged)
     //   equipment family -> start from its exact free connector
     // Explicit start links remain for deterministic overrides.
     public static AutoPick? PickAuto(UIDocument uiDocument)
     {
         var reference = uiDocument.Selection.PickObject(ObjectType.Element, new AutoSourceFilter(),
-            "Pick near a free PIPE / DUCT / CONDUIT end to extend it, an interior point on a straight run for a 90° branch, or an equipment FAMILY to start from its free connector. Esc cancels.");
+            "Pick near a free PIPE / DUCT / CONDUIT end to extend it, an interior point on a straight run for a 45°/90° pipe branch (90° duct/conduit), or an equipment FAMILY to start from its free connector. Esc cancels.");
         var element = uiDocument.Document.GetElement(reference.ElementId);
         if (element is FamilyInstance family && family.MEPModel?.ConnectorManager is not null)
             return FamilyConnectorSource.Pick(uiDocument, reference) is { } pick ? new AutoPick(null, pick) : null;
-        return Pick(uiDocument, reference, IsInteriorPick(uiDocument, reference)) is { } source
+        // Smart start also allows the 45° pipe wye; the drawn first segment decides.
+        return Pick(uiDocument, reference, IsInteriorPick(uiDocument, reference), allow45: true) is { } source
             ? new AutoPick(source, null) : null;
     }
 
-    private static IRouteSource? Pick(UIDocument uiDocument, Reference reference, bool branch) =>
+    private static IRouteSource? Pick(UIDocument uiDocument, Reference reference, bool branch, bool allow45 = false) =>
         uiDocument.Document.GetElement(reference.ElementId) switch
         {
             Pipe pipe => !branch ? ExistingPipeConnection.Pick(uiDocument, reference)
-                : PipeJunctionPreference.UsesTap(pipe) ? PipeTapConnection.Pick(uiDocument, reference) : MidPipeConnection.Pick(uiDocument, reference),
+                : PipeJunctionPreference.UsesTap(pipe) ? PipeTapConnection.Pick(uiDocument, reference) : MidPipeConnection.Pick(uiDocument, reference, allow45),
             Duct => DuctConnection.Pick(uiDocument, reference, branch),
             Conduit => ConduitConnection.Pick(uiDocument, reference, branch),
             _ => throw new ArgumentException("Choose a native straight pipe, conduit or round/rectangular duct, not a link/fitting/flex/fabrication part.")
