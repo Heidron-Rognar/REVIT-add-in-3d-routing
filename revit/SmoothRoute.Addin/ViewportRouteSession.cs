@@ -8,6 +8,11 @@ using Autodesk.Revit.UI.Events;
 
 namespace SmoothRoute;
 
+// Everything the suggestion panel needs to re-plan without another pick: the proposals, the
+// terminals they came from, and the fitting count the user asked for (null = any).
+internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> Options,
+    IReadOnlyList<RouteTerminal> Starts, IReadOnlyList<RouteTerminal> Ends, int? Fittings, string Note);
+
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
     public static ViewportRouteSession? Current { get; private set; }
@@ -23,6 +28,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
+    private IReadOnlyList<RouteTerminal> _suggestionStarts = Array.Empty<RouteTerminal>();
+    private IReadOnlyList<RouteTerminal> _suggestionEnds = Array.Empty<RouteTerminal>();
+    private int? _suggestionFittings;
+    private string _suggestionNote = "";
     private ElementId? _suggestionTargetId;
     private bool _suggestionTargetIsEnd;
     private bool _suggestionTakeoff;
@@ -52,11 +61,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string _message = "Click the model area to place the first point. Create real pipes commits clicked points immediately; no extra confirmation.";
 
     private ViewportRouteSession(UIApplication application, RouteOptions options, XYZ start,
-        IRouteSource? source = null, IReadOnlyList<SuggestionOption>? suggestions = null)
+        IRouteSource? source = null, ViewportSuggestionSetup? suggestions = null)
     {
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
-        _suggestions = suggestions ?? Array.Empty<SuggestionOption>();
+        _suggestions = suggestions?.Options ?? Array.Empty<SuggestionOption>();
+        _suggestionStarts = suggestions?.Starts ?? Array.Empty<RouteTerminal>();
+        _suggestionEnds = suggestions?.Ends ?? Array.Empty<RouteTerminal>();
+        _suggestionFittings = suggestions?.Fittings;
+        _suggestionNote = suggestions?.Note ?? "";
         _options = options;
         var shape = !options.IsPipe && !options.IsConduit && _document.GetElement(options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
             ? ductType.Shape : ConnectorProfileType.Round;
@@ -98,12 +111,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     // cycles through the alternatives. Create still uses the normal source/destination
     // verification, so nothing is trusted just because the engine proposed it.
     public static void StartSuggestions(UIApplication application, IRouteSource source, SuggestedRun target,
-        IReadOnlyList<SuggestionOption> options)
+        IReadOnlyList<RouteTerminal> starts, IReadOnlyList<RouteTerminal> ends)
     {
-        if (options.Count == 0) throw new ArgumentException("No suggestion could be generated for these two runs.");
+        var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8);
+        if (plan.Options.Count == 0)
+            throw new ArgumentException("No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
         var routeOptions = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
             source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
-        StartSession(application, routeOptions, source.Origin, source, target, options);
+        StartSession(application, routeOptions, source.Origin, source, target,
+            new ViewportSuggestionSetup(plan.Options, starts, ends, plan.TargetElbows, plan.Note));
     }
 
     public static void StartNew(UIApplication application, RouteOptions options)
@@ -129,14 +145,14 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     }
 
     private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null,
-        SuggestedRun? target = null, IReadOnlyList<SuggestionOption>? suggestions = null)
+        SuggestedRun? target = null, ViewportSuggestionSetup? suggestions = null)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
         RouteDefaults.Remember(options); // later dialog-free equipment picks reuse this type/system
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
         var session = new ViewportRouteSession(application, options, start, source, suggestions);
         Current = session;
-        if (target is not null && suggestions is { Count: > 0 })
+        if (target is not null && suggestions is { Options.Count: > 0 })
         {
             session._suggestionTargetId = target.RunId;
             session._suggestionTargetIsEnd = target.IsEnd;
@@ -192,6 +208,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 _suggestionIndex = position;
                 _commitFeedback.Clear();
                 _message = SuggestionSet.Describe(_suggestions, position) +
+                    (_suggestionNote.Length > 0 ? " · " + _suggestionNote : "") +
                     ". Preview only: Create builds it, Next suggestion cycles, Backspace removes the finish.";
                 _dirty = true;
                 return;
@@ -201,6 +218,28 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 _message = $"Suggestion {position} cannot be connected: {ex.Message} Trying the next one.";
             }
         }
+    }
+
+    // The panel's fitting count re-plans from the terminals the picks produced, so changing it
+    // never asks for another pick. A count nothing can satisfy keeps the current draft.
+    private void ReplanSuggestions(int? fittings)
+    {
+        if (_suggestionStarts.Count == 0 || _suggestionEnds.Count == 0) return;
+        if (fittings == _suggestionFittings && _suggestions.Count > 0) return;   // same request, same draft
+        var plan = SuggestionSet.Plan(_suggestionStarts, _suggestionEnds, SuggestionRanking.FewestElbows,
+            maxResults: 8, targetElbows: fittings);
+        _suggestionFittings = fittings;
+        if (plan.Options.Count == 0)
+        {
+            _message = plan.Note.Length > 0
+                ? $"No buildable route here · {plan.Note}. Keeping the current draft."
+                : "No buildable route from these connectors. Keeping the current draft.";
+            _dirty = true;
+            return;
+        }
+        _suggestions = plan.Options;
+        _suggestionNote = plan.Note;
+        AdoptSuggestion(1);
     }
 
     private void PointerChanged(ScreenPosition? pointer) { _pointer = pointer; _dirty = true; }
@@ -367,6 +406,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _requests.Clear(); _overlay.ShowDrawing(bounds); redraw = true; break;
                     case ViewportOperation.NextSuggestion when _suggestions.Count > 0:
                         AdoptSuggestion(_suggestionIndex + 1); redraw = true; break;
+                    case ViewportOperation.SetFittings when _suggestionStarts.Count > 0:
+                        ReplanSuggestions(request.Value < 0 ? null : (int)Math.Round(request.Value));
+                        redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
                         if (_destination is not null) { _message = "Finish is locked. Create to connect, or Backspace to remove the finish and keep drawing."; break; }
                         if (!Project(screen, out var pick, out var pickError)) _message = pickError;

@@ -687,20 +687,21 @@ Check("suggestion routing respects terminal approach, never reverses and rejects
     Reject(() => SuggestionRouting.Suggest(start, new RouteTerminal(new RoutePoint(50, 0, 0), new RoutePoint(-1, 0, 0)), SuggestionStyle.Orthogonal));
     Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, maxResults: 0));
     Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, minimumSegmentMm: 0));
+    Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, detourMm: -1));
 });
 Check("suggestion sets combine terminal pairs, drop duplicates and skip impossible pairs", () =>
 {
     var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
     var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
     var options = SuggestionSet.Build(new[] { start }, new[] { end });
-    // Two 45° shapes (5828 mm) rank first; two distinct 90° shapes (7000 mm) follow, and the
-    // route both styles agree on appears once.
-    Assert(options.Count == 4);
+    // Two 45° shapes (5828 mm) rank first, then the two distinct 90° shapes (7000 mm); every
+    // deeper proposal (the detour family) comes after them.
+    Assert(options.Count >= 4);
     Assert(options[0].Route.Diagonals == 1 && Math.Abs(options[0].Route.LengthMm - 5828.427) < 1);
-    Assert(options[^1].Route.Diagonals == 0 && Math.Abs(options[^1].Route.LengthMm - 7000) < 1e-6);
-    Assert(options.Select(option => string.Join(";", option.Route.Points)).Distinct().Count() == 4);
+    Assert(options.Count(option => option.Route.Diagonals == 0 && Math.Abs(option.Route.LengthMm - 7000) < 1e-6) == 2);
+    Assert(options.Select(option => string.Join(";", option.Route.Points)).Distinct().Count() == options.Count);
     Assert(options.All(option => option.Label.Contains("elbow")));
-    Assert(SuggestionSet.Describe(options, 2).Contains("2/4"));
+    Assert(SuggestionSet.Describe(options, 2).Contains($"2/{options.Count}"));
     // A rotated connector cannot be proposed; the healthy pair still is.
     var rotated = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0));
     var mixed = SuggestionSet.Build(new[] { rotated, start }, new[] { end }, maxResults: 2);
@@ -719,6 +720,62 @@ Check("suggestion ranking still exposes the fewest-elbow versus shortest trade-o
     Assert(fewest[0].Route.Elbows == 2 && fewest[0].Route.Diagonals == 0);
     Assert(shortest[0].Route.Elbows == 3 && shortest[0].Route.Diagonals == 1);
     Assert(shortest[0].Route.LengthMm < fewest[0].Route.LengthMm);
+});
+Check("suggestion routing never proposes a bend sharper than 45 degrees", () =>
+{
+    var pairs = new (RouteTerminal Start, RouteTerminal End)[]
+    {
+        (new(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0)), new(new RoutePoint(-1000, 0, 3000), new RoutePoint(-1, 0, 0))),
+        (new(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0)), new(new RoutePoint(5000, 0, 0), new RoutePoint(1, 0, 0))),
+        (new(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0)), new(new RoutePoint(3000, -4000, 2000), new RoutePoint(0, 1, 0)))
+    };
+    foreach (var pair in pairs)
+    foreach (var style in new[] { SuggestionStyle.Orthogonal, SuggestionStyle.Allow45 })
+    foreach (var suggestion in SuggestionRouting.Suggest(pair.Start, pair.End, style, maxResults: 9))
+        for (var i = 2; i < suggestion.Points.Count; i++)
+        {
+            var before = ViewportGeometry.Subtract(suggestion.Points[i - 1], suggestion.Points[i - 2]);
+            var after = ViewportGeometry.Subtract(suggestion.Points[i], suggestion.Points[i - 1]);
+            var dot = ViewportGeometry.Dot(before, after) / (Math.Sqrt(ViewportGeometry.Dot(before, before)) * Math.Sqrt(ViewportGeometry.Dot(after, after)));
+            Assert(Math.Abs(dot) < 1e-6 || Math.Abs(dot - Math.Sqrt(0.5)) < 1e-6);   // exactly a 90° or 45° fitting
+        }
+});
+Check("a 135-degree V bend is refused and the detour replaces it", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var behind = new RouteTerminal(new RoutePoint(-1000, 0, 3000), new RoutePoint(-1, 0, 0));
+    // Directly folding back needs a 135° bend, so nothing is offered without the detour family.
+    Assert(SuggestionRouting.Suggest(start, behind, SuggestionStyle.Allow45, detourMm: 0).Count == 0);
+    var detour = SuggestionRouting.Suggest(start, behind, SuggestionStyle.Orthogonal, maxResults: 3);
+    Assert(detour.Count > 0 && detour[0].Elbows == 4 && detour[0].Detour);
+    Assert(Math.Abs(detour[0].LengthMm - 5000) < 1e-6);
+    Assert(detour[0].Summary.Contains("detour"));
+});
+Check("same-facing ends get a dogleg instead of nothing", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var same = new RouteTerminal(new RoutePoint(5000, 0, 0), new RoutePoint(1, 0, 0));
+    var options = SuggestionSet.Build(new[] { start }, new[] { same });
+    Assert(options.Count > 0);
+    Assert(options[0].Route.Elbows == 4 && Math.Abs(options[0].Route.LengthMm - 5800) < 1e-6);
+    Assert(options[0].Route.Detour && options[0].Label.Contains("detour"));
+});
+Check("a requested fitting count filters the proposals and falls back honestly", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(2000, 0, 3000), new RoutePoint(1, 0, 0));
+    var two = SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 2);
+    Assert(two.Exact && two.Options.Count > 0 && two.Options.All(option => option.Route.Elbows == 2));
+    Assert(two.Note.Contains("exactly 2"));
+    var three = SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 3);
+    Assert(three.Exact && three.Options.Count > 0);
+    Assert(three.Options.All(option => option.Route.Elbows == 3 && option.Route.Diagonals == 1));
+    // Nothing here needs zero fittings, so the nearest counts are shown and said to be nearest.
+    var straight = SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 0);
+    Assert(!straight.Exact && straight.Options.Count > 0 && straight.Note.Contains("closest"));
+    Assert(SuggestionSet.Build(new[] { start }, new[] { end }).Count >= straight.Options.Count);
+    Reject(() => SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: -1));
+    Reject(() => SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 13));
 });
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
