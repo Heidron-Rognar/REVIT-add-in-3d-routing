@@ -33,8 +33,15 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             var start = SuggestionPicks.Read(uiDocument, first, takeoff: false);
             var target = SuggestionPicks.Read(uiDocument, second, takeoff: false);
             var (startIsEnd, targetIsEnd) = ChooseConnection(start, target);
-            var source = MepSourcePicker.PickFrom(uiDocument, first, branch: !startIsEnd, allow45: true)
-                ?? throw new ArgumentException("The first run could not be used as a route source.");
+            // Build both possible first-run connections here, in the command's own UI context:
+            // a tap needs its branch-size dialog, and switching later from inside the viewport
+            // event must not have to construct a source (or open a dialog) again.
+            var endSource = start.CanEnd ? TrySource(uiDocument, first, branch: false) : null;
+            var middleSource = start.CanMiddle ? TrySource(uiDocument, first, branch: true) : null;
+            if (startIsEnd && endSource is null) startIsEnd = false;      // fall back to what exists
+            if (!startIsEnd && middleSource is null) startIsEnd = true;
+            var source = startIsEnd ? endSource : middleSource
+                ?? throw new ArgumentException("The first run cannot be connected at its end or its middle. Use 3D Routing → New route instead.");
             var starts = startIsEnd ? start.EndTerminals : start.MiddleTerminals;
             var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminals;
             var radius = source.IsPipe || source.IsConduit
@@ -59,9 +66,8 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
                     start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
-                    startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg,
-                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)),
-                    clearance, first));
+                    endSource, middleSource, startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg,
+                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)), clearance));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
@@ -72,6 +78,16 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             TaskDialog.Show("SmoothRoute — suggest route", ex.Message);
             return Result.Cancelled;
         }
+    }
+
+    // A source that cannot be built is simply not offered; cancelling the tap branch-size
+    // dialog removes the Middle option instead of failing the whole command.
+    private static IRouteSource? TrySource(UIDocument uiDocument, Reference reference, bool branch)
+    {
+        try { return MepSourcePicker.PickFrom(uiDocument, reference, branch, allow45: true); }
+        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return null; }
+        catch (System.OperationCanceledException) { return null; }
+        catch (Exception) { return null; }
     }
 
     // "End → end", "end → middle", "middle → end" or "middle → middle". Only the combinations

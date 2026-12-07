@@ -15,8 +15,9 @@ namespace SmoothRoute;
 internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> Options,
     IReadOnlyList<RouteTerminal> StartEnds, IReadOnlyList<RouteTerminal> StartMiddles,
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
+    IRouteSource? StartEndSource, IRouteSource? StartMiddleSource,
     bool StartIsEnd, bool EndIsEnd, int? Fittings, SuggestionBends Bends, double MinimumSegmentMm, string Note,
-    RouteClearanceField? Clearance, Reference? StartReference = null);
+    RouteClearanceField? Clearance);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -43,7 +44,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private SuggestionBends _suggestionBends = SuggestionBends.Both;
     private double _suggestionMinimumMm = 100;
     private double _draftMinimumMm = 3;
-    private Reference? _suggestionStartReference;
+    private IRouteSource? _suggestionStartEndSource;
+    private IRouteSource? _suggestionStartMiddleSource;
     private string _suggestionNotice = "";
     private string _suggestionNote = "";
     private string _suggestionContentNote = "";
@@ -91,7 +93,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionFittings = suggestions?.Fittings;
         _suggestionBends = suggestions?.Bends ?? SuggestionBends.Both;
         _suggestionMinimumMm = suggestions?.MinimumSegmentMm ?? 100;
-        _suggestionStartReference = suggestions?.StartReference;
+        _suggestionStartEndSource = suggestions?.StartEndSource;
+        _suggestionStartMiddleSource = suggestions?.StartMiddleSource;
         _suggestionNote = suggestions?.Note ?? "";
         _suggestionContentNote = suggestions is null
             ? ""
@@ -116,7 +119,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit,
             suggestions: _suggestions.Count > 0
-                ? new ViewportSuggestionModes(_suggestionStartEnds.Count > 0, _suggestionStartMiddles.Count > 0,
+                ? new ViewportSuggestionModes(_suggestionStartEndSource is not null, _suggestionStartMiddleSource is not null,
                     _suggestionEndEnds.Count > 0, _suggestionEndMiddles.Count > 0, _suggestionStartIsEnd, _suggestionEndIsEnd)
                 : null); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
@@ -294,9 +297,19 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _dirty = true;
             return;
         }
-        _suggestionEndIsEnd = isEnd;
-        _suggestionTargetIsEnd = isEnd;
-        ReplanSuggestions(_suggestionFittings, _suggestionBends, force: true);
+        try
+        {
+            _suggestionEndIsEnd = isEnd;
+            _suggestionTargetIsEnd = isEnd;
+            _destination = null;
+            _lastCandidate = null; _lastCandidateValid = false;
+            ReplanSuggestions(_suggestionFittings, _suggestionBends, force: true);
+        }
+        catch (Exception ex)
+        {
+            _suggestionNotice = $"Could not switch the second run: {ex.Message} The draft is unchanged.";
+            _dirty = true;
+        }
     }
 
     // Panel: first run End <-> Middle. This changes the connection itself, so the source, the
@@ -304,9 +317,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private void SwitchStartMode(bool isEnd)
     {
         if (isEnd == _suggestionStartIsEnd) return;
-        if (_suggestionStartReference is not { } reference) return;
         var terminals = isEnd ? _suggestionStartEnds : _suggestionStartMiddles;
-        if (terminals.Count == 0)
+        var source = isEnd ? _suggestionStartEndSource : _suggestionStartMiddleSource;
+        if (terminals.Count == 0 || source is null)
         {
             _suggestionNotice = $"The first run cannot be connected at its {(isEnd ? "end" : "middle")}. The draft is unchanged.";
             _dirty = true;
@@ -314,14 +327,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         }
         try
         {
-            var source = MepSourcePicker.PickFrom(_application.ActiveUIDocument, reference, branch: !isEnd, allow45: true);
-            if (source is null)
-            {
-                _suggestionNotice = "That run could not be used as a source. The draft is unchanged.";
-                _dirty = true;
-                return;
-            }
-            _source = source;
+            _source = source!;
             _options = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
                 source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
             _annotationRadiusMm = source.IsPipe || source.IsConduit
@@ -332,6 +338,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 awaitingAnchor: false, branchAxis: source.PerpendicularAxis is { } axis ? Direction(axis) : null,
                 allow45Branch: source.Allows45Branch);
             _destination = null;
+            _lastCandidate = null; _lastCandidateValid = false;
             _suggestionStartIsEnd = isEnd;
             _suggestionNotice = "";
             ReplanSuggestions(_suggestionFittings, _suggestionBends, force: true);
