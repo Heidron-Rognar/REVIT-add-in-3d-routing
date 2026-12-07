@@ -25,7 +25,7 @@ Each proposal is scored on the things you actually care about:
 6. Optional controls, all of which re-plan from the same two picks:
    - **Fittings the auto route must use** — exactly that many elbows (0 = straight); the closest counts come back when the number is impossible.
    - **Bends the auto route may use** — `45° and 90°`, `45° only` or `90° only`.
-   - **First run / Second run: connect at** — `End` or `Middle`, whichever the pick supports. Changing the second run only re-plans; changing the first run rebuilds the connection (end ↔ tee/tap) from the same pick, without asking you to pick again.
+   - **First run / Second run: connect at** — `End` or `Middle`, whichever the pick supports. Both first-run connections are built **up front, when Suggest route starts** (so a tap's branch-size dialog appears there, and cancelling it just hides the Middle option). Changing the second run only re-plans; changing the first run swaps to the connection that was already built — nothing is created or prompted at switch time.
    All of these keep the clash field. If a choice leaves nothing buildable — most often `45° only` on a route that has to turn a right angle — the panel says so in red and keeps the draft you already had, rather than silently showing the old 90° route as if the control did nothing.
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
 
