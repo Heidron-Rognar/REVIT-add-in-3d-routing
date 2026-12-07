@@ -11,6 +11,17 @@ Each proposal is scored on the things you actually care about:
 | **Where it connects** | both terminals carry a direction: an **open end** (leave/approach along the connector) or an **interior branch** (leave the main on its left/right/top/bottom perpendicular). Those are the "sides vs top vs bottom" choices |
 | **Quickest** | total centreline length; ranking can be *fewest elbows first* or *shortest first* |
 
+## How to use it
+
+1. Update to a build that contains this feature, open an **orthographic 3D view**, and close any active draft.
+2. **Add-Ins → SmoothRoute → 3D Routing ▾ → Suggest route**.
+3. Pick the **first run**: near a free end to connect it, or inside it to branch off it.
+4. Pick the **second run** the same way. Both may be interior branches.
+5. The draft opens pre-filled with the best proposal. The HUD shows `Suggestion 1/N · …`; press **Next suggestion** in the panel to cycle. A proposal that cannot be adopted is skipped with its reason.
+6. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
+
+No model change happens before Create, and the chosen proposal still goes through the normal source/destination verification.
+
 ## Status
 
 **Implemented and CI-verified (headless, no Revit needed)**
@@ -39,17 +50,15 @@ Note the fourth row: *fewest elbows* and *shortest* genuinely disagree — that 
 
 **Chosen UX (from the project owner):** *any* pair may be proposed — including a mid-pipe branch on either or both ends — and the viewport **cycles one suggestion at a time** (like the existing nearby-target chooser) instead of drawing three ghosts.
 
-**Not implemented yet (next step): the in-Revit picker.**
+**Ribbon wiring (in the code; needs a host build to be proven):**
 
-The engine deliberately knows nothing about Revit. To ship the click-two-elements UX:
+1. `SmoothRoute.ViewportSuggest` on the 3D Routing arrow → `ViewportSuggestCommand`.
+2. Picks two straight runs with a selection filter; the same pick is read once.
+3. `SuggestionPicks` turns each pick into terminals: a free end gives the connector origin + `BasisZ`; an interior pick gives the projected centreline point + four perpendicular directions (both sides, up, down). Interior picks reuse the branch clearance guard, so a suggestion never starts where the tee/tap would refuse.
+4. `SuggestionSet.Build` ranks up to 8 proposals across both elbow styles.
+5. `ViewportRouteSession.StartSuggestions` opens the normal draft with the first proposal already validated (`ViewportRouteDraft.Replace`), captures the real destination for that proposal, and the panel's **Next suggestion** cycles the rest. A proposal rejected by validation or destination capture is skipped with its reason.
 
-1. **Pick** two elements with a selection filter (straight MEP curve end or interior, or an equipment connector).
-2. **Terminals:** for a free end, point = connector origin, outward = connector `BasisZ`. For an interior pick, point = the perpendicular foot from the other element, outward = the chosen perpendicular (left/right/top/bottom variants), which yields the side-selection choices.
-3. **Generate** both styles (`Orthogonal`, `Allow45`) for the chosen ranking, take up to 3.
-4. **Choose:** a small list window with the summary line (`3 elbow(s), 1 at 45°, 4028 mm`) and a ghost preview in the view.
-5. **Adopt:** start the existing viewport session with the chosen points, source = the first element, destination = the second, so Create still does the split/fitting/verification with rollback. No new commit path is introduced.
-
-Until that lands, the geometry is unit-tested but nothing in the ribbon calls it.
+**Known gaps in this first pass:** equipment/family connectors are not suggestion endpoints yet (use `Snap finish · FAMILY CONNECTOR`), rotated/sloped connectors are refused, and there is no obstacle avoidance.
 
 ## Limits to keep honest
 

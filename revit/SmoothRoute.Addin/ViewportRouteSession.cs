@@ -22,6 +22,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly double _annotationRadiusMm;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
+    private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
+    private ElementId? _suggestionTargetId;
+    private bool _suggestionTargetIsEnd;
+    private bool _suggestionTakeoff;
+    private int _suggestionIndex;
     private int _nearbyIndex;
     private long _nearbySearchAfter;
     private string? _nearbyPinnedKey;
@@ -47,10 +52,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string _message = "Click the model area to place the first point. Create real pipes commits clicked points immediately; no extra confirmation.";
 
     private ViewportRouteSession(UIApplication application, RouteOptions options, XYZ start,
-        IRouteSource? source = null)
+        IRouteSource? source = null, IReadOnlyList<SuggestionOption>? suggestions = null)
     {
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
+        _suggestions = suggestions ?? Array.Empty<SuggestionOption>();
         _options = options;
         var shape = !options.IsPipe && !options.IsConduit && _document.GetElement(options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
             ? ductType.Shape : ConnectorProfileType.Round;
@@ -68,7 +74,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             : " First segment must be perpendicular (90°). No main edits occur during preview.");
         else if (source is FamilyConnectorSource) _message = source.CommitDescription + " The first segment is locked to the connector's outward arrow; nothing connects until Create.";
         _server = new RoutePreviewServer(_document, _viewId);
-        _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit); _overlay.PointerChanged += PointerChanged;
+        _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit,
+            suggestions: _suggestions.Count > 0); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
         _ = new WindowInteropHelper(_recoveryWindow) { Owner = application.MainWindowHandle };
@@ -86,6 +93,18 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     public static void Start(UIApplication application, FamilyConnectorPick pick, RouteOptions options) =>
         Start(application, FamilyConnectorSource.Create(application.ActiveUIDocument.Document, pick, options));
+
+    // Suggestion routing: the route is pre-filled from a generated proposal and the panel
+    // cycles through the alternatives. Create still uses the normal source/destination
+    // verification, so nothing is trusted just because the engine proposed it.
+    public static void StartSuggestions(UIApplication application, IRouteSource source, SuggestedRun target,
+        IReadOnlyList<SuggestionOption> options)
+    {
+        if (options.Count == 0) throw new ArgumentException("No suggestion could be generated for these two runs.");
+        var routeOptions = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
+            source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
+        StartSession(application, routeOptions, source.Origin, source, target, options);
+    }
 
     public static void StartNew(UIApplication application, RouteOptions options)
     {
@@ -109,13 +128,21 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         StartSession(application, options, Feet(seed));
     }
 
-    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null)
+    private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null,
+        SuggestedRun? target = null, IReadOnlyList<SuggestionOption>? suggestions = null)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
         RouteDefaults.Remember(options); // later dialog-free equipment picks reuse this type/system
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
-        var session = new ViewportRouteSession(application, options, start, source);
+        var session = new ViewportRouteSession(application, options, start, source, suggestions);
         Current = session;
+        if (target is not null && suggestions is { Count: > 0 })
+        {
+            session._suggestionTargetId = target.RunId;
+            session._suggestionTargetIsEnd = target.IsEnd;
+            session._suggestionTakeoff = target.Takeoff;
+            session.AdoptSuggestion(1);
+        }
         try
         {
             session._server.Register();
@@ -143,6 +170,38 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         Enqueue(new ViewportRequest(ViewportOperation.Resume)); Execute(application);
     }
     public string GetName() => "SmoothRoute 3D viewport route preview and commit";
+
+    // Adopt one generated proposal: run it through the same validation as clicked points,
+    // capture the real destination so Create still verifies it, and keep the previous draft
+    // when a proposal is refused. Failed proposals fall through to the next candidate.
+    private void AdoptSuggestion(int index)
+    {
+        if (_suggestions.Count == 0 || _suggestionTargetId is not { } targetId) return;
+        var start = Math.Clamp(index, 1, _suggestions.Count);
+        for (var attempt = 0; attempt < _suggestions.Count; attempt++)
+        {
+            var position = (start - 1 + attempt) % _suggestions.Count + 1;
+            var option = _suggestions[position - 1];
+            try
+            {
+                var destination = RouteDestination.Capture(_application.ActiveUIDocument, _options,
+                    Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
+                    _source?.SourceId, endpoint: _suggestionTargetIsEnd);
+                _draft.Replace(option.Route.Points);
+                _destination = destination;
+                _suggestionIndex = position;
+                _commitFeedback.Clear();
+                _message = SuggestionSet.Describe(_suggestions, position) +
+                    ". Preview only: Create builds it, Next suggestion cycles, Backspace removes the finish.";
+                _dirty = true;
+                return;
+            }
+            catch (Exception ex)
+            {
+                _message = $"Suggestion {position} cannot be connected: {ex.Message} Trying the next one.";
+            }
+        }
+    }
 
     private void PointerChanged(ScreenPosition? pointer) { _pointer = pointer; _dirty = true; }
     private void Enqueue(ViewportRequest request)
@@ -306,6 +365,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         catch (System.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
                         catch (Exception ex) { _message = "Finish not snapped; draft unchanged. " + ex.Message; }
                         _requests.Clear(); _overlay.ShowDrawing(bounds); redraw = true; break;
+                    case ViewportOperation.NextSuggestion when _suggestions.Count > 0:
+                        AdoptSuggestion(_suggestionIndex + 1); redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
                         if (_destination is not null) { _message = "Finish is locked. Create to connect, or Backspace to remove the finish and keep drawing."; break; }
                         if (!Project(screen, out var pick, out var pickError)) _message = pickError;

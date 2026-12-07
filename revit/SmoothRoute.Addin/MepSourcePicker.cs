@@ -39,6 +39,11 @@ internal static class MepSourcePicker
             ? new AutoPick(source, null) : null;
     }
 
+    // Suggestion routing picks both runs up front and then needs a source from an existing
+    // reference without a second PickObject prompt.
+    public static IRouteSource? PickFrom(UIDocument uiDocument, Reference reference, bool branch, bool allow45 = false) =>
+        Pick(uiDocument, reference, branch, allow45);
+
     private static IRouteSource? Pick(UIDocument uiDocument, Reference reference, bool branch, bool allow45 = false) =>
         uiDocument.Document.GetElement(reference.ElementId) switch
         {
