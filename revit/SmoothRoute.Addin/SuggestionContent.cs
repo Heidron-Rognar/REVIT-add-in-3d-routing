@@ -17,7 +17,12 @@ internal static class SuggestionContent
         var names = string.Join(" ", elbows.Names);
         // A name is only a hint: Revit can serve 45° from a generic elbow family that never says
         // "45" in its name, which is why this is worded as a warning and never blocks anything.
-        return names.Contains("45", StringComparison.Ordinal)
+        var has45 = names.Contains("45", StringComparison.Ordinal);
+        if (bends == SuggestionBends.Only45)
+            return has45
+                ? "45° only · every corner is cut with two 45° elbows and a short diagonal"
+                : "45° only · every corner is cut with two 45° elbows, but this type's elbow content does not name a 45° family, so Create may refuse";
+        return has45
             ? string.Empty
             : "elbow content does not name a 45° family · if a 45° bend fails, set Bends to 90° only";
     }

@@ -263,18 +263,30 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (starts.Count == 0 || ends.Count == 0) return;
         if (!force && fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
             return;   // same request, same draft
+        // A bend needs room for itself plus the fitting the route leaves from (the new union,
+        // elbow or tee at the source, the tee/elbow at the target). Two minimum legs is what
+        // keeps Create from trying to seat an elbow on a 200 mm stub next to a fresh fitting.
+        var startLead = 2 * _suggestionMinimumMm;
         var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, _suggestionMinimumMm,
-            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends);
+            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends,
+            startLeadMm: startLead, endLeadMm: 2 * _suggestionMinimumMm);
         _suggestionFittings = fittings;
         _suggestionBends = bends;
         _suggestionContentNote = SuggestionContent.Describe(_document, _options.TypeId, _options.CategoryName, bends);
         if (plan.Options.Count == 0)
         {
+            // Drop the previous proposal instead of leaving a route on screen that contradicts
+            // the settings: otherwise "45° only" silently stayed a 90° route that Create built.
+            _suggestions = Array.Empty<SuggestionOption>();
+            _suggestionIndex = 0;
+            _destination = null;
+            _lastCandidate = null; _lastCandidateValid = false;
+            ResetDraft();
             _suggestionNotice = bends == SuggestionBends.Only45
-                ? "No route can be built from 45° bends alone here: a right-angle turn needs a 90° elbow, so the draft on screen is unchanged. Set Bends back to 45° + 90°."
+                ? "No route here uses 45° bends only, and a 90° route is not offered while Bends is 45° only. The draft was cleared — set Bends back to 45° + 90°, or pick another connection."
                 : plan.Note.Length > 0
-                    ? $"No route matches these settings · {plan.Note}. The draft on screen is unchanged."
-                    : "No clash-free route matches the current connection type, fittings or bends. The draft on screen is unchanged.";
+                    ? $"No route matches these settings · {plan.Note}. The draft was cleared, so nothing stale can be created. Change the settings or the connection."
+                    : "No clash-free route matches the current connection type, fittings or bends. The draft was cleared, so nothing stale can be created.";
             _message = _suggestionNotice;
             _dirty = true;
             return;
@@ -333,10 +345,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _annotationRadiusMm = source.IsPipe || source.IsConduit
                 ? source.DiameterMm / 2
                 : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
-            _draft = new ViewportRouteDraft(Mm(source.Origin),
-                source.DraftOutward is { } outward ? Direction(outward) : null, _draftMinimumMm,
-                awaitingAnchor: false, branchAxis: source.PerpendicularAxis is { } axis ? Direction(axis) : null,
-                allow45Branch: source.Allows45Branch);
+            ResetDraft();
             _destination = null;
             _lastCandidate = null; _lastCandidateValid = false;
             _suggestionStartIsEnd = isEnd;
@@ -348,6 +357,17 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _suggestionNotice = $"Could not switch the first run to its {(isEnd ? "end" : "middle")}: {ex.Message} The draft is unchanged.";
             _dirty = true;
         }
+    }
+
+    // Back to a draft that holds only the connection itself (source end or branch point), so no
+    // route survives a settings change that could not be satisfied.
+    private void ResetDraft()
+    {
+        if (_source is not { } source) return;
+        _draft = new ViewportRouteDraft(Mm(source.Origin),
+            source.DraftOutward is { } outward ? Direction(outward) : null, _draftMinimumMm,
+            awaitingAnchor: false, branchAxis: source.PerpendicularAxis is { } axis ? Direction(axis) : null,
+            allow45Branch: source.Allows45Branch);
     }
 
     private void PointerChanged(ScreenPosition? pointer) { _pointer = pointer; _dirty = true; }

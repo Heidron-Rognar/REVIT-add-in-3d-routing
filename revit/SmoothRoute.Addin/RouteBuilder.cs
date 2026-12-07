@@ -109,12 +109,19 @@ internal static class RouteBuilder
                 var cosine = incoming.DotProduct(outgoing) / (incoming.GetLength() * outgoing.GetLength());
                 var angle = Math.Acos(Math.Clamp(cosine, -1, 1)) * 180 / Math.PI;
                 var bend = Math.Round(angle / 45, MidpointRounding.AwayFromZero) * 45;
-                var wanted = Math.Max(SuggestionFitRoom.FloorMm, Math.Round(2 * Math.Max(options.DiameterMm, Math.Max(options.WidthMm, options.HeightMm)) / 10) * 10);
+                // Pipes and conduits carry placeholder width/height values, so the size that
+                // matters has to come from the same fit-room rule the suggestion engine used.
+                var wanted = SuggestionFitRoom.MinimumLegMm(!options.IsPipe && !options.IsConduit,
+                    options.DiameterMm, options.WidthMm, options.HeightMm);
+                var sourceFitting = i == 0 && source is not null;
+                if (sourceFitting) wanted *= 2;   // the fitting that joins the source takes straight of its own
                 throw new InvalidOperationException(
                     $"Could not place the elbow at route point {i + 2}: a {bend:0}° bend with {before:0} mm before it and {after:0} mm after it. " +
                     $"Revit needs an elbow family that supports that angle, and roughly {wanted:0} mm of straight on each side of it for this size. " +
                     (Math.Min(before, after) < wanted
-                        ? "This bend is too tight for the fitting — take a suggestion with wider legs, or move the connection further from the corner. "
+                        ? (sourceFitting
+                            ? "This is the first bend after the source fitting (the union, elbow or tee that joins the route), and it sits too close to it to seat an elbow — take a suggestion with a wider first leg, or move the connection further out. "
+                            : "This bend is too tight for the fitting — take a suggestion with wider legs, or move the connection further from the corner. ")
                         : "The legs are long enough, so the type most likely has no elbow for that angle — add the matching 45°/90° elbow to the type's routing preferences, or switch the panel's Bends control to 90° only. ") +
                     ex.Message, ex);
             }

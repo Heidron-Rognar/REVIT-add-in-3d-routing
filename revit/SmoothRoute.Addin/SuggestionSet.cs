@@ -35,7 +35,7 @@ public static class SuggestionSet
     public static SuggestionPlan Plan(IReadOnlyList<RouteTerminal> starts, IReadOnlyList<RouteTerminal> ends,
         SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 6,
         int? targetElbows = null, double detourMm = 300, RouteClearanceField? clearance = null,
-        SuggestionBends bends = SuggestionBends.Both)
+        SuggestionBends bends = SuggestionBends.Both, double startLeadMm = 0, double endLeadMm = 0)
     {
         if (starts is null || ends is null || starts.Count == 0 || ends.Count == 0)
             throw new ArgumentException("Suggestion routing needs at least one connection terminal on each side.");
@@ -63,7 +63,8 @@ public static class SuggestionSet
                         // A deeper per-pair pool: filtering by a fitting count needs the routes
                         // that a "first three" cut would throw away.
                         routes = SuggestionRouting.Suggest(starts[start], ends[end], style, ranking, minimumSegmentMm,
-                            maxResults: 9, detourMm: detourMm, clearance: clearance, bends: bends);
+                            maxResults: 9, detourMm: detourMm, clearance: clearance, bends: bends,
+                            startLeadMm: startLeadMm, endLeadMm: endLeadMm);
                     }
                     catch (ArgumentException)
                     {
