@@ -9,7 +9,7 @@ accepts what validation rejects, a browser-lab type error.
 | Job | Runner | Command | Proves |
 | --- | --- | --- | --- |
 | **Core checks (Revit-free)** | ubuntu-latest + .NET 8 | `dotnet run -c Release --project tests/SmoothRoute.CoreTests` | 132 geometry/decision checks: route normalisation, plane + Ortho + diagonal snapping, compass locks, viewport draft accept/undo, branch pick projection, **45°/90° branch angles, wye snapping, wye + finish pre-flight advisors, and the suggestion-routing engine (elbow/45°/length scoring, terminal approach rules)**, BOM state comparisons |
-| **C# syntax** | ubuntu-latest + Python 3.12 | `python scripts/check-csharp-syntax.py` | Every `revit/**` and `tests/**` `.cs` file still parses (tree-sitter, no Revit needed) |
+| **C# syntax** | ubuntu-latest + Python 3.12 | `python scripts/check-csharp-syntax.py` then `python scripts/check-revit-usings.py` | Every `revit/**` and `tests/**` `.cs` file still parses (tree-sitter), and files using `Pipe`/`Duct`/`Conduit` in type position import their Revit namespace (the CS0246/CS0122 class of error a host build would otherwise catch) |
 | **Browser lab** | ubuntu-latest + Node 22 | `npm ci && npm run typecheck && npm test` | The Vite/React lab typechecks and its routing tests pass |
 
 All three are dependency-free of Autodesk: no secrets, no activation, no Revit install.
@@ -36,6 +36,9 @@ dotnet run --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj
 
 # C# syntax only (needs Python 3 + pip install tree_sitter tree_sitter_c_sharp)
 python scripts/check-csharp-syntax.py
+
+# Revit MEP namespace heuristic (no dependencies)
+python scripts/check-revit-usings.py
 
 # Browser lab
 npm ci && npm run typecheck && npm test
