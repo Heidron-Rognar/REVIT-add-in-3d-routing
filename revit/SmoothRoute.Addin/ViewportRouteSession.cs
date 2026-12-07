@@ -15,7 +15,7 @@ namespace SmoothRoute;
 internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> Options,
     IReadOnlyList<RouteTerminal> StartEnds, IReadOnlyList<RouteTerminal> StartMiddles,
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
-    bool StartIsEnd, bool EndIsEnd, int? Fittings, string Note, RouteClearanceField? Clearance);
+    bool StartIsEnd, bool EndIsEnd, int? Fittings, bool Allow45, double MinimumSegmentMm, string Note, RouteClearanceField? Clearance);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -39,6 +39,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private bool _suggestionStartIsEnd, _suggestionEndIsEnd;
     private RouteClearanceField? _suggestionClearance;
     private int? _suggestionFittings;
+    private bool _suggestionAllow45 = true;
+    private double _suggestionMinimumMm = 100;
     private string _suggestionNote = "";
     private ElementId? _suggestionTargetId;
     private bool _suggestionTargetIsEnd;
@@ -82,6 +84,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionEndIsEnd = suggestions?.EndIsEnd ?? true;
         _suggestionClearance = suggestions?.Clearance;
         _suggestionFittings = suggestions?.Fittings;
+        _suggestionAllow45 = suggestions?.Allow45 ?? true;
+        _suggestionMinimumMm = suggestions?.MinimumSegmentMm ?? 100;
         _suggestionNote = suggestions?.Note ?? "";
         _options = options;
         var shape = !options.IsPipe && !options.IsConduit && _document.GetElement(options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
@@ -233,15 +237,17 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     // The panel's fitting count re-plans from the terminals the picks produced, so changing it
     // never asks for another pick. A count nothing can satisfy keeps the current draft.
-    private void ReplanSuggestions(int? fittings)
+    private void ReplanSuggestions(int? fittings, bool allow45)
     {
         var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
         var ends = _suggestionEndIsEnd ? _suggestionEndEnds : _suggestionEndMiddles;
         if (starts.Count == 0 || ends.Count == 0) return;
-        if (fittings == _suggestionFittings && _suggestions.Count > 0) return;   // same request, same draft
-        var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows,
-            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance);
+        if (fittings == _suggestionFittings && allow45 == _suggestionAllow45 && _suggestions.Count > 0)
+            return;   // same request, same draft
+        var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, _suggestionMinimumMm,
+            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, allow45: allow45);
         _suggestionFittings = fittings;
+        _suggestionAllow45 = allow45;
         if (plan.Options.Count == 0)
         {
             _message = plan.Note.Length > 0
@@ -422,7 +428,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.PreviousSuggestion when _suggestions.Count > 0:
                         AdoptSuggestion(_suggestionIndex <= 1 ? _suggestions.Count : _suggestionIndex - 1); redraw = true; break;
                     case ViewportOperation.SetFittings when _suggestionStartEnds.Count + _suggestionStartMiddles.Count > 0:
-                        ReplanSuggestions(request.Value < 0 ? null : (int)Math.Round(request.Value));
+                        ReplanSuggestions(request.Value < 0 ? null : (int)Math.Round(request.Value), _suggestionAllow45);
+                        redraw = true; break;
+                    case ViewportOperation.SetBends when _suggestionStartEnds.Count + _suggestionStartMiddles.Count > 0:
+                        ReplanSuggestions(_suggestionFittings, request.Value > 0);
                         redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
                         if (_destination is not null) { _message = "Finish is locked. Create to connect, or Backspace to remove the finish and keep drawing."; break; }

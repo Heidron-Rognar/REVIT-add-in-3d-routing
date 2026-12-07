@@ -42,10 +42,15 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                 : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
             var clearance = SuggestionObstacles.Collect(uiDocument.Document,
                 new[] { first.ElementId, second.ElementId }, starts, ends, radius);
-            var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8, clearance: clearance);
+            // A bend needs straight either side of it, so the legs scale with the size: a Ø300
+            // run cannot seat an elbow in 100 mm, which is what made Create fail on a tight leg.
+            var minimumLeg = SuggestionFitRoom.MinimumLegMm(!source.IsPipe && !source.IsConduit,
+                source.DiameterMm, source.WidthMm, source.HeightMm);
+            var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
+                maxResults: 8, clearance: clearance);
             if (plan.Options.Count == 0)
             {
-                var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8);
+                var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg, maxResults: 8);
                 throw new ArgumentException(unfiltered.Options.Count > 0
                     ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
                     : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
@@ -53,7 +58,7 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
                     start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
-                    startIsEnd, targetIsEnd, plan.TargetElbows, plan.Note, clearance));
+                    startIsEnd, targetIsEnd, plan.TargetElbows, true, minimumLeg, plan.Note, clearance));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }

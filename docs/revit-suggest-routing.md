@@ -11,6 +11,8 @@ Each proposal is scored on the things you actually care about:
 | **Where it connects** | you choose it per side: **END** (the free connector) or **MIDDLE** (branch off the run). So end → end, end → middle, middle → end and middle → middle are all available. Each terminal carries a direction, and a middle connection carries four (both sides, up, down) so the engine can try each |
 | **Quickest** | total centreline length; ranking can be *fewest elbows first* or *shortest first* |
 | **Clash avoidance** | every candidate is tested against the pipe/duct/conduit centre-lines around the two picks — **with their insulation thickness added** — and against the bodies of **fittings and mechanical equipment**. A route closer than *(new radius + their radius + 50 mm)*, or one that passes through a fitting/equipment box, is thrown away before ranking. If nothing survives, you are told that instead of being shown the hit |
+| **Room for the fitting** | every leg is at least **two run sizes long** (floor 100 mm) — a Ø300 run gets 600 mm legs — because a socket elbow takes roughly its own diameter out of each side. The sideways leg of a detour scales the same way |
+| **Bends allowed** | panel control: `45° and 90°` or `90° only`; use 90° only when the type has no 45° elbow content |
 | **Fitting count you want** | the panel's **Fittings the auto route must use** list filters the proposals to routes using exactly that many elbows (0 = straight run). If nothing needs that many, the closest counts are shown and the status line says so instead of silently ignoring you |
 
 ## How to use it
@@ -20,7 +22,9 @@ Each proposal is scored on the things you actually care about:
 3. Pick the **first run**, then the **second run** (a click near a free end, or inside the run).
 4. If both runs offer more than one option, a dialog asks **how to connect**: `END → END`, `END → MIDDLE`, `MIDDLE → END`, `MIDDLE → MIDDLE`. Only the combinations the two picks support are listed; when there is only one, the dialog is skipped. Every route is clash-checked against the nearby runs before it is offered.
 5. The draft opens pre-filled with the best proposal. The HUD shows `Suggestion 1/N · …`; **◀ Previous suggestion** and **Next suggestion ▶** cycle both ways, and a proposal that cannot be adopted is skipped with its reason.
-6. Optional: choose a number in **Fittings the auto route must use**. The proposals are re-planned from the same two picks (no re-picking) and filtered to routes with exactly that many elbows; if the count is impossible the nearest counts come back and the HUD says "no route needs exactly N fitting(s) · closest counts shown".
+6. Optional controls, all of which re-plan from the same two picks:
+   - **Fittings the auto route must use** — exactly that many elbows (0 = straight); the closest counts come back when the number is impossible.
+   - **Bends the auto route may use** — `45° and 90°` or `90° only`.
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
 
 No model change happens before Create, and the chosen proposal still goes through the normal source/destination verification.
@@ -65,6 +69,8 @@ Note the fourth row: *fewest elbows* and *shortest* genuinely disagree — that 
 3. `SuggestionPicks` turns each pick into terminals: a free end gives the connector origin + `BasisZ`; an interior pick gives the projected centreline point + four perpendicular directions (both sides, up, down). Interior picks reuse the branch clearance guard, so a suggestion never starts where the tee/tap would refuse.
 4. `SuggestionPicks` now returns *both* terminal sets per pick (every free connector, and the four middle directions), and `ViewportSuggestCommand` asks which connection type to use. `SuggestionSet.Plan` ranks up to 8 clash-free proposals across both elbow styles, honouring the requested fitting count when one is set.
 5. `ViewportRouteSession.StartSuggestions` opens the normal draft with the first proposal already validated (`ViewportRouteDraft.Replace`), captures the real destination for that proposal, and the panel's **Next suggestion** cycles the rest. A proposal rejected by validation or destination capture is skipped with its reason. The panel keeps both terminal sets and the clearance field, so changing the fitting count re-plans without another pick and without losing the clash check. **◀ Previous suggestion** cycles backwards (wrapping).
+
+**When Create refuses an elbow**, the message names the route point, the bend angle and the two leg lengths around it, and says whether the leg is too short or the type is missing that angle. If the legs look long enough, the type has no elbow for that angle: switch **Bends** to `90° only` or add the 45° elbow family to the type's routing preferences.
 
 **Known gaps in this first pass:** equipment/family connectors are not suggestion endpoints yet (use `Snap finish · FAMILY CONNECTOR`), rotated/sloped connectors are refused, and the detour offset is a fixed 300 mm.
 
