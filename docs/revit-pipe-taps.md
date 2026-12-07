@@ -64,6 +64,18 @@ Main type/system/level/diameter, unchanged main endpoints/length, original outer
 
 **Native validation is still required:** no BI spud family/RVT or Revit host is available here, so this is a correction to the verifier's size assumption, not a claim that every BI spud family/size is supported. Reproduce the reported family and sizes with a disposable project copy. Test equal and smaller branches, source and destination Tap, all four approach directions, preserved existing taps/connections, and one-step Undo. Force disconnected/wrong-owner or branch-size mismatch failures and ensure rollback still removes all temporary tap/route edits. If it still rejects, capture the new role-specific diagnostic before changing routing content.
 
+## Branch port left disconnected after native takeoff creation
+
+A later CHWP attempt created a two-port Ø150 tap with one main attachment, but the verifier found **zero direct physical connections to the new Ø150 branch**. Equal radii alone do not establish a connection. This differs from the earlier main-body radius comparison and the custom rectangular duct-frame issue.
+
+After `NewTakeoffFitting`, this branch now attempts a narrowly bounded completion **only if** no tap-to-branch physical pair exists, the configured fitting has exactly two physical ports, exactly one port has a proven main-body connection, and exactly one remaining port is free. The new branch's near endpoint must also be free and of matching round-piping diameter. Its far endpoint and existing far neighbors are retained.
+
+The fitting's free endpoint must lie on the original requested branch centerline between the chosen main anchor and the far end, face toward that far end, and leave a usable branch length. Only the **new route pipe's near endpoint** may be trimmed along that centerline to the port position. Neither the existing main nor fitting is moved, split, rotated or resized. The code reacquires connectors after regeneration, accepts a direct auto-connection if one occurred while seating, or calls `ConnectTo` on the two exact free ports. It then verifies a real **bidirectional direct link**, unchanged fitting port positions/directions/radii, preserved far endpoint/neighbors and all existing main/family/size/takeoff checks. No inserted union/reducer or proximity-only success is substituted. The same completion applies to source-first and terminal taps.
+
+If the free port is ambiguous, occupied, offset sideways, wrong-facing, mismatched, leaves too little pipe, or any invariant fails, the whole route rolls back. Normal native auto-connected taps take the existing validation path without a seating edit. Diagnostics now include port positions, outward directions and physical peer IDs as well as sizes/types.
+
+**Unverified in Revit:** the actual CHWP family/model is unavailable here. Test both source and terminal taps, all approach directions, custom spud takeoff lengths, existing far elbows/neighbors, already-connected native taps and forced wrong-facing/off-axis/occupied ports. Confirm only the new branch end is shortened, a real connection is present after save/reopen, the main and all existing taps/outer neighbors are unchanged, failure leaves no model remnants and one Undo restores a successful route.
+
 ## If Enter / Create appears stuck on a cyan draft
 
 An accepted cyan route can be eligible for Create while Revit still rejects a junction, a later elbow, a connection verification or saved-label persistence. Successful Create closes routing immediately; failure must not be treated as success or leave partial model edits.
@@ -76,4 +88,4 @@ Required host regression: test both Enter and the Create button on a one-leg acc
 
 ## Update
 
-Close Revit, launch **Update SmoothRoute** from Windows Start, review the commit and enter **Y**. The updater downloads this branch's latest source and runs the regular tests/build/backup/install. See [updating](updating.md). Do not bypass a failing build with SkipBuild.
+These latest compatibility changes are on the development branch, not main. Download/extract the [branch source ZIP](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/archive/refs/heads/arena/3976ee1c-revit-add-in-3d-routing.zip), close Revit and run the normal installer from that extracted root with the actual Revit 2026 path. The regular updater currently follows **main**, so it can replace the branch preview. See [updating](updating.md). Do not bypass a failing build with SkipBuild.

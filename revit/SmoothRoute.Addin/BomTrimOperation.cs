@@ -35,16 +35,16 @@ internal static class BomTrimOperation
     private sealed record GapResult(ElementId First, ElementId Second, ElementId Type, ElementId Level, ElementId SystemType,
         string Profile, string OuterFrameA, string OuterFrameB, XYZ A, XYZ B, XYZ GapA, XYZ GapB, double OriginalLength, Peer[] AtA, Peer[] AtB);
 
-    public static IReadOnlyList<BomTrimResultRow> Apply(Document document, View view, BomGapCut cut, BomTrimSnapshot plan)
+    public static IReadOnlyList<BomTrimResultRow> Apply(Document document, BomCutViewScope scope, BomTrimSnapshot plan)
     {
-        if (cut.GapLength != BomGapCut.GapFeet) throw new ArgumentException("This command uses an exact 1 mm gap only.");
+        scope.Stroke.Validate();
         using var all = new TransactionGroup(document, "SmoothRoute — Split straights with 1 mm gap (keep both)");
         if (all.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start gap safety group.");
         try
         {
             var results = new List<BomTrimResultRow>();
             foreach (var item in plan.Items)
-                results.Add(item.Action == BomTrimAction.Review ? Row(item, "Skipped — unchanged", item.Reason) : ApplyOne(document, view, cut, item));
+                results.Add(item.Action == BomTrimAction.Skip ? Row(item, "Skipped — unchanged", item.Reason) : ApplyOne(document, scope, item));
             if (all.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize split-with-gap.");
             return results;
         }
@@ -54,25 +54,27 @@ internal static class BomTrimOperation
                 throw new InvalidOperationException("Could not verify full rollback. Do not save; reopen the saved BOM copy.");
         }
     }
-    private static BomTrimResultRow ApplyOne(Document document, View view, BomGapCut cut, BomTrimItem item)
+    private static BomTrimResultRow ApplyOne(Document document, BomCutViewScope scope, BomTrimItem item)
     {
         using var group = new TransactionGroup(document, "SmoothRoute — Verify one gap split");
         if (group.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not isolate a gap-split check.");
-        var audit = new BomTrimAudit(document, view);
+        var audit = new BomTrimAudit(document, scope.View);
         document.Application.DocumentChanged += audit.Changed;
         try
         {
             var element = document.GetElement(new ElementId(item.Id));
             if (element is not MEPCurve run || BomTrimReader.Protected(element)) throw new InvalidOperationException("No longer a supported native straight.");
-            if (BomTrimReader.EditBlock(element) is { } blocked) throw new InvalidOperationException(blocked);
-            audit.TrackNeighbors(new(new[] { item }, 0, 0));
+            var current = BomTrimReader.Candidate(document, scope, element);
+            if (current is null) throw new InvalidOperationException("Run no longer crosses the visible finite stroke; unchanged.");
+            if (current.Action != BomTrimAction.SplitWithGap) throw new InvalidOperationException(current.Reason);
+            audit.TrackNeighbors(new(new[] { item }));
             audit.CaptureRunAuxiliaries(run); // before native edits; no guessed generic-Element whitelist
             GapResult result;
             using (var transaction = new Transaction(document, BomTrimAudit.TransactionName))
             {
                 if (transaction.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start split-with-gap.");
                 var failures = BomTrimFailures.Configure(transaction);
-                result = Split(document, run, cut, audit);
+                result = Split(document, run, scope.Stroke.Gap, audit);
                 ValidateResult(document, result); // verify before AND after commit/updaters
                 audit.RequiresObservation = true;
                 failures.Commit(transaction);
@@ -80,7 +82,7 @@ internal static class BomTrimOperation
             ValidateResult(document, result);
             audit.Validate();
             if (group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize this gap split.");
-            return Row(item, "Split with 1 mm gap", $"Both pieces kept: IDs {result.First.Value} and {result.Second.Value}. Gap is 1 mm along the centerline, centered at the drawn elevation; both gap ends open. No outside-side deletion." + audit.AuxiliarySummary);
+            return new(item.Id, item.Category, item.Name, "Split with 1 mm gap", $"Both pieces kept: IDs {result.First.Value} and {result.Second.Value}. Gap is 1 mm along the centerline, centered at the drawn elevation; both gap ends open. No outside-side deletion." + audit.AuxiliarySummary, result.First.Value == item.Id ? result.Second.Value : result.First.Value);
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }

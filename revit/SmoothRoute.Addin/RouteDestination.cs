@@ -7,7 +7,7 @@ using Autodesk.Revit.UI.Selection;
 
 namespace SmoothRoute;
 
-internal enum DestinationKind { OpenEnd, Tee, DuctTakeoff, PipeTap }
+internal enum DestinationKind { OpenEnd, Tee, DuctTakeoff, PipeTap, FamilyConnector }
 
 // Identity/geometry snapshot only. Pick and preview never transact. All fitting work is
 // performed by RouteBuilder inside its one rollback boundary, including a true duct takeoff.
@@ -23,6 +23,8 @@ internal sealed class RouteDestination
     private readonly bool _pipe, _conduit;
     private readonly ConduitConnection? _conduitConnection;
     private readonly PipeTapConnection? _pipeTapConnection;
+    private readonly FamilyConnectorDestination? _familyConnection;
+    public bool IsFamilyConnector => _familyConnection is not null;
     private readonly ConnectorProfileType _shape;
     private readonly double _width, _height, _diameter;
     private readonly int _endId;
@@ -36,7 +38,7 @@ internal sealed class RouteDestination
     public XYZ MainStart { get; }
     public XYZ MainEnd { get; }
     public DestinationKind Kind { get; }
-    public string Label => $"FINISH → {(_conduit ? "CONDUIT" : _pipe ? "PIPE" : "DUCT")} {TargetId} · " + (Kind switch
+    public string Label => _familyConnection?.Label ?? $"FINISH → {(_conduit ? "CONDUIT" : _pipe ? "PIPE" : "DUCT")} {TargetId} · " + (Kind switch
     {
         DestinationKind.OpenEnd => "OPEN END (union / elbow)",
         DestinationKind.PipeTap => "PIPE TAP (routing preference · main not split)",
@@ -63,6 +65,19 @@ internal sealed class RouteDestination
         _taps = Taps(main).Select(c => new TapState(c.Origin, Peers(c))).ToArray();
         _ends = ends.Select(c => new EndState(c.Id, c.Origin, c.CoordinateSystem.BasisX, c.CoordinateSystem.BasisZ, Peers(c))).ToArray();
     }
+
+    private RouteDestination(FamilyConnectorDestination family, RouteOptions options)
+    {
+        _familyConnection = family; Kind = DestinationKind.FamilyConnector;
+        TargetId = family.OwnerId; Point = MainStart = family.Point; MainEnd = Point + family.Outward * 0.5;
+        _pipe = options.IsPipe; _conduit = options.IsConduit;
+        _shape = family.Shape; _diameter = family.Diameter; _width = family.Width; _height = family.Height;
+        _widthAxis = family.RouteWidthAxis; _outward = family.Outward;
+        _typeId = _levelId = ElementId.InvalidElementId; _systemId = options.SystemTypeId;
+        _ends = Array.Empty<EndState>(); _taps = Array.Empty<TapState>(); _endId = -1;
+    }
+    public static RouteDestination PickFamily(UIDocument ui, RouteOptions options, XYZ previous, ElementId? sourceId) =>
+        new(FamilyConnectorDestination.Pick(ui, options, previous, sourceId), options);
 
     public static RouteDestination Pick(UIDocument uiDocument, RouteOptions options, XYZ anchor, bool takeoff, ElementId? sourceId)
     {
@@ -144,6 +159,7 @@ internal sealed class RouteDestination
 
     public void ValidateRouteOptions(Document document, RouteOptions options)
     {
+        if (_familyConnection is { } family) { family.ValidateRouteOptions(document, options); return; }
         if (_pipe != options.IsPipe || _conduit != options.IsConduit)
             throw new ArgumentException("The route and destination must be the same category (pipe, duct or conduit).");
         if (_conduit)
@@ -176,6 +192,7 @@ internal sealed class RouteDestination
 
     public void Validate(Document document, XYZ previous)
     {
+        if (_familyConnection is { } family) { family.Validate(document, previous); return; }
         if (_conduitConnection is { } conduit) { conduit.Validate(document); conduit.ValidateDirection(previous); return; }
         if (_pipeTapConnection is { } tap) { tap.Validate(document); tap.ValidateDirection(previous); return; }
         if (Kind == DestinationKind.Tee && document.GetElement(TargetId) is Pipe pipe && PipeJunctionPreference.UsesTap(pipe))
@@ -227,6 +244,7 @@ internal sealed class RouteDestination
 
     public ElementId Join(Document document, MEPCurve lastSegment, XYZ previous)
     {
+        if (_familyConnection is { } family) return family.Join(document, lastSegment, previous);
         if (_conduitConnection is { } conduit) return conduit.Join(document, lastSegment, previous);
         if (_pipeTapConnection is { } tap) return tap.Join(document, lastSegment, previous);
         Validate(document, previous); _splitId = ElementId.InvalidElementId;
@@ -257,6 +275,7 @@ internal sealed class RouteDestination
 
     public void Verify(Document document, MEPCurve lastSegment, ElementId fittingId)
     {
+        if (_familyConnection is { } family) { family.Verify(document, lastSegment); return; }
         if (_conduitConnection is { } conduit) { conduit.VerifyConnection(document, lastSegment, fittingId); return; }
         if (_pipeTapConnection is { } tap) { tap.VerifyConnection(document, lastSegment, fittingId); return; }
         var main = Resolve(document, TargetId); CheckMainProperties(main);
@@ -286,9 +305,9 @@ internal sealed class RouteDestination
             var pairs = (from p in ports from c in physical where p.IsConnectedTo(c) select (Port: p, Curve: c)).ToList();
             if (pairs.Count != 1) throw new InvalidOperationException("The finish fitting is not physically connected to every required owner.");
             var pair = pairs[0];
-            if (!SameProfile(pair.Port, pair.Curve) || (pair.Port.Shape == ConnectorProfileType.Rectangular && Math.Abs(pair.Port.CoordinateSystem.BasisX.DotProduct(pair.Curve.CoordinateSystem.BasisX)) < 1 - 1e-6))
-                throw new InvalidOperationException("A finish fitting has mismatched dimensions/profile or rectangular roll.");
-            if (Kind != DestinationKind.DuctTakeoff && !MatchesMain(pair.Port))
+            if (!SameProfile(pair.Port, pair.Curve))
+                throw new InvalidOperationException("A finish fitting has mismatched physical openings. Duct/run: " + ConnectorProfiles.Describe(pair.Curve) + ". Fitting: " + ConnectorProfiles.Describe(pair.Port));
+            if (Kind != DestinationKind.DuctTakeoff && !MatchesMain(pair.Curve))
                 throw new InvalidOperationException("A reducing finish fitting was created instead of a same-size join/tee.");
         }
         if (Kind == DestinationKind.DuctTakeoff)
@@ -315,7 +334,7 @@ internal sealed class RouteDestination
                 if (_routeWidths.TryGetValue(segment.Id, out var width) && Math.Abs(end.CoordinateSystem.BasisX.DotProduct(width)) < 1 - 1e-6)
                     throw new InvalidOperationException("A finish fitting changed the rectangular route roll.");
                 foreach (var peer in end.AllRefs.Cast<Connector>().Where(c => c.Owner.Id != segment.Id && c.ConnectorType != ConnectorType.Logical && end.IsConnectedTo(c)))
-                    if (!SameProfile(end, peer)) throw new InvalidOperationException("A route fitting changed the branch profile/dimensions.");
+                    if (!SameProfile(end, peer)) throw new InvalidOperationException("A route fitting changed the physical branch opening. Run: " + ConnectorProfiles.Describe(end) + ". Peer: " + ConnectorProfiles.Describe(peer));
             }
         }
     }
@@ -356,8 +375,9 @@ internal sealed class RouteDestination
         ? Math.Abs(c.Radius * 2 - _diameter) < 1e-6 : Math.Abs(c.Width - _width) < 1e-6 && Math.Abs(c.Height - _height) < 1e-6);
     private static Profile ReadProfile(Connector c) => c.Shape == ConnectorProfileType.Round
         ? new(c.Shape, c.Radius, 0) : new(c.Shape, c.Width, c.Height);
-    private static bool SameProfile(Connector a, Connector b) => a.Domain == b.Domain && a.Shape == b.Shape && (a.Shape == ConnectorProfileType.Round
-        ? Math.Abs(a.Radius - b.Radius) < 1e-6 : Math.Abs(a.Width - b.Width) < 1e-6 && Math.Abs(a.Height - b.Height) < 1e-6);
+    private static bool SameProfile(Connector a, Connector b) => a.Shape == ConnectorProfileType.Rectangular
+        ? ConnectorProfiles.SameOpening(a, b)
+        : a.Domain == b.Domain && a.Shape == b.Shape && a.Shape == ConnectorProfileType.Round && Math.Abs(a.Radius - b.Radius) < 1e-6;
     private static ElementId SystemId(MEPCurve main) => main is Conduit ? ElementId.InvalidElementId : main.get_Parameter(main is Pipe ? BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM : BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM)?.AsElementId() ?? ElementId.InvalidElementId;
     private static List<Connector> Ends(MEPCurve curve, bool allowTakeoff)
     {

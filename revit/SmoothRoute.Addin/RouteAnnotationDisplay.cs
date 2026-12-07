@@ -17,6 +17,7 @@ internal static class RouteAnnotationDisplay
     private static bool _dirty = true;
     private static long _retryAfter;
     public static bool Visible { get; private set; } = true;
+    public static AnnotationTextColor TextColor { get; private set; } = AnnotationTextColor.Default;
     public static string? LastError { get; private set; }
     public static void Start(UIControlledApplication application, PushButton toggleButton)
     {
@@ -33,7 +34,14 @@ internal static class RouteAnnotationDisplay
         Visible=value; _dirty=true; _retryAfter=0;
         UpdateToggleButton();
         if(!value)Release();
-        ViewportRouteSession.Current?.LabelsVisibilityChangedInApi();
+        ViewportRouteSession.Current?.LabelsDisplayChangedInApi();
+        application.ActiveUIDocument?.RefreshActiveView();
+    }
+    public static void SetTextColor(AnnotationTextColor color, UIApplication application)
+    {
+        _ = AnnotationColors.Resolve(color); // Reject invalid values before changing display state.
+        TextColor = color; _dirty = true; _retryAfter = 0;
+        ViewportRouteSession.Current?.LabelsDisplayChangedInApi();
         application.ActiveUIDocument?.RefreshActiveView();
     }
     private static void UpdateToggleButton()

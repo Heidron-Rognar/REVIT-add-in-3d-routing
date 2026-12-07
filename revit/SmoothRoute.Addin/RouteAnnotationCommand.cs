@@ -15,7 +15,7 @@ public sealed class RouteAnnotationCommand : IExternalCommand
             var ui=commandData.Application.ActiveUIDocument;
             if(ui is null || ui.Document.IsFamilyDocument){TaskDialog.Show(title,"Open a Revit project first.");return Result.Cancelled;}
             if(LabelSelectionSession.Current is { } pending){pending.ActivateInApi();return Result.Succeeded;}
-            if(ViewportRouteSession.Current is not null){TaskDialog.Show(title,"Finish or cancel the active 3D route first. Live dimensions and Keep labels are in its routing panel.");return Result.Cancelled;}
+            if(ViewportRouteSession.Current is not null){TaskDialog.Show(title,"Finish or cancel the active 3D route first. Live dimensions, text color and Keep labels are in its routing panel.");return Result.Cancelled;}
             var dialog=new TaskDialog(title)
             {
                 MainInstruction="Element-linked 3D measurements",
@@ -26,7 +26,14 @@ public sealed class RouteAnnotationCommand : IExternalCommand
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Add / refresh labels","Select straight segments normally in Revit, then Enter in the Apply labels panel. One Undo; no native Finish step.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Remove labels","Select segments, then Enter in the Remove labels panel. Removes label membership, never MEP elements. One Undo.");
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3,RouteAnnotationDisplay.Visible?"Turn 3D labels OFF":"Turn 3D labels ON","Session-wide live + saved display toggle only; does not change saved element membership.");
+            dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink4,"Dimension text color", "Choose the font color for live and saved 3D dimensions. Display-only for this Revit session; solid lines are unchanged.");
             var choice=dialog.Show();
+            if(choice==TaskDialogResult.CommandLink4)
+            {
+                var colors = new AnnotationColorWindow(commandData.Application.MainWindowHandle, RouteAnnotationDisplay.TextColor);
+                if(colors.ShowDialog()!=true)return Result.Cancelled;
+                RouteAnnotationDisplay.SetTextColor(colors.SelectedColor, commandData.Application);return Result.Succeeded;
+            }
             if(choice==TaskDialogResult.CommandLink3)
             {
                 RouteAnnotationDisplay.SetVisible(!RouteAnnotationDisplay.Visible, commandData.Application);return Result.Succeeded;

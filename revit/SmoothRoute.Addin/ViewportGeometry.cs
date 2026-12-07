@@ -5,7 +5,7 @@ public readonly record struct ScreenBounds(double Left, double Top, double Right
 {
     public bool Contains(ScreenPosition p) => p.X >= Left && p.X <= Right && p.Y >= Top && p.Y <= Bottom;
 }
-public enum PreviewInk { Route, Candidate, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft }
+public enum PreviewInk { Route, Candidate, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft, DimensionText, DimensionDraftText }
 public readonly record struct PreviewLine(RoutePoint A, RoutePoint B, PreviewInk Ink);
 
 // Pure geometry in millimetres. No Revit API, document mutation, input hooks or screen assumptions.
@@ -128,6 +128,13 @@ public sealed class ViewportRouteDraft
     public CompassShortcuts Compass { get; } = new();
     private ViewportPlane _plane = ViewportPlane.XY;
     private ViewportPlane? _lastDiagonal;
+    private ViewportPlane _beforeTabPlane;
+    public bool Diagonal45 { get; private set; }
+    public void Toggle45()
+    {
+        var current = Plane;
+        Compass.Select(null); _plane = current; Diagonal45 = !Diagonal45;
+    }
     public ViewportPlane Plane => Compass.Direction is null ? _plane : ViewportPlanes.FromAxis(Compass.Plane);
     public void SelectPlane(ViewportPlane plane)
     {
@@ -136,6 +143,7 @@ public sealed class ViewportRouteDraft
     }
     public void CyclePlane(bool reverse, long timeMs)
     {
+        _beforeTabPlane = Plane;
         var next = ViewportPlanes.Cycle(Plane, reverse);
         Compass.Cycle(reverse, timeMs); _plane = next;
     }
@@ -145,7 +153,13 @@ public sealed class ViewportRouteDraft
     }
     public bool TryLetter(char letter, long timeMs)
     {
+        if (letter is 'Q' or 'q')
+        {
+            if (!Compass.TryConsumePrefix(timeMs)) return false;
+            _plane = _beforeTabPlane; Toggle45(); return true;
+        }
         if (!Compass.TryLetter(letter, timeMs)) return false;
+        Diagonal45 = false; // A direction or explicit Free command exits diagonal lock.
         if (letter is not ('F' or 'f')) _plane = ViewportPlanes.FromAxis(Compass.Plane);
         return true;
     }
@@ -168,7 +182,7 @@ public sealed class ViewportRouteDraft
     }
     public RoutePoint Constrain(RoutePoint point)
     {
-        var snapped = ViewportPlanes.Constrain(point, Anchor, Plane, SnapMm, Compass.Direction is null && Ortho);
+        var snapped = ViewportPlanes.Constrain(point, Anchor, Plane, SnapMm, Compass.Direction is null && Ortho, Compass.Direction is null && Diagonal45);
         return Compass.Direction is { } direction ? CompassRouting.Constrain(snapped, Anchor, direction) : snapped;
     }
     public void Validate(RoutePoint candidate)

@@ -118,9 +118,12 @@ internal sealed class PipeTapConnection : IRouteSource
             _requested = (nextPoint - Origin).Normalize();
             var branch = Ends(firstSegment).SingleOrDefault(c => !c.IsConnected && Near(c.Origin, Origin))
                 ?? throw new InvalidOperationException("The branch has no free pipe endpoint at the selected tap position.");
+            var farPoint = ((Line)((LocationCurve)firstSegment.Location).Curve).GetEndPoint(_terminal ? 0 : 1);
             var fitting = document.Create.NewTakeoffFitting(branch, Resolve(document, SourceId))
                 ?? throw new InvalidOperationException("Revit did not return a pipe takeoff fitting.");
-            document.Regenerate(); VerifyConnection(document, firstSegment, fitting.Id);
+            document.Regenerate();
+            CompleteBranchConnection(document, firstSegment, fitting.Id, farPoint);
+            VerifyConnection(document, firstSegment, fitting.Id);
             return fitting.Id;
         }
         catch (Exception ex)
@@ -128,6 +131,69 @@ internal sealed class PipeTapConnection : IRouteSource
             throw new InvalidOperationException("Pipe tap creation failed. Check the main Pipe Type's Tap preference, junction/takeoff routing rules, loaded tap family, branch size, 90° orientation and fitting clearance. " +
                 "No fallback tee or reducer is inserted. All route, tap and existing-main edits will be rolled back. " + ex.Message, ex);
         }
+    }
+
+    private void CompleteBranchConnection(Document document, MEPCurve segment, ElementId fittingId, XYZ farPoint)
+    {
+        // Some takeoff content creates the main attachment but leaves the branch
+        // disconnected. Do not waive verification: seat only the NEW route end
+        // onto one proven free matching port, then demand the real direct link.
+        var main = Resolve(document, SourceId);
+        CheckMain(main); CheckUnchangedMain(main); CheckOriginalTaps(main, true);
+        var fitting = document.GetElement(fittingId) as FamilyInstance ?? throw new InvalidOperationException("The new tap fitting is unavailable.");
+        PipeJunctionPreference.VerifyTapFamily(main, fitting);
+        var ports = fitting.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>().Where(c => c.ConnectorType != ConnectorType.Logical).ToArray()
+            ?? throw new InvalidOperationException("The new tap has no physical connectors.");
+        var ends = Ends(segment);
+        var existing = (from p in ports from e in ends where p.IsConnectedTo(e) && e.IsConnectedTo(p) select p).ToArray();
+        if (existing.Length == 1) return; // ordinary Revit auto-connect; final verifier still runs
+        if (existing.Length != 0 || ports.Length != 2) throw new InvalidOperationException("The tap does not have a unique two-port branch connection to complete.");
+        var mainPairs = (from p in ports from c in Taps(main) where p.IsConnectedTo(c) && c.IsConnectedTo(p) select (Port: p, Main: c)).ToArray();
+        if (mainPairs.Length != 1) throw new InvalidOperationException("Cannot complete the branch: the tap needs exactly one proven main-body attachment first.");
+        PipeTapGeometry.ValidatePortPair(Snapshot(mainPairs[0].Port), Snapshot(mainPairs[0].Main), true, true);
+        var free = ports.Where(p => p.Id != mainPairs[0].Port.Id && !p.IsConnected).ToArray();
+        if (free.Length != 1) throw new InvalidOperationException("The tap has no unique free branch port; no occupied port is disconnected.");
+        var port = free[0]; var portId = port.Id;
+        var line = (Line)((LocationCurve)segment.Location).Curve;
+        if (!Near(line.GetEndPoint(_terminal ? 0 : 1), farPoint)) throw new InvalidOperationException("The tap moved the branch's far endpoint.");
+        var nearEnd = ends.Single(e => Near(e.Origin, line.GetEndPoint(_terminal ? 1 : 0)));
+        if (nearEnd.IsConnected) throw new InvalidOperationException("The new branch's tap end is occupied; no existing connection is released.");
+        var farPeers = Peers(ends.Single(e => Near(e.Origin, farPoint))).ToHashSet();
+        // Size/profile check independent of connectivity; no link is claimed yet.
+        var a = Snapshot(port); var b = Snapshot(nearEnd);
+        if (!a.RoundPiping || !b.RoundPiping || !a.IsEnd || !b.IsEnd || !double.IsFinite(a.RadiusMm) || !double.IsFinite(b.RadiusMm) ||
+            a.RadiusMm <= 0 || b.RadiusMm <= 0 || Math.Abs(a.RadiusMm - b.RadiusMm) > 0.0003048)
+            throw new InvalidOperationException("The tap's free branch port does not match the branch diameter. Tap: " + DescribePort(port) + ". Branch: " + DescribePort(nearEnd));
+        var seat = port.Origin;
+        PipeTapGeometry.ValidateBranchSeat(Mm(Origin), Mm(farPoint), Mm(seat), V(port.CoordinateSystem.BasisZ), document.Application.ShortCurveTolerance * 304.8 * 1.01);
+        var savedPorts = ports.Select(p => (p.Id, p.Origin, Axis: p.CoordinateSystem.BasisZ, Radius: p.Radius)).ToArray();
+        if (!Near(nearEnd.Origin, seat))
+        {
+            ((LocationCurve)segment.Location).Curve = _terminal ? Line.CreateBound(farPoint, seat) : Line.CreateBound(seat, farPoint);
+            document.Regenerate();
+        }
+        // Reacquire connectors after regeneration. ConnectTo must join these exact
+        // ports directly; an inserted union/reducer cannot satisfy final checks.
+        var target = fitting.MEPModel!.ConnectorManager.Lookup(portId) ?? throw new InvalidOperationException("Tap branch connector disappeared.");
+        var end = Ends(segment).Single(e => Near(e.Origin, seat));
+        if (!(end.IsConnectedTo(target) && target.IsConnectedTo(end)))
+        {
+            if (target.IsConnected || end.IsConnected) throw new InvalidOperationException("A port acquired an unexpected connection while seating the new branch.");
+            end.ConnectTo(target); document.Regenerate();
+        }
+        foreach (var saved in savedPorts)
+        {
+            var actual = fitting.MEPModel.ConnectorManager.Lookup(saved.Id) ?? throw new InvalidOperationException("A tap fitting port disappeared after connection.");
+            if (!Near(actual.Origin, saved.Origin) || actual.CoordinateSystem.BasisZ.DotProduct(saved.Axis) < 1 - 1e-8 || Math.Abs(actual.Radius - saved.Radius) > 1e-6)
+                throw new InvalidOperationException("Completing the branch moved, rotated or resized a tap fitting port.");
+        }
+        var after = (Line)((LocationCurve)segment.Location).Curve;
+        if (!Near(after.GetEndPoint(_terminal ? 0 : 1), farPoint) || !Peers(Ends(segment).Single(e => Near(e.Origin, farPoint))).ToHashSet().SetEquals(farPeers))
+            throw new InvalidOperationException("Completing the tap changed the branch's far endpoint or existing neighbors.");
+        var connectedPort = fitting.MEPModel.ConnectorManager.Lookup(portId);
+        var connectedEnd = Ends(segment).Single(e => Near(e.Origin, seat));
+        if (connectedPort is null || !connectedEnd.IsConnectedTo(connectedPort) || !connectedPort.IsConnectedTo(connectedEnd))
+            throw new InvalidOperationException("The branch still has no direct physical link to the intended tap port after explicit ConnectTo.");
     }
 
     public void VerifyConnection(Document document, MEPCurve firstSegment, ElementId fittingId)
@@ -206,7 +272,7 @@ internal sealed class PipeTapConnection : IRouteSource
     private static string DescribePort(Connector connector)
     {
         var port = Snapshot(connector);
-        return FormattableString.Invariant($"owner {connector.Owner.Id}/port {connector.Id}, {connector.ConnectorType}, round-piping {port.RoundPiping}, radius {port.RadiusMm:0.######} mm");
+        return FormattableString.Invariant($"owner {connector.Owner.Id}/port {connector.Id}, {connector.ConnectorType}, round-piping {port.RoundPiping}, radius {port.RadiusMm:0.######} mm, position ({connector.Origin.X * 304.8:0.######},{connector.Origin.Y * 304.8:0.######},{connector.Origin.Z * 304.8:0.######}) mm, outward {connector.CoordinateSystem.BasisZ}, peers [{string.Join(",", Peers(connector).Select(p => $"{p.Owner.Value}/{p.Port}"))}]");
     }
     private static bool MatchingPorts(Connector a, Connector b) => a.Domain == Domain.DomainPiping && b.Domain == a.Domain &&
         a.Shape == ConnectorProfileType.Round && b.Shape == a.Shape && Math.Abs(a.Radius - b.Radius) < 1e-6;

@@ -5,9 +5,9 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Snap, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
-    bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY);
+    bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY, AnnotationTextColor TextColor = AnnotationTextColor.Default);
 
 // Transparent input surface aligned to the native UIView. ROUTE/PLANE graphics are rendered
 // by DirectContext3D; only the nearby-target ring/leader is screen-space UI here.
@@ -28,12 +28,15 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly Button _nextNearby;
     private readonly Button _create;
     private readonly Button _finish;
+    private readonly Button _familyFinish;
     private readonly Button _takeoff;
     private readonly ComboBox _planes;
     private readonly List<FrameworkElement> _anchorRequiredControls = new();
     private readonly NavigationInputLease _navigation;
     private bool _updatingPlanes;
     private bool _updatingLabelVisibility;
+    private bool _updatingTextColor;
+    private readonly ComboBox _labelTextColor;
     private readonly CheckBox _labelsVisible = new() { Content = "Show 3D labels (live + saved)", Foreground = Brushes.LightCyan };
     private readonly PlaneShortcutPrefix _planePrefix = new();
     private readonly Action<ViewportRequest> _request;
@@ -62,7 +65,7 @@ internal sealed class ViewportRouteOverlay : Window
         panel.Children.Add(new TextBlock { Text = "Hold SPACE + middle-drag → PAN. Hold SPACE + SHIFT + middle-drag → ORBIT. SPACE + wheel → ZOOM. Release Space AND mouse buttons → continue routing.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 12, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);
-        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Space: 45° planes (within 1.2 s). Enter or Create commits accepted points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Q: 45° lock in this plane. Tab then Space: change to a 45° plane (within 1.2 s). Enter or Create commits accepted points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
         _planes = new ComboBox { ItemsSource = ViewportPlanes.All.Select(plane => new PlaneChoice(plane, ViewportPlanes.Label(plane))).ToArray(),
             DisplayMemberPath = nameof(PlaneChoice.Label), SelectedValuePath = nameof(PlaneChoice.Plane), SelectedValue = ViewportPlane.XY,
             Foreground = Brushes.Black, Margin = new Thickness(0, 4, 0, 6) };
@@ -76,12 +79,23 @@ internal sealed class ViewportRouteOverlay : Window
         var diagonalPlane = Button("45° plane · Tab + Space", () => Send(new(ViewportOperation.CycleDiagonal)));
         controls.Children.Add(mainPlane); controls.Children.Add(diagonalPlane);
         _anchorRequiredControls.Add(mainPlane); _anchorRequiredControls.Add(diagonalPlane);
+        var inPlane45 = Button("45° in this plane · Tab + Q", () => Send(new(ViewportOperation.Toggle45)));
+        controls.Children.Add(inPlane45); _anchorRequiredControls.Add(inPlane45);
         controls.Children.Add(Button("Ortho on / off", () => Send(new(ViewportOperation.ToggleOrtho))));
         controls.Children.Add(Button("Undo point", () => Send(new(ViewportOperation.Undo))));
         _labelsVisible.IsChecked = RouteAnnotationDisplay.Visible;
         _labelsVisible.Checked += (_, _) => { if (!_updatingLabelVisibility) Send(new(ViewportOperation.LabelsVisible, Value: 1)); };
         _labelsVisible.Unchecked += (_, _) => { if (!_updatingLabelVisibility) Send(new(ViewportOperation.LabelsVisible, Value: 0)); };
         panel.Children.Add(_labelsVisible);
+        panel.Children.Add(new TextBlock { Text = "Dimension text color (live + saved)", Foreground = Brushes.LightCyan, Margin = new Thickness(0, 6, 0, 2) });
+        _labelTextColor = AnnotationColorWindow.Selector(RouteAnnotationDisplay.TextColor);
+        _labelTextColor.SelectionChanged += (_, _) =>
+        {
+            if (!_updatingTextColor && _labelTextColor.SelectedValue is AnnotationTextColor color)
+                Send(new(ViewportOperation.LabelTextColor, TextColor: color));
+        };
+        panel.Children.Add(_labelTextColor);
+        panel.Children.Add(new TextBlock { Text = "Text only · session-wide. Custom cursor text uses this color; its gold line still means not created.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var liveDimensions = new CheckBox { Content = "Live 3D dimensions", IsChecked = true, Foreground = Brushes.LightCyan };
         liveDimensions.Checked += (_, _) => Send(new(ViewportOperation.LiveDimensions, Value: 1));
         liveDimensions.Unchecked += (_, _) => Send(new(ViewportOperation.LiveDimensions, Value: 0));
@@ -90,7 +104,7 @@ internal sealed class ViewportRouteOverlay : Window
         keepDimensions.Checked += (_, _) => Send(new(ViewportOperation.KeepDimensions, Value: 1));
         keepDimensions.Unchecked += (_, _) => Send(new(ViewportOperation.KeepDimensions, Value: 0));
         panel.Children.Add(keepDimensions);
-        panel.Children.Add(new TextBlock { Text = "Length only, in mm · solid nearby line · no leader. Gold cursor measurements are not created. Saved labels use actual fitting-trimmed lengths. 3D Labels on the ribbon manages existing segments.",
+        panel.Children.Add(new TextBlock { Text = "Length only, in mm · solid nearby line · no leader. Cursor measurements are not created; their line stays gold. Saved labels use actual fitting-trimmed lengths. 3D Labels on the ribbon manages existing segments.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var nearbyOn = new CheckBox { Content = "Nearby connection guides", IsChecked = true, Foreground = Brushes.PaleGreen };
         nearbyOn.Checked += (_, _) => Send(new(ViewportOperation.NearbyEnabled, Value: 1));
@@ -110,10 +124,12 @@ internal sealed class ViewportRouteOverlay : Window
         _useNearby.IsEnabled = _nextNearby.IsEnabled = false;
         nearbyButtons.Children.Add(_useNearby); nearbyButtons.Children.Add(_nextNearby); panel.Children.Add(nearbyButtons);
         _finish = Button(isPipe ? "Snap finish · pipe end / Tee–Tap" : "Snap finish to existing · end / tee", () => Send(new(ViewportOperation.FinishSnap)));
+        _familyFinish = Button("Snap finish · FAMILY CONNECTOR", () => Send(new(ViewportOperation.FinishFamily)));
+        panel.Children.Add(_familyFinish);
         _takeoff = Button("Snap finish · duct takeoff (no split)", () => Send(new(ViewportOperation.FinishTakeoff)));
         panel.Children.Add(_finish);
         if (!isPipe && !isConduit) panel.Children.Add(_takeoff);
-        panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference. " : "") + "Pick a destination without restarting. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+        panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference. " : "") + "Pick a run or use FAMILY CONNECTOR for an exact free equipment/fitting port. Family finishes require a straight outward approach. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         snapRow.Children.Add(new TextBlock { Text = "Snap (mm)  ", VerticalAlignment = VerticalAlignment.Center });
         var snap = new ComboBox { ItemsSource = new[] { 50d, 100d, 250d, 500d, 1000d }, SelectedIndex = 2, Width = 85, Foreground = Brushes.Black };
@@ -241,6 +257,12 @@ internal sealed class ViewportRouteOverlay : Window
         try { _labelsVisible.IsChecked = visible; }
         finally { _updatingLabelVisibility = false; }
     }
+    public void SetLabelTextColor(AnnotationTextColor color)
+    {
+        _updatingTextColor = true;
+        try { _labelTextColor.SelectedValue = color; }
+        finally { _updatingTextColor = false; }
+    }
     public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false, string? commitError = null)
     {
         _plane.Text = heading; _status.Text = status; _coordinates.Text = coordinates;
@@ -249,7 +271,7 @@ internal sealed class ViewportRouteOverlay : Window
         _updatingPlanes = true;
         try { _planes.SelectedValue = plane; } finally { _updatingPlanes = false; }
         _create.IsEnabled = pointCount >= 2;
-        _finish.IsEnabled = _takeoff.IsEnabled = pointCount > 0 && !finished;
+        _familyFinish.IsEnabled = _finish.IsEnabled = _takeoff.IsEnabled = pointCount > 0 && !finished;
         foreach (var control in _anchorRequiredControls) control.IsEnabled = pointCount > 0;
     }
     public void UpdateNearby(string status, bool canUse, bool canCycle, ScreenPosition? from, ScreenPosition? target)

@@ -56,6 +56,11 @@ internal static class RouteBuilder
             if (confirmation.Show() != TaskDialogResult.Ok) return false;
         }
 
+        // A family connection is also checked after commit/updaters. Keep a
+        // rollback boundary until that verification passes; still one Undo.
+        using var familySafety = destination?.IsFamilyConnector == true ? new TransactionGroup(document, "SmoothRoute — Route to family connector") : null;
+        if (familySafety is not null && familySafety.Start() != TransactionStatus.Started)
+            throw new InvalidOperationException("Could not start the family-connection safety group.");
         var failures = new RouteFailures();
         using var transaction = new Transaction(document, source is null ? "SmoothRoute — Create route" : "SmoothRoute — Connect route");
         if (transaction.Start() != TransactionStatus.Started)
@@ -113,6 +118,15 @@ internal static class RouteBuilder
             foreach (var segment in segments) RouteAnnotationStore.Set(segment, true);
         if (transaction.Commit() != TransactionStatus.Committed)
             throw new InvalidOperationException("Revit did not commit the route. " + string.Join("; ", failures.Errors));
+
+        if (familySafety is not null)
+        {
+            foreach (var segment in segments) source?.VerifySegment(segment);
+            destination!.VerifySegments(segments);
+            destination.Verify(document, segments[^1], destinationFittingId!);
+            if (source is not null && sourceFittingId is not null) source.VerifyConnection(document, segments[0], sourceFittingId);
+            if (familySafety.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize the verified family route.");
+        }
 
         if (showSuccessDialog) TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
             (source is null ? "" : " Connected to the existing source with one additional fitting.") +

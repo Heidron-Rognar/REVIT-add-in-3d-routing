@@ -30,7 +30,7 @@ ART = {
     "labels-on": ("LABELS\nON", "Click to hide live and saved labels"),
     "labels-off": ("LABELS\nOFF", "Click to show enabled 3D labels"),
     "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
-    "bom-trim": ("SPLIT WITH\nGAP", "1 mm gap; keep BOTH outer pieces"),
+    "bom-trim": ("SPLIT WITH\nGAP", "Finite line; visible straights; 1 mm gap"),
 }
 
 

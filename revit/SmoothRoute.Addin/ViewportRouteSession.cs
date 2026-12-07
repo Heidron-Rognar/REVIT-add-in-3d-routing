@@ -121,10 +121,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     // Called only from a Revit command/external event, including while navigation is
     // suspended. Refresh labels without resuming input or discarding the route draft.
-    public void LabelsVisibilityChangedInApi()
+    public void LabelsDisplayChangedInApi()
     {
         if (_stopped) return;
         _overlay.SetLabelVisibility(RouteAnnotationDisplay.Visible);
+        _overlay.SetLabelTextColor(RouteAnnotationDisplay.TextColor);
         _server.Update(Preview(_lastCandidate, _lastCandidateValid), Dimensions(_lastCandidate, _lastCandidateValid));
         _dirty = true;
     }
@@ -199,7 +200,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 }
                 if (_navigating) continue;
                 if (_draft.AwaitingAnchor && request.Operation is (ViewportOperation.Cycle or ViewportOperation.CycleDiagonal or
-                    ViewportOperation.SelectPlane or ViewportOperation.Letter))
+                    ViewportOperation.SelectPlane or ViewportOperation.Toggle45 or ViewportOperation.Letter))
                 {
                     _draft.Compass.CancelPrefix();
                     _message = "Choose the start point on the selected level + offset XY plane first. Then you can change planes.";
@@ -207,13 +208,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 }
                 if (request.Operation is not (ViewportOperation.Cycle or ViewportOperation.Letter)) _draft.Compass.CancelPrefix();
                 if (request.Operation is ViewportOperation.Cycle or ViewportOperation.CycleDiagonal or ViewportOperation.Letter or
-                    ViewportOperation.SelectPlane or ViewportOperation.ToggleOrtho or ViewportOperation.Snap or ViewportOperation.Undo or
+                    ViewportOperation.SelectPlane or ViewportOperation.Toggle45 or ViewportOperation.ToggleOrtho or ViewportOperation.Snap or ViewportOperation.Undo or
                     ViewportOperation.Pick or ViewportOperation.Create) ClearNearby();
                 switch (request.Operation)
                 {
                     case ViewportOperation.ClearPrefix: break;
                     case ViewportOperation.LabelsVisible:
                         RouteAnnotationDisplay.SetVisible(request.Value > 0, application); redraw = true; break;
+                    case ViewportOperation.LabelTextColor:
+                        RouteAnnotationDisplay.SetTextColor(request.TextColor, application); redraw = true; break;
                     case ViewportOperation.LiveDimensions:
                         _liveDimensions = request.Value > 0; redraw = true; break;
                     case ViewportOperation.KeepDimensions:
@@ -253,36 +256,45 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         ClearNearby(); _pointer = null; redraw = true; break;
                     case ViewportOperation.Cycle:
                         _draft.CyclePlane(request.Reverse, request.TimeMs); redraw = true;
-                        _message = "Plane changed through the last point. Tab then N/S/E/W/U/D selects an internal-axis direction lock."; break;
+                        _message = "Plane changed through the last point. Tab then Q restores the prior plane and toggles in-plane 45°; Tab then N/S/E/W/U/D selects an axis lock."; break;
                     case ViewportOperation.CycleDiagonal:
                         _draft.CycleDiagonalPlane(request.Reverse); redraw = true;
                         _message = "45° plane selected. Tab returns to main planes; Space alone holds navigation."; break;
                     case ViewportOperation.Letter:
-                        if (_draft.TryLetter(request.Letter, request.TimeMs)) redraw = true;
+                        if (_draft.TryLetter(request.Letter, request.TimeMs))
+                        {
+                            redraw = true;
+                            if (request.Letter is 'Q' or 'q') _message = _draft.Diagonal45 ? "45° diagonal lock ON in the same plane. Tab + Q toggles off." : "45° diagonal lock OFF; current plane unchanged.";
+                        }
                         break;
                     case ViewportOperation.SelectPlane:
                         _draft.SelectPlane(request.Plane); redraw = true; break;
-                    case ViewportOperation.ToggleOrtho: _draft.Ortho = !_draft.Ortho; redraw = true; break;
+                    case ViewportOperation.Toggle45: _draft.Toggle45(); redraw = true; break;
+                    case ViewportOperation.ToggleOrtho:
+                        if (_draft.Diagonal45) _draft.Toggle45();
+                        _draft.Ortho = !_draft.Ortho; redraw = true; break;
                     case ViewportOperation.Snap: _draft.SetSnap(request.Value); redraw = true; break;
                     case ViewportOperation.Undo:
                         if (_destination is not null) { _destination = null; _message = "Finish snap removed. Continue routing or pick another destination."; }
                         _draft.Undo(); _commitFeedback.Clear(); redraw = true;
                         if (_draft.AwaitingAnchor) _message = "Click a new START point on the level + offset XY plane.";
                         break;
-                    case ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
+                    case ViewportOperation.FinishFamily or ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
                         _requests.Clear(); _pointer = null; ClearNearby();
                         _overlay.HideForApi();
                         _server.Update(Preview(null, false), Dimensions(null, false)); uiDocument.RefreshActiveView();
                         try
                         {
-                            var destination = RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor),
-                                request.Operation == ViewportOperation.FinishTakeoff, _source?.SourceId);
+                            var destination = request.Operation == ViewportOperation.FinishFamily
+                                ? RouteDestination.PickFamily(uiDocument, _options, Feet(_draft.Anchor), _source?.SourceId)
+                                : RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor), request.Operation == ViewportOperation.FinishTakeoff, _source?.SourceId);
                             var point = Mm(destination.Point);
                             ValidateCandidate(point);
                             _draft.Accept(point); _destination = destination; _commitFeedback.Clear();
                             _message = destination.Label + ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
                         }
                         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
+                        catch (System.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
                         catch (Exception ex) { _message = "Finish not snapped; draft unchanged. " + ex.Message; }
                         _requests.Clear(); _overlay.ShowDrawing(bounds); redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
@@ -370,7 +382,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             UpdateNearbyHud(bounds, corners, view);
             if (cursor != _lastCandidate || valid != _lastCandidateValid) redraw = true;
             _lastCandidate = cursor; _lastCandidateValid = valid;
-            var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
+            var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : _draft.Diagonal45 ? "45° IN-PLANE LOCK · Tab + Q" : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
             _overlay.UpdateHud(_draft.AwaitingAnchor ? "PLACE START POINT · XY plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
                 _commitFeedback.Status(_message, cursorMessage),
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +

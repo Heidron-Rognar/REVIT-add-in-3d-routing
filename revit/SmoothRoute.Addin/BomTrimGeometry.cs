@@ -39,9 +39,6 @@ public static class BomGapGeometry
     }
 }
 
-public enum BomTrimAction { SplitWithGap, Review }
-public sealed record BomTrimItem(long Id, string Category, string Name, BomTrimAction Action, string Reason, double MinZ, double MaxZ)
-{
-    public string Proposed => Action == BomTrimAction.SplitWithGap ? "Split with 1 mm gap · keep both" : "Skip — leave unchanged";
-}
-public sealed record BomTrimSnapshot(IReadOnlyList<BomTrimItem> Items, int Kept, int Protected);
+public enum BomTrimAction { SplitWithGap, Skip }
+public sealed record BomTrimItem(long Id, string Category, string Name, BomTrimAction Action, string Reason);
+public sealed record BomTrimSnapshot(IReadOnlyList<BomTrimItem> Items);

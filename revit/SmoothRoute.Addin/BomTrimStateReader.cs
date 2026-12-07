@@ -10,7 +10,7 @@ namespace SmoothRoute;
 // Unknown geometry/read errors fail closed; bounds alone are not proof of no motion.
 internal static class BomTrimStateReader
 {
-    public static bool TryRead(Element element, out BomTrimState? state, out string reason)
+    public static bool TryRead(Element element, out BomTrimState? state, out string reason, bool allowElectricalPorts = false)
     {
         state = null;
         try
@@ -90,12 +90,12 @@ internal static class BomTrimStateReader
             foreach (var connector in connectors)
             {
                 if (connector.ConnectorType == ConnectorType.Logical) continue;
-                var own = Port(connector); Add("port:" + own);
+                var own = Port(connector, allowElectricalPorts); Add("port:" + own);
                 foreach (Connector other in connector.AllRefs)
                 {
                     if (other.Owner.Id == element.Id || other.ConnectorType == ConnectorType.Logical) continue;
                     if (links.Count >= 4096) throw new InvalidOperationException("Connection snapshot exceeds its budget.");
-                    links.Add(new(other.Owner.Id.Value, own + "->" + Port(other)));
+                    links.Add(new(other.Owner.Id.Value, own + "->" + Port(other, allowElectricalPorts)));
                 }
             }
             var parameters = new List<string>();
@@ -128,9 +128,15 @@ internal static class BomTrimStateReader
     }
     private static string Point(XYZ point) => $"({Number(point.X)},{Number(point.Y)},{Number(point.Z)})";
     internal static string LinkPorts(Connector owner, Connector other) => Port(owner) + "->" + Port(other);
-    internal static string Port(Connector connector)
+    internal static string Port(Connector connector, bool allowElectricalPorts = false)
     {
         var frame = connector.CoordinateSystem;
+        // Equipment may have physical electrical ports alongside piping/HVAC.
+        // Snapshot their identity/classification/placement and links WITHOUT
+        // requesting inapplicable pipe/duct Shape/Radius properties. Never use
+        // these ports as route targets. Existing floor-cut snapshots stay strict.
+        if (allowElectricalPorts && connector.Domain == Domain.DomainElectrical)
+            return $"{connector.Domain}:{connector.ConnectorType}:electrical:{connector.ElectricalSystemType}:{Point(connector.Origin)}:{Point(frame.BasisX)}:{Point(frame.BasisY)}:{Point(frame.BasisZ)}";
         var shape = connector.Shape;
         var profile = shape switch
         {

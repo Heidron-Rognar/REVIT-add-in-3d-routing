@@ -109,7 +109,7 @@ internal sealed class BomTrimAudit
     public void TrackNeighbors(BomTrimSnapshot plan)
     {
         var remaining = 50000;
-        foreach (var item in plan.Items.Where(i => i.Action != BomTrimAction.Review))
+        foreach (var item in plan.Items.Where(i => i.Action != BomTrimAction.Skip))
         {
             var element = _document.GetElement(new ElementId(item.Id));
             var manager = element is MEPCurve curve ? curve.ConnectorManager : (element as FamilyInstance)?.MEPModel?.ConnectorManager;

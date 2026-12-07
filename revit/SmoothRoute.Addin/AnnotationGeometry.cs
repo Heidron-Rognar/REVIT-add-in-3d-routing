@@ -60,6 +60,7 @@ public static class AnnotationGeometry
                 !double.IsFinite(label.EnvelopeRadiusMm) || label.EnvelopeRadiusMm < 0) continue;
             var lines = new List<PreviewLine>();
             var ink = label.Draft ? PreviewInk.DimensionDraft : PreviewInk.Dimension;
+            var textInk = label.Draft ? PreviewInk.DimensionDraftText : PreviewInk.DimensionText;
             var unit = camera.MmPerPixel;
             var tangent = ViewportGeometry.Subtract(label.End,label.Start);
             var dx = Dot(tangent,camera.Right); var dy = Dot(tangent,camera.Up);
@@ -82,7 +83,7 @@ public static class AnnotationGeometry
                 RoutePoint P((double X,double Y) p) => Add(corner,Add(
                     Scale(camera.Right,(col*12+p.X*2)*unit),Scale(camera.Up,-p.Y*2*unit)));
                 foreach(var path in paths)
-                    for(var i=1;i<path.Length;i++) Line(P(path[i-1]),P(path[i]));
+                    for(var i=1;i<path.Length;i++) lines.Add(new(P(path[i-1]),P(path[i]),textInk));
             }
             if(result.Count+lines.Count>MaximumLines) break; // whole labels only
             result.AddRange(lines);

@@ -52,7 +52,7 @@ public static class ViewportPlanes
         };
         return new(u, v, new RoutePoint(u.Y * v.Z - u.Z * v.Y, u.Z * v.X - u.X * v.Z, u.X * v.Y - u.Y * v.X));
     }
-    public static RoutePoint Constrain(RoutePoint candidate, RoutePoint anchor, ViewportPlane plane, double snap, bool ortho)
+    public static RoutePoint Constrain(RoutePoint candidate, RoutePoint anchor, ViewportPlane plane, double snap, bool ortho, bool diagonal45 = false)
     {
         if (!double.IsFinite(snap) || snap <= 0 ||
             new[] { candidate.X, candidate.Y, candidate.Z, anchor.X, anchor.Y, anchor.Z }.Any(n => !double.IsFinite(n)))
@@ -61,7 +61,12 @@ public static class ViewportPlanes
         var delta = ViewportGeometry.Subtract(candidate, anchor);
         var u = Math.Round(ViewportGeometry.Dot(delta, frame.U) / snap, MidpointRounding.AwayFromZero) * snap;
         var v = Math.Round(ViewportGeometry.Dot(delta, frame.V) / snap, MidpointRounding.AwayFromZero) * snap;
-        if (ortho) { if (Math.Abs(u) >= Math.Abs(v)) v = 0; else u = 0; }
+        if (diagonal45)
+        {
+            var distance = Math.Round((Math.Abs(u) + Math.Abs(v)) / (2 * snap), MidpointRounding.AwayFromZero) * snap;
+            u = Math.CopySign(distance, u); v = Math.CopySign(distance, v);
+        }
+        else if (ortho) { if (Math.Abs(u) >= Math.Abs(v)) v = 0; else u = 0; }
         return ViewportGeometry.Add(anchor, ViewportGeometry.Add(ViewportGeometry.Scale(frame.U, u), ViewportGeometry.Scale(frame.V, v)));
     }
 }

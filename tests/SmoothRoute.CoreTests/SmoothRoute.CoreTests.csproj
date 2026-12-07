@@ -14,14 +14,17 @@
     <Compile Include="../../revit/SmoothRoute.Addin/HoldNavigationState.cs" Link="HoldNavigationState.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BranchGeometry.cs" Link="BranchGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DuctGeometry.cs" Link="DuctGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/FamilyConnectorGeometry.cs" Link="FamilyConnectorGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DestinationGeometry.cs" Link="DestinationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ConduitGeometry.cs" Link="ConduitGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/PipeTapGeometry.cs" Link="PipeTapGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/NearbySnapGeometry.cs" Link="NearbySnapGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/AnnotationColors.cs" Link="AnnotationColors.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/AnnotationGeometry.cs" Link="AnnotationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/RouteCommitFeedback.cs" Link="RouteCommitFeedback.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilyInventory.cs" Link="SystemFamilyInventory.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilySize.cs" Link="SystemFamilySize.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/BomCutStroke.cs" Link="BomCutStroke.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimGeometry.cs" Link="BomTrimGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimScope.cs" Link="BomTrimScope.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimState.cs" Link="BomTrimState.cs" />
