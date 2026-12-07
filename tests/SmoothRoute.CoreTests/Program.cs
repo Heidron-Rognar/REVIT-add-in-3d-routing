@@ -808,6 +808,37 @@ Check("clash clearance measures segment distance and rejects crowded routes", ()
     Reject(() => new RouteClearanceField(-1, Array.Empty<RouteObstacle>()));
     Reject(() => new RouteClearanceField(50, Array.Empty<RouteObstacle>(), clearanceMm: -1));
 });
+Check("fitting and equipment bodies are avoided as inflated boxes", () =>
+{
+    var box = new RouteObstacleBox(new RoutePoint(1000, -500, -500), new RoutePoint(2000, 500, 500));
+    Assert(RouteClearanceField.SegmentHitsBox(new RoutePoint(0, 0, 0), new RoutePoint(3000, 0, 0), box.Min, box.Max));
+    Assert(RouteClearanceField.SegmentHitsBox(new RoutePoint(1500, 0, 0), new RoutePoint(1500, 0, 4000), box.Min, box.Max));
+    Assert(!RouteClearanceField.SegmentHitsBox(new RoutePoint(0, 2000, 0), new RoutePoint(3000, 2000, 0), box.Min, box.Max));
+    Assert(!RouteClearanceField.SegmentHitsBox(new RoutePoint(0, 0, 2000), new RoutePoint(3000, 0, 2000), box.Min, box.Max));
+    Assert(box.Contains(new RoutePoint(1500, 0, 0), 25) && !box.Contains(new RoutePoint(1500, 0, 900), 25));
+    // A 150 mm fitting body sits on the straight leg, so that route is refused but the same
+    // 2-elbow shape above it survives.
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var field = new RouteClearanceField(42.5, Array.Empty<RouteObstacle>(), RouteClearanceField.DefaultClearanceMm,
+        new[] { box });
+    Assert(field.Count == 1);
+    var unfiltered = SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal);
+    Assert(!field.IsClear(unfiltered[0].Points));
+    var clear = SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, clearance: field);
+    Assert(clear.Count > 0 && clear.All(suggestion => field.IsClear(suggestion.Points)));
+    // The fitting the route is joining is not an obstacle to itself.
+    var terminal = new RouteTerminal(new RoutePoint(1500, 0, 0), new RoutePoint(1, 0, 0));
+    Assert(RouteClearanceField.ExcludingBoxesAt(new[] { box }, new[] { terminal.Point }).Count == 0);
+    Assert(RouteClearanceField.ExcludingBoxesAt(new[] { box }, new[] { new RoutePoint(1500, 0, 4000) }).Count == 1);
+    // Insulation is folded into the run radius: 300 mm clear of a bare 150 mm pipe is fine,
+    // 300 mm clear of the same pipe wrapped in 300 mm of insulation is not.
+    var passing = new[] { new RoutePoint(300, -1000, 0), new RoutePoint(300, 1000, 0) };
+    var obstacle = new RouteObstacle(new RoutePoint(0, -1000, 0), new RoutePoint(0, 1000, 0), 75);
+    var bare = new RouteClearanceField(42.5, new[] { obstacle });
+    var insulated = new RouteClearanceField(42.5, new[] { new RouteObstacle(obstacle.Start, obstacle.End, 75 + 300) });
+    Assert(bare.IsClear(passing) && !insulated.IsClear(passing));
+});
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
     var anchor = new RoutePoint(0, 0, 0);
