@@ -12,6 +12,24 @@ public static class PipeTapGeometry
             throw new ArgumentException("A pipe tap requires a positive branch diameter no larger than the main. No reducer or main resize is inserted.");
     }
 
+    // Only the NEW branch's near endpoint may be seated on a tap port.
+    // All coordinates/lengths are mm. No lateral move, extension through the
+    // main, reversal or consumption of the far endpoint is permitted.
+    public static void ValidateBranchSeat(RoutePoint anchor, RoutePoint far, RoutePoint port, RoutePoint outward, double minimumLengthMm)
+    {
+        static bool Finite(RoutePoint p) => double.IsFinite(p.X) && double.IsFinite(p.Y) && double.IsFinite(p.Z);
+        if (!Finite(anchor) || !Finite(far) || !Finite(port) || !Finite(outward) || !double.IsFinite(minimumLengthMm) || minimumLengthMm <= 0)
+            throw new ArgumentException("Invalid pipe tap branch-seat geometry.");
+        var length = RouteGeometry.Distance(anchor, far); var normalLength = RouteGeometry.Distance(new(0, 0, 0), outward);
+        if (length <= minimumLengthMm || normalLength <= 1e-12) throw new ArgumentException("The pipe tap has no usable branch length or port direction.");
+        var axis = ViewportGeometry.Scale(ViewportGeometry.Subtract(far, anchor), 1 / length);
+        var offset = ViewportGeometry.Subtract(port, anchor); var along = ViewportGeometry.Dot(offset, axis);
+        var foot = ViewportGeometry.Add(anchor, ViewportGeometry.Scale(axis, along));
+        if (RouteGeometry.Distance(port, foot) > 0.0003048 || along < -0.0003048 || length - along <= minimumLengthMm ||
+            ViewportGeometry.Dot(axis, ViewportGeometry.Scale(outward, 1 / normalLength)) < 1 - 1e-6)
+            throw new ArgumentException("The free tap port is not on the requested branch centreline, faces the wrong way, or leaves insufficient branch length. No main/fitting move or dogleg is attempted.");
+    }
+
     public static void ValidatePortPair(PipeTapPortSnapshot fitting, PipeTapPortSnapshot owner,
         bool physicallyConnected, bool mainAttachment)
     {

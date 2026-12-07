@@ -931,6 +931,29 @@ Check("missing or invalid size remains explicitly Not available rather than gues
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 0.00001) }) == SystemFamilySize.Unknown);
     Assert(SystemFamilySize.Format(new[] { new SystemPortSize(SystemSizeShape.Round, 50), new SystemPortSize(SystemSizeShape.Round, double.NaN) }) == SystemFamilySize.Unknown);
 });
+Check("pipe tap seating keeps the new branch collinear and its far endpoint usable", () =>
+{
+    var anchor = new RoutePoint(100, 200, 300);
+    var far = new RoutePoint(100, 3200, 300);
+    PipeTapGeometry.ValidateBranchSeat(anchor, far, new(100, 275, 300), new(0, 1, 0), 3);
+    PipeTapGeometry.ValidateBranchSeat(anchor, far, anchor, new(0, 1, 0), 3); // coincident free ends need only ConnectTo
+    PipeTapGeometry.ValidateBranchSeat(anchor, new(100, -2800, 300), new(100, 125, 300), new(0, -1, 0), 3);
+    PipeTapGeometry.ValidateBranchSeat(anchor, new(100, 200, 3300), new(100, 200, 375), new(0, 0, 1), 3);
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, new(100, 275, 301), new(0, 1, 0), 3)); // no lateral offset/dogleg
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, new(100, 125, 300), new(0, 1, 0), 3)); // wrong side of main
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, new(100, 275, 300), new(0, -1, 0), 3)); // wrong-facing fitting
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, new(100, 3198, 300), new(0, 1, 0), 3)); // short remnant
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, new(100, 3300, 300), new(0, 1, 0), 3)); // beyond far end
+});
+Check("pipe tap seating rejects missing or nonfinite direction/length evidence", () =>
+{
+    var anchor = new RoutePoint(0, 0, 0); var far = new RoutePoint(0, 1000, 0); var port = new RoutePoint(0, 75, 0);
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, port, new(0, 0, 0), 3));
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, anchor, port, new(0, 1, 0), 3));
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, port with { Y = double.NaN }, new(0, 1, 0), 3));
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, port, new(0, 1, 0), double.NaN));
+    Reject(() => PipeTapGeometry.ValidateBranchSeat(anchor, far, port, new(0, 1, 0), -1));
+});
 Check("custom rectangular fitting local W/H swap is accepted only with exchanged physical axes", () =>
 {
     var x = new RoutePoint(1, 0, 0); var y = new RoutePoint(0, 1, 0); var z = new RoutePoint(0, 0, 1);
