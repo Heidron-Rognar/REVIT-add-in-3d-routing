@@ -19,6 +19,10 @@ internal sealed class MidPipeConnection : IRouteSource
     private int _requestedBranchAngle = 90;
     public ElementId PipeId { get; }
     public bool Allows45Branch { get; }
+    // Pre-flight 45° wye readiness for this pipe type (name heuristic plus anything a
+    // previous Create in this session proved). Shown in the HUD before anything is split.
+    public string WyeHint { get; }
+    public WyeAvailability WyeSupport { get; }
     public XYZ Origin { get; }
     public ElementId TypeId { get; }
     public ElementId SystemTypeId { get; }
@@ -37,9 +41,10 @@ internal sealed class MidPipeConnection : IRouteSource
     public string Label => $"MID-PIPE {(Allows45Branch ? "WYE/TEE" : "TEE")} · pipe {PipeId} · {(Allows45Branch ? "45° or 90°" : "90°")} first segment";
     public string CommitDescription => $"Split pipe {PipeId} at the picked interior point and join both runs and the branch with {(Allows45Branch ? "a tee, or a 45° wye/lateral when the first segment leaves at 45° and this pipe type has matching junction content" : "a tee")}. Both original outer connections must be preserved.";
 
-    private MidPipeConnection(Pipe pipe, XYZ origin, ElementId systemId, Level level, EndSnapshot[] ends, bool allow45)
+    private MidPipeConnection(Pipe pipe, XYZ origin, ElementId systemId, Level level, EndSnapshot[] ends, bool allow45,
+        WyeAvailability wyeSupport, string wyeHint)
     {
-        Allows45Branch = allow45;
+        Allows45Branch = allow45; WyeSupport = wyeSupport; WyeHint = wyeHint;
         PipeId = pipe.Id; Origin = origin; TypeId = pipe.GetTypeId(); SystemTypeId = systemId; LevelId = level.Id;
         DiameterMm = pipe.Diameter * 304.8; ElevationMm = (origin.Z - level.ProjectElevation) * 304.8;
         var line = (Line)((LocationCurve)pipe.Location).Curve;
@@ -72,8 +77,11 @@ internal sealed class MidPipeConnection : IRouteSource
             Vector(view.RightDirection), Vector(view.UpDirection), clearance);
         var origin = new XYZ(point.X / 304.8, point.Y / 304.8, point.Z / 304.8);
         if (!XYZ.IsWithinLengthLimits(origin)) throw new ArgumentException("The picked branch point exceeds Revit's coordinate limits.");
+        var content = PipeJunctionPreference.ReadJunctionContent(pipe);
+        var wyeSupport = JunctionContentAdvisor.SupportAt45(WyeContentMemory.Learned(pipe.GetTypeId().Value), content);
         return new MidPipeConnection(pipe, origin, systemId, level,
-            ends.Select(c => new EndSnapshot(c.Origin, Neighbors(c))).ToArray(), allow45);
+            ends.Select(c => new EndSnapshot(c.Origin, Neighbors(c))).ToArray(), allow45,
+            wyeSupport, JunctionContentAdvisor.Describe(wyeSupport, content));
     }
 
     public void Validate(Document document)
@@ -133,7 +141,10 @@ internal sealed class MidPipeConnection : IRouteSource
             throw new InvalidOperationException("The junction branch is no longer straight.");
         var actualAngle = BranchGeometry.RequestedBranchAngle(Vector(_axis), Vector(branchLine.Direction), allow45: true);
         if (actualAngle != _requestedBranchAngle)
-            throw new InvalidOperationException($"The created junction is {actualAngle}° but the drawn branch was {_requestedBranchAngle}°. Revit most likely substituted a different junction family; add a {_requestedBranchAngle}° fitting to the pipe type's junction preferences or redraw the branch.");
+        {
+            if (_requestedBranchAngle == 45) WyeContentMemory.Record(TypeId.Value, false);
+            throw new InvalidOperationException($"The created junction is {actualAngle}° but the drawn branch was {_requestedBranchAngle}°. Revit substituted a different junction family; add a {_requestedBranchAngle}° fitting to the pipe type's junction preferences or redraw the branch.");
+        }
         var runs = PipeEnds(firstRun).Concat(PipeEnds(secondRun)).ToList();
         CheckOuterEnds(runs);
         var fitting = document.GetElement(fittingId) as FamilyInstance;
@@ -148,6 +159,7 @@ internal sealed class MidPipeConnection : IRouteSource
             ?? throw new InvalidOperationException("The junction fitting is not physically joined to the branch pipe.");
         if (Math.Abs(fittingBranch.CoordinateSystem.BasisZ.DotProduct(branchPort.CoordinateSystem.BasisZ)) < 1 - 1e-6)
             throw new InvalidOperationException($"The junction fitting's outlet is not aligned with the {_requestedBranchAngle}° branch. Add a {_requestedBranchAngle}° junction family to this pipe type's routing preferences, or route the branch at 90°.");
+        if (_requestedBranchAngle == 45) WyeContentMemory.Record(TypeId.Value, true);
         var owners = new[] { PipeId, _splitId, firstSegment.Id };
         if (owners.Distinct().Count() != 3 || fittingEnds.Count != 3)
             throw new InvalidOperationException("A tee must have three distinct connected pipe owners.");

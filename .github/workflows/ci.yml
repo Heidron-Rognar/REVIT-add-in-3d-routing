@@ -1,0 +1,64 @@
+name: CI
+
+# Headless pre-flight so a change can be sanity-checked without opening Revit.
+#
+# What this CAN prove on a hosted runner:
+#   * every Revit-free geometry/decision check passes (122+ checks, no Revit needed)
+#   * all C# sources still parse
+#   * the browser lab typechecks and its routing tests pass
+#
+# What it CANNOT prove: anything that needs Autodesk.RevitAPI.dll, a live pipe type,
+# real fitting content or a Revit transaction. Those still need the in-host smoke
+# tests listed in docs/revit-*.md. docs/testing.md explains the split.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  core-checks:
+    name: Core checks (Revit-free)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Run route/branch geometry checks
+        run: dotnet run --configuration Release --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj
+      - name: Summarize
+        if: always()
+        run: echo "Core checks cover geometry, plane snapping, branch angles, wye pre-flight and BOM state; see docs/testing.md."
+
+  csharp-syntax:
+    name: C# syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check tree_sitter tree_sitter_c_sharp
+      - run: python scripts/check-csharp-syntax.py
+
+  browser-lab:
+    name: Browser lab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test

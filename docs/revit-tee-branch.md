@@ -6,6 +6,8 @@
 
 Revit can only create the wye if the main Pipe Type’s **junction routing preferences contain a 45° (wye/lateral) family**; otherwise `NewTeeFitting` silently substitutes a 90° tee. The add-in therefore re-reads the created branch angle and the fitting outlet direction after Create and **fails with a clear message instead of accepting a silently wrong 90° tee**. Add the wye family to the pipe type (or route 90°) and retry.
 
+**Pre-flight hint (no split yet):** at the pick the add-in reads the pipe type’s Junctions rules, so the HUD already states one of: *confirmed* (an earlier Create in this session proved a wye on this type), *likely* (a configured family name looks like a wye/lateral — always still verified), *no wye/lateral-looking family — a 90° tee is the safe choice*, or *unavailable — no usable junction rules*. The name check is only a heuristic: it can never mark a type "confirmed", and a 45° branch is never blocked by it — the post-Create verification stays the source of truth. Learned results live in memory for the Revit session only; nothing is written to the document or the user’s type settings.
+
 **Status:** the user reported the previous tee workflow working in Revit. The dialog-free Smart start entry point still requires a host test. Continue testing in a disposable project copy with matching tee families/routing rules. The original open-end source remains a separate mode; neither mode silently substitutes for the other.
 
 ## Use

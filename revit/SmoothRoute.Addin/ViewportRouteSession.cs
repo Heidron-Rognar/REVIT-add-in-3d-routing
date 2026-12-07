@@ -64,7 +64,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             allow45Branch: source?.Allows45Branch == true);
         if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
         else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + (source.Allows45Branch
-            ? " First segment snaps to 45° (wye/lateral) or 90° (tee) to the main. No main edits occur during preview."
+            ? " First segment snaps to 45° (wye/lateral) or 90° (tee) to the main. " + (source as MidPipeConnection)?.WyeHint + " No main edits occur during preview."
             : " First segment must be perpendicular (90°). No main edits occur during preview.");
         else if (source is FamilyConnectorSource) _message = source.CommitDescription + " The first segment is locked to the connector's outward arrow; nothing connects until Create.";
         _server = new RoutePreviewServer(_document, _viewId);

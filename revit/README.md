@@ -165,7 +165,9 @@ To update an existing installation, close Revit and rerun `scripts\Install-Revit
 
 A source with no valid piping system type/reference level is rejected. Exact reversal back into the source is rejected before model changes. Unsupported angles, fittings, clearance or source edit restrictions abort the entire transaction.
 
-**The original Extend Pipe command is open-end only.** For experimental interior tee/wye insertion/splitting use [3D Routing ▾ → Branch 45/90°](../docs/revit-tee-branch.md). Equipment/family connector starts and finishes are supported for free physical pipe/duct/conduit ports (never electrical circuit ports); see [family connectors](../docs/revit-family-connectors.md). **Not implemented:** reducing or cross branches (a same-size 45° pipe wye is supported on the branch start), replacing an occupied end's fitting, existing oval/flex/fabrication/linked duct connections, reducers or clash avoidance. Merely ending the route near another existing element does not connect it.
+**The original Extend Pipe command is open-end only.** For experimental interior tee/wye insertion/splitting use [3D Routing ▾ → Branch 45/90°](../docs/revit-tee-branch.md). Equipment/family connector starts and finishes are supported for free physical pipe/duct/conduit ports (never electrical circuit ports); see [family connectors](../docs/revit-family-connectors.md). **Branch pre-flight:** the branch HUD reports whether the main pipe type probably has 45° wye/lateral content (junction family names plus what a Create in the session already proved) before the main is split. See [testing](../docs/testing.md) for what runs headlessly in CI and what still needs Revit.
+
+**Not implemented:** reducing or cross branches (a same-size 45° pipe wye is supported on the branch start), replacing an occupied end's fitting, existing oval/flex/fabrication/linked duct connections, reducers or clash avoidance. Merely ending the route near another existing element does not connect it.
 
 ## Transaction and failure behavior
 

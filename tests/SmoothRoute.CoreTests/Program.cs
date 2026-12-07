@@ -569,6 +569,38 @@ Check("pipe branch draft previews and accepts a 45-degree wye first segment", ()
     strict.Accept(teePoint);
     Assert(strict.CanCommit);
 });
+Check("wye pre-flight prefers learned results and never over-claims from family names", () =>
+{
+    var none = new JunctionContent(false, Array.Empty<string>());
+    var teeOnly = new JunctionContent(true, new[] { "Tee - Generic", "Standard" });
+    var wyeType = new JunctionContent(true, new[] { "Wye - Generic", "Pipe Fittings" });
+    var lateral = new JunctionContent(true, new[] { "Lateral 45°", "Pipe Fittings" });
+    Assert(JunctionContentAdvisor.SupportAt45(null, none) == WyeAvailability.Unavailable);
+    Assert(JunctionContentAdvisor.SupportAt45(false, wyeType) == WyeAvailability.Unavailable);
+    Assert(JunctionContentAdvisor.SupportAt45(true, none) == WyeAvailability.Confirmed);
+    Assert(JunctionContentAdvisor.SupportAt45(null, teeOnly) == WyeAvailability.Unknown);
+    Assert(JunctionContentAdvisor.SupportAt45(null, wyeType) == WyeAvailability.Likely);
+    Assert(JunctionContentAdvisor.SupportAt45(null, lateral) == WyeAvailability.Likely);
+    Assert(JunctionContentAdvisor.SupportAt45(null, new JunctionContent(true, new[] { "WYE" })) == WyeAvailability.Likely);
+    // A name hit must never be reported as confirmed: only a real Create can do that.
+    Assert(JunctionContentAdvisor.SupportAt45(null, wyeType) != WyeAvailability.Confirmed);
+    Assert(JunctionContentAdvisor.FirstAngledName(wyeType) == "Wye - Generic");
+    var likelyText = JunctionContentAdvisor.Describe(WyeAvailability.Likely, wyeType);
+    Assert(likelyText.Contains("Wye") && likelyText.Contains("still verified"));
+    Assert(JunctionContentAdvisor.Describe(WyeAvailability.Unavailable, none).Contains("90°"));
+    Assert(JunctionContentAdvisor.Describe(WyeAvailability.Unknown, teeOnly).Contains("safe"));
+});
+Check("wye content memory is session-scoped and keyed by pipe type id", () =>
+{
+    WyeContentMemory.Clear();
+    Assert(WyeContentMemory.Learned(42) is null);
+    WyeContentMemory.Record(42, true);
+    Assert(WyeContentMemory.Learned(42) is true && WyeContentMemory.Learned(43) is null);
+    WyeContentMemory.Record(42, false);
+    Assert(WyeContentMemory.Learned(42) is false);
+    WyeContentMemory.Clear();
+    Assert(WyeContentMemory.Learned(42) is null);
+});
 Check("duct end direction supports straight, 45 and 90-degree turns, not reverse/arbitrary starts", () =>
 {
     var outward = new RoutePoint(1, 0, 0);

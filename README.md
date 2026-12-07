@@ -106,7 +106,9 @@ See [the Revit guide](revit/README.md) for usage, troubleshooting and uninstall 
 - Experimental **3D Routing ▾ → Branch 45/90°** (or Smart start on a run interior): pick along a straight pipe, then draw the first branch segment perpendicular (90° tee) or at **45° (wye/lateral, Tab → Q)**; the split/fitting is created and verified only at Create. Revit needs a matching 45° junction family in the pipe type, and a silently substituted 90° tee is rejected. [Branch limits and mandatory host tests](docs/revit-tee-branch.md).
 - One undoable transaction; errors roll back the whole route and any source-pipe changes.
 - Validation for short/duplicate points, exact reversals, invalid coordinates and point count; straight-run simplification.
+- **Pre-flight wye check**: when branching a pipe, the HUD says whether the pipe type probably has 45° wye/lateral content before anything is split, and remembers what a real Create proved for that type.
 - Per-user build/install/uninstall PowerShell scripts and Revit-independent geometry test source.
+- **Headless CI** on every push: Revit-free core checks, C# syntax parse and the browser lab. What that does and does not prove is in [testing](docs/testing.md).
 
 ## Extend an existing pipe (update)
 
@@ -126,7 +128,7 @@ The original **Extend Pipe** command is open-end only. For experimental tee/wye 
 
 Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, existing oval/flex/fabrication/linked duct or equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
 
-The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior.
+The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior. CI (`.github/workflows/ci.yml`) cannot compile against `RevitAPI.dll` either — see [testing](docs/testing.md) for exactly which failures it catches and which still need Revit.
 
 ## Developer commands
 
