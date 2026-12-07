@@ -290,11 +290,18 @@ public static class SuggestionRouting
     }
 
     // The two axes a route can step sideways on before it turns around.
-    private static IEnumerable<RoutePoint> PerpendicularAxes(RoutePoint outward) => outward.X != 0
-        ? new[] { new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1) }
-        : outward.Y != 0
-            ? new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1) }
-            : new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0) };
+    // A 45° diagonal start has no single perpendicular plane to step sideways in, so it gets no
+    // detour family; the direct and cut-corner routes still cover it.
+    private static IEnumerable<RoutePoint> PerpendicularAxes(RoutePoint outward)
+    {
+        var nonzero = (outward.X != 0 ? 1 : 0) + (outward.Y != 0 ? 1 : 0) + (outward.Z != 0 ? 1 : 0);
+        if (nonzero != 1) return Array.Empty<RoutePoint>();
+        return outward.X != 0
+            ? new[] { new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1) }
+            : outward.Y != 0
+                ? new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1) }
+                : new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0) };
+    }
 
     private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points, bool detour)
     {
@@ -325,6 +332,9 @@ public static class SuggestionRouting
         return length <= Tol ? null : ViewportGeometry.Scale(ViewportGeometry.Subtract(to, from), 1 / length);
     }
 
+    // A terminal direction is either one world axis (every connector, every branch) or an exact
+    // 45° diagonal in one world plane (a 45° wye/lateral branch, or a 45° bend off a draft's last
+    // leg). Anything else is refused. Returned as a unit vector.
     private static RoutePoint Axis(RoutePoint direction, string name)
     {
         if (!Finite(direction)) throw new ArgumentException($"The {name} connection direction must be finite.");
@@ -333,12 +343,25 @@ public static class SuggestionRouting
             throw new ArgumentException($"The {name} connection direction must be nonzero.");
         var unit = ViewportGeometry.Scale(direction, 1 / length);
         var components = (Math.Abs(unit.X) > 1e-6 ? 1 : 0) + (Math.Abs(unit.Y) > 1e-6 ? 1 : 0) + (Math.Abs(unit.Z) > 1e-6 ? 1 : 0);
-        if (components != 1)
-            throw new ArgumentException($"The {name} connector is not axis-aligned. Suggestion routing currently handles straight connectors only; route this pair manually.");
-        return new RoutePoint(
-            Math.Abs(unit.X) > 1e-6 ? Math.Sign(unit.X) : 0,
-            Math.Abs(unit.Y) > 1e-6 ? Math.Sign(unit.Y) : 0,
-            Math.Abs(unit.Z) > 1e-6 ? Math.Sign(unit.Z) : 0);
+        if (components == 1)
+            return new RoutePoint(
+                Math.Abs(unit.X) > 1e-6 ? Math.Sign(unit.X) : 0,
+                Math.Abs(unit.Y) > 1e-6 ? Math.Sign(unit.Y) : 0,
+                Math.Abs(unit.Z) > 1e-6 ? Math.Sign(unit.Z) : 0);
+        if (components == 2 && IsFortyFive(unit))
+            return new RoutePoint(
+                Math.Abs(unit.X) > 1e-6 ? Math.Sign(unit.X) * DiagonalDot : 0,
+                Math.Abs(unit.Y) > 1e-6 ? Math.Sign(unit.Y) * DiagonalDot : 0,
+                Math.Abs(unit.Z) > 1e-6 ? Math.Sign(unit.Z) * DiagonalDot : 0);
+        throw new ArgumentException($"The {name} connector is not axis-aligned or 45°. Suggestion routing handles straight connectors on the three axes and 45° branch directions only; route this pair manually.");
+    }
+
+    // Two nonzero components, both of magnitude cos(45°): a 45° diagonal in a world plane.
+    private static bool IsFortyFive(RoutePoint unit)
+    {
+        foreach (var component in new[] { unit.X, unit.Y, unit.Z })
+            if (Math.Abs(component) > 1e-6 && Math.Abs(Math.Abs(component) - DiagonalDot) > 1e-6) return false;
+        return true;
     }
 
     private static bool Finite(RoutePoint point) => double.IsFinite(point.X) && double.IsFinite(point.Y) && double.IsFinite(point.Z);

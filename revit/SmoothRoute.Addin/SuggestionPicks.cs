@@ -14,8 +14,11 @@ namespace SmoothRoute;
 //   end terminals   -> one per free connector, outward along that connector
 //   middle terminals-> four on the centreline foot, one per perpendicular direction
 //                      (both sides, up, down) so the engine can try each
+// EndSizes runs parallel to EndTerminals (each free opening's size). Interior and RunAxis are the
+// branch foot and the run direction; they are null/zero when the middle cannot be branched here.
 internal sealed record SuggestedRun(ElementId RunId, IReadOnlyList<RouteTerminal> EndTerminals,
-    IReadOnlyList<RouteTerminal> MiddleTerminals, bool PreferEnd, bool Takeoff, string Label)
+    IReadOnlyList<RouteTerminal> MiddleTerminals, bool PreferEnd, bool Takeoff, string Label,
+    IReadOnlyList<PortSize> EndSizes, RoutePoint? Interior, RoutePoint RunAxis)
 {
     public bool CanEnd => EndTerminals.Count > 0;
     public bool CanMiddle => MiddleTerminals.Count > 0;
@@ -45,11 +48,13 @@ internal static class SuggestionPicks
 
         // Every free connector is a candidate end. A connected connector cannot be one.
         var endTerminals = new List<RouteTerminal>(2);
+        var endSizes = new List<PortSize>(2);
         var nearestFreeEndMm = double.MaxValue;
         foreach (var end in ends.Where(c => !c.IsConnected))
         {
             var origin = Mm(end.Origin);
             endTerminals.Add(new RouteTerminal(origin, Direction(end.CoordinateSystem.BasisZ)));
+            endSizes.Add(SizeOf(end));
             nearestFreeEndMm = Math.Min(nearestFreeEndMm, RouteGeometry.Distance(origin, Mm(pick)));
         }
 
@@ -57,10 +62,12 @@ internal static class SuggestionPicks
         // so a suggestion never starts where the real tee/tap would be refused.
         var middleTerminals = new List<RouteTerminal>(4);
         var middleIssue = "";
+        RoutePoint? interiorPoint = null;
         try
         {
             var interior = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(pick),
                 Direction(view.RightDirection), Direction(view.UpDirection), Clearance(document, run));
+            interiorPoint = interior;
             middleTerminals.AddRange(Perpendiculars(line.Direction).Select(direction => new RouteTerminal(interior, direction)));
         }
         catch (ArgumentException ex) { middleIssue = ex.Message; }
@@ -72,8 +79,14 @@ internal static class SuggestionPicks
             : $"END or BRANCH ({middleTerminals.Count} sides)";
         var label = $"{category} {run.Id} · {modes}";
         return new SuggestedRun(run.Id, endTerminals, middleTerminals,
-            PreferEnd: endTerminals.Count > 0 && nearestFreeEndMm <= EndPickMm, takeoff, label);
+            PreferEnd: endTerminals.Count > 0 && nearestFreeEndMm <= EndPickMm, takeoff, label,
+            endSizes, interiorPoint, Direction(line.Direction));
     }
+
+    // Round openings carry a diameter; rectangular ones a width and height (both in mm).
+    private static PortSize SizeOf(Connector end) => end.Shape == ConnectorProfileType.Round
+        ? new PortSize(true, end.Radius * 2 * 304.8, 0, 0)
+        : new PortSize(false, 0, end.Width * 304.8, end.Height * 304.8);
 
     // Both sides plus up/down for a horizontal main; four world directions for a vertical
     // one, where "up" is along the run and therefore not a valid branch direction.

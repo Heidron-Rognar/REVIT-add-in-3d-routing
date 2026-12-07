@@ -42,11 +42,27 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             if (!startIsEnd && middleSource is null) startIsEnd = true;
             var source = startIsEnd ? endSource : middleSource
                 ?? throw new ArgumentException("The first run cannot be connected at its end or its middle. Use 3D Routing → New route instead.");
-            var starts = startIsEnd ? start.EndTerminals : start.MiddleTerminals;
-            var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminals;
+            // Each first-run mode starts from the connector its OWN source object will join.
+            // ExistingPipeConnection takes the free end nearest the pick, so offering the other
+            // free end made the route begin somewhere else and Create refused it.
+            var endStarts = SourceEnds(start, endSource);
+            var middleStarts = SourceMiddles(start, middleSource);
+            var wyeStarts = middleSource is MidPipeConnection { WyeSupport: not WyeAvailability.Unavailable } mid && middleStarts.Count > 0
+                ? SuggestionRules.BranchStarts(SuggestionPicks.Mm(mid.Origin), start.RunAxis, allow45Wye: true, SuggestionBends.Only45)
+                : Array.Empty<RouteTerminal>();
+            var starts = startIsEnd ? endStarts : middleStarts;
+            if (starts.Count == 0)
+                throw new ArgumentException("The first run's connection point could not be matched to the source Revit will join. Pick nearer its open end, or use Middle.");
             var radius = source.IsPipe || source.IsConduit
                 ? source.DiameterMm / 2
                 : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
+            var routeSize = SuggestionRules.RouteSize(source.IsPipe || source.IsConduit, source.DiameterMm, source.WidthMm, source.HeightMm);
+            // The second run's END joins only at a free opening of the route's size. A mismatched
+            // end is dropped here, with its reason, instead of failing every proposal at Create.
+            var endEnds = SuggestionRules.MatchingEnds(target.EndTerminals, target.EndSizes, routeSize);
+            var ends = targetIsEnd ? endEnds : target.MiddleTerminals;
+            if (ends.Count == 0)
+                throw new ArgumentException($"The second run's free end is {(target.EndSizes.Count > 0 ? target.EndSizes[0].Describe() : "unknown size")} but this route is {routeSize.Describe()}. An end-to-end join needs the same size. Pick its MIDDLE for a tee or tap, or pick a run of this size.");
             var clearance = SuggestionObstacles.Collect(uiDocument.Document,
                 new[] { first.ElementId, second.ElementId }, starts, ends, radius);
             // A bend needs straight either side of it, so the legs scale with the size: a Ø300
@@ -71,9 +87,10 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             var tapNote = startIsEnd ? "" : SuggestionContent.DescribeTapStart(uiDocument.Document, first.ElementId);
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
-                    start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
+                    endStarts, middleStarts, target.EndTerminals, target.MiddleTerminals,
                     endSource, middleSource, startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg,
-                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)), clearance));
+                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)), clearance,
+                    target.EndSizes, wyeStarts));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
@@ -84,6 +101,26 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             TaskDialog.Show("SmoothRoute — suggest route", ex.Message);
             return Result.Cancelled;
         }
+    }
+
+    // Free ends of the first run that are the SAME connector as the source that will be joined.
+    // Rebuilt from the source's own origin so the planned route starts exactly where Revit will.
+    private static IReadOnlyList<RouteTerminal> SourceEnds(SuggestedRun run, IRouteSource? source)
+    {
+        if (source is null) return Array.Empty<RouteTerminal>();
+        var origin = SuggestionPicks.Mm(source.Origin);
+        return run.EndTerminals
+            .Where(terminal => RouteGeometry.Distance(terminal.Point, origin) <= 0.001)
+            .Select(terminal => new RouteTerminal(origin, terminal.Outward))
+            .ToList();
+    }
+
+    // The branch directions of the first run, at the point its branch source will be built from.
+    private static IReadOnlyList<RouteTerminal> SourceMiddles(SuggestedRun run, IRouteSource? source)
+    {
+        if (source is null || run.Interior is null) return Array.Empty<RouteTerminal>();
+        var origin = SuggestionPicks.Mm(source.Origin);
+        return run.MiddleTerminals.Select(terminal => new RouteTerminal(origin, terminal.Outward)).ToList();
     }
 
     // A source that cannot be built is simply not offered; cancelling the tap branch-size

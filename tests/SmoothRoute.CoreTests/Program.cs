@@ -683,7 +683,8 @@ Check("suggestion routing respects terminal approach, never reverses and rejects
             Assert(dot > -1 + 1e-9);
         }
     }
-    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0)), end, SuggestionStyle.Orthogonal));
+    // (1,2,0) is neither an axis nor a 45° diagonal, so it is still refused. (1,1,0) is now a 45° start.
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 2, 0)), end, SuggestionStyle.Orthogonal));
     Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0)), end, SuggestionStyle.Orthogonal));
     Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(double.NaN, 0, 0), new RoutePoint(1, 0, 0)), end, SuggestionStyle.Orthogonal));
     Reject(() => SuggestionRouting.Suggest(start, new RouteTerminal(new RoutePoint(50, 0, 0), new RoutePoint(-1, 0, 0)), SuggestionStyle.Orthogonal));
@@ -705,7 +706,7 @@ Check("suggestion sets combine terminal pairs, drop duplicates and skip impossib
     Assert(options.All(option => option.Label.Contains("elbow")));
     Assert(SuggestionSet.Describe(options, 2).Contains($"2/{options.Count}"));
     // A rotated connector cannot be proposed; the healthy pair still is.
-    var rotated = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0));
+    var rotated = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 2, 0));
     var mixed = SuggestionSet.Build(new[] { rotated, start }, new[] { end }, maxResults: 2);
     Assert(mixed.Count == 2 && mixed.All(option => option.StartIndex == 1));
     Reject(() => SuggestionSet.Build(Array.Empty<RouteTerminal>(), new[] { end }));
@@ -931,6 +932,41 @@ Check("the leads leave room for the fitting the route joins", () =>
     Assert(SuggestionSet.Plan(new[] { start }, new[] { end }, minimumSegmentMm: 200).Options.Count > 0);
 });
 
+Check("45° only never proposes a 90° route, including from 45° diagonal and wye starts", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    foreach (var option in SuggestionSet.Plan(new[] { start }, new[] { end }, bends: SuggestionBends.Only45).Options)
+        Assert(option.Route.Nineties == 0);
+    // A 45° diagonal start is accepted and, in 45° only, still yields a 90°-free route.
+    var diagonal = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(0.70710678118654752, 0.70710678118654752, 0));
+    var fromDiagonal = SuggestionSet.Plan(new[] { diagonal }, new[] { end }, bends: SuggestionBends.Only45);
+    Assert(fromDiagonal.Options.All(option => option.Route.Nineties == 0));
+    // The wye directions of a pipe middle are all 45° off the run; the 90° tee feet are not in the list.
+    var wyes = SuggestionRules.BranchStarts(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), allow45Wye: true, SuggestionBends.Only45);
+    Assert(wyes.Count == 8);
+    Assert(wyes.All(wye => Math.Abs(Math.Abs(wye.Outward.X) - 0.70710678118654752) < 1e-9 && Math.Abs(wye.Outward.X) > 0.5));
+    Assert(SuggestionRules.BranchStarts(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), allow45Wye: false, SuggestionBends.Only45).Count == 0);
+    Assert(SuggestionRules.BranchStarts(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), allow45Wye: true, SuggestionBends.Both).Count == 4);
+    // The middle of the second run is a 90° tee, so 45° only refuses it outright.
+    Assert(!SuggestionRules.MiddleTargetAllowed(SuggestionBends.Only45));
+    Assert(SuggestionRules.MiddleTargetAllowed(SuggestionBends.Both) && SuggestionRules.MiddleTargetAllowed(SuggestionBends.Only90));
+    // BestRoute, used for the snap auto-connect, follows the same rule.
+    var best = SuggestionRules.BestRoute(new[] { start }, new[] { end }, SuggestionBends.Only45, 100, null, 200, 200);
+    Assert(best is not null && best.Nineties == 0);
+});
+Check("END joins keep only the second run's ends of the route's size", () =>
+{
+    var ends = new[] { new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0)),
+        new RouteTerminal(new RoutePoint(10, 0, 0), new RoutePoint(-1, 0, 0)) };
+    var sizes = new[] { new PortSize(true, 150, 0, 0), new PortSize(true, 200, 0, 0) };
+    var kept = SuggestionRules.MatchingEnds(ends, sizes, new PortSize(true, 200, 0, 0));
+    Assert(kept.Count == 1 && kept[0].Point.X == 10);
+    Assert(SuggestionRules.MatchingEnds(ends, sizes, new PortSize(true, 300, 0, 0)).Count == 0);
+    Assert(!new PortSize(true, 200, 0, 0).Matches(new PortSize(false, 0, 200, 200)));
+    Assert(new PortSize(false, 0, 300, 200).Matches(new PortSize(false, 0, 300.0004, 200)));
+    Assert(SuggestionRules.RouteSize(true, 200, 0, 0) is { Round: true, DiameterMm: 200 });
+});
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
     var anchor = new RoutePoint(0, 0, 0);

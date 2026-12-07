@@ -122,6 +122,15 @@ you switch that side to `End` and retry without re-picking.
 
 **When Create refuses an elbow**, the message names the route point, the bend angle and the two leg lengths around it, and says whether the leg is too short or the type is missing that angle. It measures "long enough" with the same fit-room rule the suggestion engine used (two outer sizes), and doubles it for the first bend after a new tee/tap, because that fitting takes straight of its own — the earlier message blamed the elbow family while the real problem was a 200 mm stub beside a fresh tee. If the legs look long enough, the type has no elbow for that angle: switch **Bends** to `90° only` or add the 45° elbow family to the type's routing preferences.
 
+**45° only, end to end (what is guaranteed now):**
+- Suggestions never show a 90° route in `45° only`, from any start. A first run's 45° wye directions (8, from a pipe middle that has wye content) replace the 90° tee feet in this mode; a pipe with no wye content, or a duct/tap middle, is refused with the reason instead of falling back to a tee.
+- A MIDDLE destination (the second run's branch) is refused in `45° only`, because it would be a 90° tee. The message says to pick that run's END or switch Bends.
+- An END→END join is offered only for ends whose free opening matches the route's size exactly (`PortSize`, 0.001 mm). The first run's START is the connector the source actually joins, so the route begins where Create connects.
+- Settings that leave no legal route clear the draft and say why. Previously the old proposal silently stayed on screen.
+- 45° diagonal terminals (a connector at 45° in a world plane) are accepted as starts. Other rotated connectors are still refused.
+
+**Snap auto-connect (drag onto a connector).** When the preview is snapped to a connector end, the last leg is re-planned with the same rules as suggestions (`SuggestionRules.BestRoute`: the Bends setting, fitted leg minimums, the size-matched clash field) instead of a straight leg. The planned route replaces the draft's final leg, previews, and becomes the finish. Create still runs the normal verification. If no route fits, the snap is refused and the draft is unchanged. Taps, duct takeoffs and the interior/alignment snaps keep the straight finish. Once auto-connected, the suggestion panel's settings do not re-plan that finish, and the HUD says so; Backspace removes it.
+
 **Known gaps in this first pass:** equipment/family connectors are not suggestion endpoints yet (use `Snap finish · FAMILY CONNECTOR`), rotated/sloped connectors are refused, and the detour offset is a fixed 300 mm.
 
 ## Limits to keep honest

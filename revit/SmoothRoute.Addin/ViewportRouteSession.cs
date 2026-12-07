@@ -12,12 +12,15 @@ namespace SmoothRoute;
 // terminal sets per side (end and middle, so the chosen connection type can be honoured), the
 // fitting count the user asked for (null = any) and the clearance field the routes were
 // checked against, so a re-plan cannot quietly lose the clash check.
+// EndSizes parallels EndEnds: the second run's free openings, so a re-plan can drop the ends that
+// do not match the route's size (which can change when the first run is switched). StartWyes are the
+// 45° wye directions for a pipe middle, used only in 45°-only mode.
 internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> Options,
     IReadOnlyList<RouteTerminal> StartEnds, IReadOnlyList<RouteTerminal> StartMiddles,
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
     IRouteSource? StartEndSource, IRouteSource? StartMiddleSource,
     bool StartIsEnd, bool EndIsEnd, int? Fittings, SuggestionBends Bends, double MinimumSegmentMm, string Note,
-    RouteClearanceField? Clearance);
+    RouteClearanceField? Clearance, IReadOnlyList<PortSize> EndSizes, IReadOnlyList<RouteTerminal> StartWyes);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -38,6 +41,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private IReadOnlyList<RouteTerminal> _suggestionStartMiddles = Array.Empty<RouteTerminal>();
     private IReadOnlyList<RouteTerminal> _suggestionEndEnds = Array.Empty<RouteTerminal>();
     private IReadOnlyList<RouteTerminal> _suggestionEndMiddles = Array.Empty<RouteTerminal>();
+    private IReadOnlyList<PortSize> _suggestionEndSizes = Array.Empty<PortSize>();
+    private IReadOnlyList<RouteTerminal> _suggestionStartWyes = Array.Empty<RouteTerminal>();
     private bool _suggestionStartIsEnd, _suggestionEndIsEnd;
     private RouteClearanceField? _suggestionClearance;
     private int? _suggestionFittings;
@@ -87,6 +92,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionStartMiddles = suggestions?.StartMiddles ?? Array.Empty<RouteTerminal>();
         _suggestionEndEnds = suggestions?.EndEnds ?? Array.Empty<RouteTerminal>();
         _suggestionEndMiddles = suggestions?.EndMiddles ?? Array.Empty<RouteTerminal>();
+        _suggestionEndSizes = suggestions?.EndSizes ?? Array.Empty<PortSize>();
+        _suggestionStartWyes = suggestions?.StartWyes ?? Array.Empty<RouteTerminal>();
         _suggestionStartIsEnd = suggestions?.StartIsEnd ?? true;
         _suggestionEndIsEnd = suggestions?.EndIsEnd ?? true;
         _suggestionClearance = suggestions?.Clearance;
@@ -120,7 +127,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit,
             suggestions: _suggestions.Count > 0
                 ? new ViewportSuggestionModes(_suggestionStartEndSource is not null, _suggestionStartMiddleSource is not null,
-                    _suggestionEndEnds.Count > 0, _suggestionEndMiddles.Count > 0, _suggestionStartIsEnd, _suggestionEndIsEnd)
+                    SuggestionEnds(true).Count > 0, _suggestionEndMiddles.Count > 0, _suggestionStartIsEnd, _suggestionEndIsEnd)
                 : null); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
@@ -254,15 +261,78 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         }
     }
 
+    // Snap auto-connect. A connector snap does not just drop a straight leg onto the connector: the
+    // last leg is re-planned with the SAME rules as suggestion routing (BestRoute: fitted bends,
+    // 45°/90° per the Bends setting, size-matched clash field, fitting legs). The planned route
+    // replaces the draft's final leg, it is previewed, and it becomes the finish. Create still runs
+    // the normal verification. Throws when no route fits, so the snap is refused and the draft is kept.
+    private bool TryAutoConnect(NearbySnapChoice shown, RouteDestination destination)
+    {
+        if (!shown.Endpoint || shown.Takeoff) return false;      // taps and duct takeoffs keep the straight finish
+        var points = _draft.Points;
+        if (points.Count == 1 && _source is not null) return false;   // the first leg is fixed by the source's connector
+        var anchor = points[^1];
+        var target = Mm(shown.Point);
+        var mainStart = Mm(shown.MainStart); var mainEnd = Mm(shown.MainEnd);
+        var axisVector = ViewportGeometry.Subtract(mainEnd, mainStart);
+        var axisLength = RouteGeometry.Distance(mainEnd, mainStart);
+        if (axisLength <= 1e-6) return false;
+        var unitAxis = new RoutePoint(axisVector.X / axisLength, axisVector.Y / axisLength, axisVector.Z / axisLength);
+        // Outward at a connector = the direction away from its pipe body (the route leaves along it).
+        var atEnd = RouteGeometry.Distance(target, mainEnd) <= RouteGeometry.Distance(target, mainStart);
+        var outward = atEnd ? unitAxis : new RoutePoint(-unitAxis.X, -unitAxis.Y, -unitAxis.Z);
+        var bends = _suggestionBends;
+        var incoming = points.Count >= 2 ? ViewportGeometry.Subtract(points[^1], points[^2]) : (RoutePoint?)null;
+        var starts = SuggestionRules.FreeStarts(anchor, incoming, bends);
+        var ends = new[] { new RouteTerminal(target, outward) };
+        var minimumLeg = SuggestionFitRoom.MinimumLegMm(!_options.IsPipe && !_options.IsConduit,
+            _options.DiameterMm, _options.WidthMm, _options.HeightMm);
+        var skip = new List<ElementId> { shown.TargetId };
+        if (_source is not null) skip.Add(_source.SourceId);
+        var clearance = SuggestionObstacles.Collect(_document, skip, starts, ends, _annotationRadiusMm);
+        var route = SuggestionRules.BestRoute(starts, ends, bends, minimumLeg, clearance,
+            2 * minimumLeg, 2 * minimumLeg);
+        if (route is null)
+            throw new ArgumentException($"No clash-free route to this connector fits the current bends ({SuggestionRouting.BendsLabel(bends)}) and size. The snap was not used; choose another connector or adjust the draft.");
+        var rebuilt = points.Take(points.Count - 1).Concat(route.Points).ToList();
+        _draft.Replace(rebuilt);
+        _destination = destination;
+        // The planned finish is locked: the panel's suggestion list belonged to the old target.
+        _suggestions = Array.Empty<SuggestionOption>();
+        _suggestionTargetId = null;
+        _suggestionIndex = 0;
+        _suggestionNotice = "";
+        _message = $"{destination.Label} · auto-connected: {route.Summary}, same rules as suggestions. Finish locked in preview only. Create connects it; Backspace removes the finish.";
+        _dirty = true;
+        return true;
+    }
+
     // The panel's fitting count re-plans from the terminals the picks produced, so changing it
     // never asks for another pick. A count nothing can satisfy keeps the current draft.
     private void ReplanSuggestions(int? fittings, SuggestionBends bends, bool force = false)
     {
-        var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
-        var ends = _suggestionEndIsEnd ? _suggestionEndEnds : _suggestionEndMiddles;
-        if (starts.Count == 0 || ends.Count == 0) return;
+        // A snap-connected finish is no longer a suggestion for a target; re-planning would
+        // silently replace it with a route to the old run.
+        if (_suggestionTargetId is null) { _suggestionNotice = "The finish was connected to a snapped connector, so the suggestion settings do not re-plan it. Backspace removes the finish."; _dirty = true; return; }
+        // 45° only: a pipe middle uses its 45° wye directions, never the 90° tee feet.
+        var starts = _suggestionStartIsEnd ? _suggestionStartEnds
+            : bends == SuggestionBends.Only45 ? _suggestionStartWyes : _suggestionStartMiddles;
+        var ends = _suggestionEndIsEnd ? SuggestionEnds(true) : _suggestionEndMiddles;
         if (!force && fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
             return;   // same request, same draft
+        if (bends == SuggestionBends.Only45 && !_suggestionEndIsEnd && !SuggestionRules.MiddleTargetAllowed(bends))
+        {
+            ClearSuggestionDraft(SuggestionRules.MiddleTargetRefusal);
+            return;
+        }
+        if (starts.Count == 0 || ends.Count == 0)
+        {
+            // Never leave the previous proposal on screen: it may be a 90° route the new bends forbid.
+            ClearSuggestionDraft(bends == SuggestionBends.Only45 && starts.Count == 0 && !_suggestionStartIsEnd
+                ? SuggestionRules.NoWyeRefusal
+                : "No connection of this type is available for these runs. The draft was cleared, so nothing stale can be created.");
+            return;
+        }
         // A bend needs room for itself plus the fitting the route leaves from (the new union,
         // elbow or tee at the source, the tee/elbow at the target). Two minimum legs is what
         // keeps Create from trying to seat an elbow on a 200 mm stub next to a fresh fitting.
@@ -277,18 +347,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         {
             // Drop the previous proposal instead of leaving a route on screen that contradicts
             // the settings: otherwise "45° only" silently stayed a 90° route that Create built.
-            _suggestions = Array.Empty<SuggestionOption>();
-            _suggestionIndex = 0;
-            _destination = null;
-            _lastCandidate = null; _lastCandidateValid = false;
-            ResetDraft();
-            _suggestionNotice = bends == SuggestionBends.Only45
+            ClearSuggestionDraft(bends == SuggestionBends.Only45
                 ? "No route here uses 45° bends only, and a 90° route is not offered while Bends is 45° only. The draft was cleared — set Bends back to 45° + 90°, or pick another connection."
                 : plan.Note.Length > 0
                     ? $"No route matches these settings · {plan.Note}. The draft was cleared, so nothing stale can be created. Change the settings or the connection."
-                    : "No clash-free route matches the current connection type, fittings or bends. The draft was cleared, so nothing stale can be created.";
-            _message = _suggestionNotice;
-            _dirty = true;
+                    : "No clash-free route matches the current connection type, fittings or bends. The draft was cleared, so nothing stale can be created.");
             return;
         }
         _suggestionNotice = "";
@@ -297,12 +360,36 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         AdoptSuggestion(1);
     }
 
+    // The second run's ends that join at the route's size. Filtered here as well as in the command,
+    // so a switch between sources of different size can never offer a mismatched end.
+    private IReadOnlyList<RouteTerminal> SuggestionEnds(bool isEnd)
+    {
+        if (!isEnd) return _suggestionEndMiddles;
+        if (_options is null) return _suggestionEndEnds;
+        var route = SuggestionRules.RouteSize(_options.IsPipe || _options.IsConduit, _options.DiameterMm,
+            _options.WidthMm, _options.HeightMm);
+        return SuggestionRules.MatchingEnds(_suggestionEndEnds, _suggestionEndSizes, route);
+    }
+
+    // Removes the proposal and the draft, and shows why. Used whenever the settings leave no legal route.
+    private void ClearSuggestionDraft(string notice)
+    {
+        _suggestions = Array.Empty<SuggestionOption>();
+        _suggestionIndex = 0;
+        _destination = null;
+        _lastCandidate = null; _lastCandidateValid = false;
+        ResetDraft();
+        _suggestionNotice = notice;
+        _message = notice;
+        _dirty = true;
+    }
+
     // Panel: second run End <-> Middle. Only the terminal list and the destination mode change,
     // so the draft is simply re-planned against the same source.
     private void SwitchEndMode(bool isEnd)
     {
         if (isEnd == _suggestionEndIsEnd) return;
-        var terminals = isEnd ? _suggestionEndEnds : _suggestionEndMiddles;
+        var terminals = isEnd ? SuggestionEnds(true) : _suggestionEndMiddles;
         if (terminals.Count == 0)
         {
             _suggestionNotice = $"The second run cannot be connected at its {(isEnd ? "end" : "middle")}. The draft is unchanged.";
@@ -483,8 +570,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             if (destination.Point.DistanceTo(shown.Point) > 1e-6)
                                 throw new ArgumentException("The highlighted snap point changed. Hover again before using it.");
                             ValidateCandidate(Mm(destination.Point));
-                            _draft.Accept(Mm(destination.Point)); _destination = destination; _commitFeedback.Clear();
-                            _message = destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
+                            if (TryAutoConnect(shown, destination)) { _commitFeedback.Clear(); }
+                            else
+                            {
+                                _draft.Accept(Mm(destination.Point)); _destination = destination; _commitFeedback.Clear();
+                                _message = destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
+                            }
                         }
                         catch (Exception ex) { _message = "Nearby snap not accepted; draft unchanged. " + ex.Message; }
                         ClearNearby(); _pointer = null; redraw = true; break;
