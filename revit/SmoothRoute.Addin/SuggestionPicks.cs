@@ -6,19 +6,25 @@ using Autodesk.Revit.UI;
 
 namespace SmoothRoute;
 
-// Turns one pick into the connection terminals that pick offers. The proposal maths is
-// Revit-free (SuggestionRouting/SuggestionSet); this file only reads the model.
+// Turns one pick into every connection terminal that pick could offer, so the user can choose
+// "end → end", "end → middle", "middle → end" or "middle → middle" instead of letting the click
+// position decide. The proposal maths is Revit-free (SuggestionRouting/SuggestionSet); this file
+// only reads the model.
 //
-//   near a free end -> one terminal at the connector, outward along the run
-//   inside the run  -> four terminals on the centreline foot, one per perpendicular
-//                      direction (both sides, up, down) so the engine can try each
-internal sealed record SuggestedRun(ElementId RunId, bool IsEnd, RoutePoint Point, bool Takeoff,
-    IReadOnlyList<RouteTerminal> Terminals, string Label);
+//   end terminals   -> one per free connector, outward along that connector
+//   middle terminals-> four on the centreline foot, one per perpendicular direction
+//                      (both sides, up, down) so the engine can try each
+internal sealed record SuggestedRun(ElementId RunId, IReadOnlyList<RouteTerminal> EndTerminals,
+    IReadOnlyList<RouteTerminal> MiddleTerminals, bool PreferEnd, bool Takeoff, string Label)
+{
+    public bool CanEnd => EndTerminals.Count > 0;
+    public bool CanMiddle => MiddleTerminals.Count > 0;
+}
 
 internal static class SuggestionPicks
 {
-    // A pick this close to a free end is read as "connect to the end", matching the
-    // finish/start pickers. Interior picks still need the real branch clearance guard.
+    // A pick this close to a free end is taken as "you meant the end" when the dialog needs a
+    // default. The user can still choose the middle afterwards.
     private const double EndPickMm = 300;
 
     public static SuggestedRun Read(UIDocument uiDocument, Reference reference, bool takeoff)
@@ -37,31 +43,36 @@ internal static class SuggestionPicks
         var view = uiDocument.ActiveView;
         var pick = reference.GlobalPoint;
 
-        // Same view-plane projection and clearance the branch pickers use, so a suggestion
-        // never starts where the real tee/tap would be refused.
-        RoutePoint interior;
-        try
+        // Every free connector is a candidate end. A connected connector cannot be one.
+        var endTerminals = new List<RouteTerminal>(2);
+        var nearestFreeEndMm = double.MaxValue;
+        foreach (var end in ends.Where(c => !c.IsConnected))
         {
-            interior = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(pick),
-                Direction(view.RightDirection), Direction(view.UpDirection), Clearance(document, run));
-        }
-        catch (ArgumentException interiorRefusal)
-        {
-            var nearest = ends.OrderBy(end => RouteGeometry.Distance(Mm(end.Origin), Mm(pick))).First();
-            if (nearest.IsConnected)
-                throw new ArgumentException($"That end of {category} {run.Id} is already connected, so it cannot be a suggestion end. Pick inside the run for a branch with the side/up/down choice. ({interiorRefusal.Message})");
-            if (RouteGeometry.Distance(Mm(nearest.Origin), Mm(pick)) > EndPickMm)
-                throw new ArgumentException(interiorRefusal.Message);
-            var point = Mm(nearest.Origin);
-            return new SuggestedRun(run.Id, IsEnd: true, point, takeoff,
-                new[] { new RouteTerminal(point, Direction(nearest.CoordinateSystem.BasisZ)) },
-                $"{category} {run.Id} · OPEN END");
+            var origin = Mm(end.Origin);
+            endTerminals.Add(new RouteTerminal(origin, Direction(end.CoordinateSystem.BasisZ)));
+            nearestFreeEndMm = Math.Min(nearestFreeEndMm, RouteGeometry.Distance(origin, Mm(pick)));
         }
 
-        var perpendiculars = Perpendiculars(line.Direction);
-        return new SuggestedRun(run.Id, IsEnd: false, interior, takeoff,
-            perpendiculars.Select(direction => new RouteTerminal(interior, direction)).ToArray(),
-            $"{category} {run.Id} · BRANCH ({perpendiculars.Count} side/up/down options)");
+        // The middle needs the same view-plane projection and clearance the branch pickers use,
+        // so a suggestion never starts where the real tee/tap would be refused.
+        var middleTerminals = new List<RouteTerminal>(4);
+        var middleIssue = "";
+        try
+        {
+            var interior = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(pick),
+                Direction(view.RightDirection), Direction(view.UpDirection), Clearance(document, run));
+            middleTerminals.AddRange(Perpendiculars(line.Direction).Select(direction => new RouteTerminal(interior, direction)));
+        }
+        catch (ArgumentException ex) { middleIssue = ex.Message; }
+
+        if (endTerminals.Count == 0 && middleTerminals.Count == 0)
+            throw new ArgumentException($"Neither end of {category} {run.Id} is free and its middle cannot be branched here. {middleIssue}");
+        var modes = endTerminals.Count == 0 ? "BRANCH ONLY"
+            : middleTerminals.Count == 0 ? "FREE END ONLY"
+            : $"END or BRANCH ({middleTerminals.Count} sides)";
+        var label = $"{category} {run.Id} · {modes}";
+        return new SuggestedRun(run.Id, endTerminals, middleTerminals,
+            PreferEnd: endTerminals.Count > 0 && nearestFreeEndMm <= EndPickMm, takeoff, label);
     }
 
     // Both sides plus up/down for a horizontal main; four world directions for a vertical
@@ -94,6 +105,6 @@ internal static class SuggestionPicks
         return Math.Max(100, Math.Max(2 * size, document.Application.ShortCurveTolerance * 304.8 * 1.01));
     }
 
-    private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
-    private static RoutePoint Direction(XYZ p) => new(p.X, p.Y, p.Z);
+    internal static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
+    internal static RoutePoint Direction(XYZ p) => new(p.X, p.Y, p.Z);
 }

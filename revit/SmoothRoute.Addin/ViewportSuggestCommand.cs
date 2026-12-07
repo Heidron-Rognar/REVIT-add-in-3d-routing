@@ -32,9 +32,28 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                 throw new ArgumentException("Pick two different runs. To tap the same run twice, use Branch 45/90°.");
             var start = SuggestionPicks.Read(uiDocument, first, takeoff: false);
             var target = SuggestionPicks.Read(uiDocument, second, takeoff: false);
-            var source = MepSourcePicker.PickFrom(uiDocument, first, branch: !start.IsEnd, allow45: true)
+            var (startIsEnd, targetIsEnd) = ChooseConnection(start, target);
+            var source = MepSourcePicker.PickFrom(uiDocument, first, branch: !startIsEnd, allow45: true)
                 ?? throw new ArgumentException("The first run could not be used as a route source.");
-            ViewportRouteSession.StartSuggestions(application, source, target, start.Terminals, target.Terminals);
+            var starts = startIsEnd ? start.EndTerminals : start.MiddleTerminals;
+            var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminals;
+            var radius = source.IsPipe || source.IsConduit
+                ? source.DiameterMm / 2
+                : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
+            var clearance = SuggestionObstacles.Collect(uiDocument.Document,
+                new[] { first.ElementId, second.ElementId }, starts, ends, radius);
+            var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8, clearance: clearance);
+            if (plan.Options.Count == 0)
+            {
+                var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8);
+                throw new ArgumentException(unfiltered.Options.Count > 0
+                    ? $"Every candidate route hits one of the {clearance.Obstacles.Count} nearby pipe/duct/conduit runs. Choose another end or side, or route it manually."
+                    : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
+            }
+            ViewportRouteSession.StartSuggestions(application, source, target,
+                new ViewportSuggestionSetup(plan.Options,
+                    start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
+                    startIsEnd, targetIsEnd, plan.TargetElbows, plan.Note, clearance));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
@@ -45,6 +64,46 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             TaskDialog.Show("SmoothRoute — suggest route", ex.Message);
             return Result.Cancelled;
         }
+    }
+
+    // "End → end", "end → middle", "middle → end" or "middle → middle". Only the combinations
+    // the two picks actually support are offered; a single possibility skips the dialog.
+    private static (bool StartIsEnd, bool TargetIsEnd) ChooseConnection(SuggestedRun start, SuggestedRun target)
+    {
+        var startModes = new List<bool>(2);
+        if (start.CanEnd) startModes.Add(true);
+        if (start.CanMiddle) startModes.Add(false);
+        if (startModes.Count == 2 && !start.PreferEnd) startModes.Reverse();
+        var targetModes = new List<bool>(2);
+        if (target.CanEnd) targetModes.Add(true);
+        if (target.CanMiddle) targetModes.Add(false);
+        if (targetModes.Count == 2 && !target.PreferEnd) targetModes.Reverse();
+        var pairs = (from startMode in startModes
+                     from targetMode in targetModes
+                     select (StartIsEnd: startMode, TargetIsEnd: targetMode)).ToList();
+        if (pairs.Count == 0) throw new ArgumentException($"Neither run offers a connection: {start.Label} / {target.Label}.");
+        if (pairs.Count == 1) return pairs[0];
+
+        var dialog = new TaskDialog("SmoothRoute — suggest route")
+        {
+            MainInstruction = "How should the route connect?",
+            MainContent = $"{start.Label}\n{target.Label}\n\n" +
+                "END uses the free connector at the end of the run. MIDDLE branches off the run; the proposal decides the side / top / bottom. " +
+                "Every proposal is clash-checked against nearby runs before it is offered.",
+            CommonButtons = TaskDialogCommonButtons.Cancel
+        };
+        var ids = new[]
+        {
+            TaskDialogCommandLinkId.CommandLink1, TaskDialogCommandLinkId.CommandLink2,
+            TaskDialogCommandLinkId.CommandLink3, TaskDialogCommandLinkId.CommandLink4
+        };
+        for (var i = 0; i < pairs.Count; i++)
+            dialog.AddCommandLink(ids[i], $"{(pairs[i].StartIsEnd ? "END" : "MIDDLE")} → {(pairs[i].TargetIsEnd ? "END" : "MIDDLE")}",
+                $"{start.Label}  →  {target.Label}");
+        var result = dialog.Show();
+        for (var i = 0; i < pairs.Count; i++)
+            if (result == TaskDialogResult.CommandLink1 + i) return pairs[i];
+        throw new System.OperationCanceledException();
     }
 
     private sealed class StraightRunFilter : ISelectionFilter

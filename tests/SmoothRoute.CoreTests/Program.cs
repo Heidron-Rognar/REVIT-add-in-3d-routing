@@ -779,6 +779,35 @@ Check("a requested fitting count filters the proposals and falls back honestly",
     Reject(() => SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: -1));
     Reject(() => SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 13));
 });
+Check("clash clearance measures segment distance and rejects crowded routes", () =>
+{
+    Assert(Math.Abs(RouteClearanceField.SegmentDistance(new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0),
+        new RoutePoint(0, 500, 0), new RoutePoint(1000, 500, 0)) - 500) < 1e-6);                       // parallel
+    Assert(Math.Abs(RouteClearanceField.SegmentDistance(new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0),
+        new RoutePoint(500, -500, 0), new RoutePoint(500, 500, 0))) < 1e-6);                           // crossing
+    Assert(Math.Abs(RouteClearanceField.SegmentDistance(new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0),
+        new RoutePoint(2000, 0, 0), new RoutePoint(2000, 0, 1000)) - 1000) < 1e-6);                     // end gap
+    Assert(RouteClearanceField.SegmentDistance(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0),
+        new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0)) < 1e-9);                                      // degenerate
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    // One 150 mm pipe crossing the obvious straight leg at x = 2500. Radius 42.5 + 75 + 50 mm
+    // is the clash distance, so that leg is out and the same 2-elbow route above it survives.
+    var field = new RouteClearanceField(42.5, new[] { new RouteObstacle(new RoutePoint(2500, -1000, 0), new RoutePoint(2500, 1000, 0), 75) });
+    var unfiltered = SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal);
+    Assert(!field.IsClear(unfiltered[0].Points));
+    var clear = SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, clearance: field);
+    Assert(clear.Count > 0 && clear.All(suggestion => field.IsClear(suggestion.Points)));
+    Assert(clear[0].Elbows == 2 && Math.Abs(clear[0].LengthMm - 7000) < 1e-6);
+    // A route that cannot get out of its own way is never offered: a huge radius blocks all of it.
+    var blocked = new RouteClearanceField(5000, new[] { new RouteObstacle(new RoutePoint(2500, -1000, 0), new RoutePoint(2500, 1000, 0), 75) });
+    Assert(SuggestionRouting.Suggest(start, end, SuggestionStyle.Allow45, clearance: blocked).Count == 0);
+    var plan = SuggestionSet.Plan(new[] { start }, new[] { end }, clearance: field);
+    Assert(plan.Options.Count > 0 && plan.Options.All(option => field.IsClear(option.Route.Points)));
+    Assert(RouteClearanceField.DefaultClearanceMm > 0);
+    Reject(() => new RouteClearanceField(-1, Array.Empty<RouteObstacle>()));
+    Reject(() => new RouteClearanceField(50, Array.Empty<RouteObstacle>(), clearanceMm: -1));
+});
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
     var anchor = new RoutePoint(0, 0, 0);

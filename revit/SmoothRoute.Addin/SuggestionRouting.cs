@@ -37,7 +37,7 @@ public static class SuggestionRouting
     // may contain (fitting room); the first and last leads are exactly this long.
     public static IReadOnlyList<RouteSuggestion> Suggest(RouteTerminal start, RouteTerminal end, SuggestionStyle style,
         SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 3,
-        double detourMm = 300)
+        double detourMm = 300, RouteClearanceField? clearance = null)
     {
         if (!double.IsFinite(minimumSegmentMm) || minimumSegmentMm <= 0)
             throw new ArgumentException("Suggestion routing needs a positive minimum segment length.");
@@ -63,6 +63,7 @@ public static class SuggestionRouting
             points.Add(end.Point);
             if (Simplify(points) is not { } simplified) return;
             if (!Valid(simplified, u0, u1, minimumSegmentMm)) return;
+            if (clearance is not null && !clearance.IsClear(simplified)) return;   // hits an existing run
             found.Add(Measure(simplified, detour));
         }
         foreach (var moves in MoveFamilies(delta, style))

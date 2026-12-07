@@ -8,10 +8,14 @@ using Autodesk.Revit.UI.Events;
 
 namespace SmoothRoute;
 
-// Everything the suggestion panel needs to re-plan without another pick: the proposals, the
-// terminals they came from, and the fitting count the user asked for (null = any).
+// Everything the suggestion panel needs to re-plan without another pick: the proposals, both
+// terminal sets per side (end and middle, so the chosen connection type can be honoured), the
+// fitting count the user asked for (null = any) and the clearance field the routes were
+// checked against, so a re-plan cannot quietly lose the clash check.
 internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> Options,
-    IReadOnlyList<RouteTerminal> Starts, IReadOnlyList<RouteTerminal> Ends, int? Fittings, string Note);
+    IReadOnlyList<RouteTerminal> StartEnds, IReadOnlyList<RouteTerminal> StartMiddles,
+    IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
+    bool StartIsEnd, bool EndIsEnd, int? Fittings, string Note, RouteClearanceField? Clearance);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -28,8 +32,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
-    private IReadOnlyList<RouteTerminal> _suggestionStarts = Array.Empty<RouteTerminal>();
-    private IReadOnlyList<RouteTerminal> _suggestionEnds = Array.Empty<RouteTerminal>();
+    private IReadOnlyList<RouteTerminal> _suggestionStartEnds = Array.Empty<RouteTerminal>();
+    private IReadOnlyList<RouteTerminal> _suggestionStartMiddles = Array.Empty<RouteTerminal>();
+    private IReadOnlyList<RouteTerminal> _suggestionEndEnds = Array.Empty<RouteTerminal>();
+    private IReadOnlyList<RouteTerminal> _suggestionEndMiddles = Array.Empty<RouteTerminal>();
+    private bool _suggestionStartIsEnd, _suggestionEndIsEnd;
+    private RouteClearanceField? _suggestionClearance;
     private int? _suggestionFittings;
     private string _suggestionNote = "";
     private ElementId? _suggestionTargetId;
@@ -66,8 +74,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
         _suggestions = suggestions?.Options ?? Array.Empty<SuggestionOption>();
-        _suggestionStarts = suggestions?.Starts ?? Array.Empty<RouteTerminal>();
-        _suggestionEnds = suggestions?.Ends ?? Array.Empty<RouteTerminal>();
+        _suggestionStartEnds = suggestions?.StartEnds ?? Array.Empty<RouteTerminal>();
+        _suggestionStartMiddles = suggestions?.StartMiddles ?? Array.Empty<RouteTerminal>();
+        _suggestionEndEnds = suggestions?.EndEnds ?? Array.Empty<RouteTerminal>();
+        _suggestionEndMiddles = suggestions?.EndMiddles ?? Array.Empty<RouteTerminal>();
+        _suggestionStartIsEnd = suggestions?.StartIsEnd ?? true;
+        _suggestionEndIsEnd = suggestions?.EndIsEnd ?? true;
+        _suggestionClearance = suggestions?.Clearance;
         _suggestionFittings = suggestions?.Fittings;
         _suggestionNote = suggestions?.Note ?? "";
         _options = options;
@@ -111,15 +124,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     // cycles through the alternatives. Create still uses the normal source/destination
     // verification, so nothing is trusted just because the engine proposed it.
     public static void StartSuggestions(UIApplication application, IRouteSource source, SuggestedRun target,
-        IReadOnlyList<RouteTerminal> starts, IReadOnlyList<RouteTerminal> ends)
+        ViewportSuggestionSetup setup)
     {
-        var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, maxResults: 8);
-        if (plan.Options.Count == 0)
-            throw new ArgumentException("No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
+        if (setup.Options.Count == 0)
+            throw new ArgumentException("No suggestion could be generated for these two runs.");
         var routeOptions = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
             source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
-        StartSession(application, routeOptions, source.Origin, source, target,
-            new ViewportSuggestionSetup(plan.Options, starts, ends, plan.TargetElbows, plan.Note));
+        StartSession(application, routeOptions, source.Origin, source, target, setup);
     }
 
     public static void StartNew(UIApplication application, RouteOptions options)
@@ -155,7 +166,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (target is not null && suggestions is { Options.Count: > 0 })
         {
             session._suggestionTargetId = target.RunId;
-            session._suggestionTargetIsEnd = target.IsEnd;
+            session._suggestionTargetIsEnd = suggestions.EndIsEnd;   // the mode the user chose, not the pick position
             session._suggestionTakeoff = target.Takeoff;
             session.AdoptSuggestion(1);
         }
@@ -224,10 +235,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     // never asks for another pick. A count nothing can satisfy keeps the current draft.
     private void ReplanSuggestions(int? fittings)
     {
-        if (_suggestionStarts.Count == 0 || _suggestionEnds.Count == 0) return;
+        var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
+        var ends = _suggestionEndIsEnd ? _suggestionEndEnds : _suggestionEndMiddles;
+        if (starts.Count == 0 || ends.Count == 0) return;
         if (fittings == _suggestionFittings && _suggestions.Count > 0) return;   // same request, same draft
-        var plan = SuggestionSet.Plan(_suggestionStarts, _suggestionEnds, SuggestionRanking.FewestElbows,
-            maxResults: 8, targetElbows: fittings);
+        var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows,
+            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance);
         _suggestionFittings = fittings;
         if (plan.Options.Count == 0)
         {
@@ -406,7 +419,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _requests.Clear(); _overlay.ShowDrawing(bounds); redraw = true; break;
                     case ViewportOperation.NextSuggestion when _suggestions.Count > 0:
                         AdoptSuggestion(_suggestionIndex + 1); redraw = true; break;
-                    case ViewportOperation.SetFittings when _suggestionStarts.Count > 0:
+                    case ViewportOperation.PreviousSuggestion when _suggestions.Count > 0:
+                        AdoptSuggestion(_suggestionIndex <= 1 ? _suggestions.Count : _suggestionIndex - 1); redraw = true; break;
+                    case ViewportOperation.SetFittings when _suggestionStartEnds.Count + _suggestionStartMiddles.Count > 0:
                         ReplanSuggestions(request.Value < 0 ? null : (int)Math.Round(request.Value));
                         redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
