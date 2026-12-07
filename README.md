@@ -104,8 +104,10 @@ See [the Revit guide](revit/README.md) for usage, troubleshooting and uninstall 
 - Revit pipe/duct creation and elbows using the project's routing preferences.
 - Existing-pipe open-end extension: inherited type/system/diameter, union or elbow connection, and physical-connection verification.
 - Experimental **3D Routing ▾ → Branch 45/90°** (or Smart start on a run interior): pick along a straight pipe, then draw the first branch segment perpendicular (90° tee) or at **45° (wye/lateral, Tab → Q)**; the split/fitting is created and verified only at Create. Revit needs a matching 45° junction family in the pipe type, and a silently substituted 90° tee is rejected. [Branch limits and mandatory host tests](docs/revit-tee-branch.md).
+- Suggestion routing engine: proposes 0–3 complete routes between two terminals, ranked by fewest elbows or shortest, with 45° risers optional; purely geometric today.
 - One undoable transaction; errors roll back the whole route and any source-pipe changes.
 - Validation for short/duplicate points, exact reversals, invalid coordinates and point count; straight-run simplification.
+- **Suggestion routing engine (headless, not yet in the ribbon):** given two connection terminals it proposes 0–3 complete routes scored by elbow count, 45°/90° elbow type and total length, ranked by fewest elbows or shortest. [Design, scope and next wiring step](docs/revit-suggest-routing.md).
 - **Pre-flight checks**: the branch HUD says whether the pipe type probably has 45° wye content, and a hovered finish snap says whether the destination type has the **union / elbow / junction** rule that join needs — so missing content is visible before Create, not after a rollback.
 - Per-user build/install/uninstall PowerShell scripts and Revit-independent geometry test source.
 - **Headless CI** on every push: Revit-free core checks, C# syntax parse and the browser lab. What that does and does not prove is in [testing](docs/testing.md).

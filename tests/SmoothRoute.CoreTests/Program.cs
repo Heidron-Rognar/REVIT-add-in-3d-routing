@@ -622,6 +622,72 @@ Check("finish pre-flight warns before Create when the destination type has no ro
     Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, two, two, none, strict: false).Contains("union + elbow"));
     Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, two, none, strict: false).Contains("likely fail"));
 });
+Check("suggestion routing connects facing ends straight and offsets with the fewest 90 elbows", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var straightEnd = new RouteTerminal(new RoutePoint(5000, 0, 0), new RoutePoint(-1, 0, 0));
+    var straight = SuggestionRouting.Suggest(start, straightEnd, SuggestionStyle.Orthogonal);
+    Assert(straight.Count == 1 && straight[0].Elbows == 0 && straight[0].Diagonals == 0);
+    Assert(Math.Abs(straight[0].LengthMm - 5000) < 1e-6 && straight[0].Points.Count == 2);
+    var offsetEnd = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var offset = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Orthogonal);
+    Assert(offset.Count > 0 && offset[0].Elbows == 2 && offset[0].Diagonals == 0);
+    Assert(Math.Abs(offset[0].LengthMm - 7000) < 1e-6);
+    Assert(offset[0].Points[0] == start.Point && offset[0].Points[^1] == offsetEnd.Point);
+});
+Check("suggestion routing offers 45-degree risers that shortens the same elbow count", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var offsetEnd = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var orthogonal = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Orthogonal);
+    var angled = SuggestionRouting.Suggest(start, offsetEnd, SuggestionStyle.Allow45);
+    Assert(angled[0].Diagonals == 1 && angled[0].Elbows == orthogonal[0].Elbows);
+    Assert(angled[0].LengthMm < orthogonal[0].LengthMm - 1000);
+    // The 45 leg must move equally in the horizontal and vertical axes.
+    var diagonal = angled[0].Points.Zip(angled[0].Points.Skip(1), (a, b) => (a, b))
+        .First(pair => Math.Abs(pair.b.X - pair.a.X) > 1e-6 && Math.Abs(pair.b.Z - pair.a.Z) > 1e-6);
+    Assert(Math.Abs(Math.Abs(diagonal.b.X - diagonal.a.X) - Math.Abs(diagonal.b.Z - diagonal.a.Z)) < 1e-6);
+});
+Check("suggestion routing ranks fewest elbows and shortest as different choices", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(2000, 0, 3000), new RoutePoint(1, 0, 0));
+    var fewest = SuggestionRouting.Suggest(start, end, SuggestionStyle.Allow45, SuggestionRanking.FewestElbows);
+    var shortest = SuggestionRouting.Suggest(start, end, SuggestionStyle.Allow45, SuggestionRanking.Shortest);
+    Assert(fewest[0].Elbows == 2 && fewest[0].Diagonals == 0);
+    Assert(shortest[0].Diagonals == 1 && shortest[0].Elbows == 3);
+    Assert(shortest[0].LengthMm < fewest[0].LengthMm);
+    Assert(SuggestionRouting.RankingLabel(SuggestionRanking.Shortest) != SuggestionRouting.RankingLabel(SuggestionRanking.FewestElbows));
+});
+Check("suggestion routing respects terminal approach, never reverses and rejects unusable input", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(3000, -4000, 0), new RoutePoint(0, 1, 0));
+    foreach (var style in new[] { SuggestionStyle.Orthogonal, SuggestionStyle.Allow45 })
+    foreach (var ranking in new[] { SuggestionRanking.FewestElbows, SuggestionRanking.Shortest })
+    foreach (var suggestion in SuggestionRouting.Suggest(start, end, style, ranking))
+    {
+        var first = ViewportGeometry.Subtract(suggestion.Points[1], suggestion.Points[0]);
+        var last = ViewportGeometry.Subtract(suggestion.Points[^1], suggestion.Points[^2]);
+        var firstLength = Math.Sqrt(ViewportGeometry.Dot(first, first));
+        var lastLength = Math.Sqrt(ViewportGeometry.Dot(last, last));
+        Assert(ViewportGeometry.Dot(first, start.Outward) / firstLength > 1 - 1e-9);
+        Assert(ViewportGeometry.Dot(last, end.Outward) / lastLength < -1 + 1e-9);
+        for (var i = 2; i < suggestion.Points.Count; i++)
+        {
+            var before = ViewportGeometry.Subtract(suggestion.Points[i - 1], suggestion.Points[i - 2]);
+            var after = ViewportGeometry.Subtract(suggestion.Points[i], suggestion.Points[i - 1]);
+            var dot = ViewportGeometry.Dot(before, after) / (Math.Sqrt(ViewportGeometry.Dot(before, before)) * Math.Sqrt(ViewportGeometry.Dot(after, after)));
+            Assert(dot > -1 + 1e-9);
+        }
+    }
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0)), end, SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0)), end, SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(new RouteTerminal(new RoutePoint(double.NaN, 0, 0), new RoutePoint(1, 0, 0)), end, SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(start, new RouteTerminal(new RoutePoint(50, 0, 0), new RoutePoint(-1, 0, 0)), SuggestionStyle.Orthogonal));
+    Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, maxResults: 0));
+    Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, minimumSegmentMm: 0));
+});
 Check("duct end direction supports straight, 45 and 90-degree turns, not reverse/arbitrary starts", () =>
 {
     var outward = new RoutePoint(1, 0, 0);
