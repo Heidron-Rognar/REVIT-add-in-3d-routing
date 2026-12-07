@@ -34,8 +34,8 @@ public static class DuctGeometry
     {
         var kind = RouteGeometry.ClassifyStartConnection(outward, direction);
         var dot = ViewportGeometry.Dot(Unit(outward), Unit(direction));
-        if (kind == StartFittingKind.Elbow && Math.Abs(dot) > 1e-6)
-            throw new ArgumentException("Existing duct extensions currently support straight continuations or 90° turns only; no angled transition or reducer.");
+        if (kind == StartFittingKind.Elbow && Math.Abs(dot) > 1e-6 && Math.Abs(dot - Math.Sqrt(0.5)) > 1e-6)
+            throw new ArgumentException("Existing duct extensions support straight continuations or 45°/90° turns; no arbitrary-angle transition or reducer.");
         return kind;
     }
     public static RoutePoint TransportWidth(RoutePoint width, RoutePoint oldTangent, RoutePoint newTangent)

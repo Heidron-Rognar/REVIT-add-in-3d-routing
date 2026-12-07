@@ -14,6 +14,7 @@
     <Compile Include="../../revit/SmoothRoute.Addin/HoldNavigationState.cs" Link="HoldNavigationState.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BranchGeometry.cs" Link="BranchGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DuctGeometry.cs" Link="DuctGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/FamilyConnectorGeometry.cs" Link="FamilyConnectorGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DestinationGeometry.cs" Link="DestinationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ConduitGeometry.cs" Link="ConduitGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/PipeTapGeometry.cs" Link="PipeTapGeometry.cs" />

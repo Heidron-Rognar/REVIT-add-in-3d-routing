@@ -36,7 +36,7 @@ internal sealed class DuctConnection : IRouteSource
         (_shape == ConnectorProfileType.Round ? $"Ø{DiameterMm:0.##} mm" : $"{WidthMm:0.##} × {HeightMm:0.##} mm");
     public string CommitDescription => IsBranch
         ? $"Split duct {SourceId} and join both runs and the same-size 90° branch with a tee; preserve both original outer connections."
-        : $"Connect to duct {SourceId} using a same-profile union or 90° elbow. Preserve the opposite end and its connections.";
+        : $"Connect to duct {SourceId} using a same-profile union or 45°/90° elbow. Preserve the opposite end and its connections.";
 
     private DuctConnection(Duct duct, XYZ origin, ElementId systemId, Level level, List<Connector> ends, Connector? selected)
     {

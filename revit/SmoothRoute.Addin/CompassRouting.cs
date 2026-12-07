@@ -68,6 +68,12 @@ public sealed class CompassShortcuts
         if (direction is { } selected) Plane = CompassRouting.PlaneFor(selected, Plane);
     }
 
+    public bool TryConsumePrefix(long nowMs)
+    {
+        var armed = _armedAt; CancelPrefix();
+        return armed is { } at && nowMs >= at && nowMs - at <= PrefixTimeoutMs;
+    }
+
     public bool TryLetter(char letter, long nowMs)
     {
         if (_armedAt is not { } armed || nowMs < armed || nowMs - armed > PrefixTimeoutMs)

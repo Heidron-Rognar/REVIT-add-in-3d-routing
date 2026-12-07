@@ -31,7 +31,7 @@ public sealed class App : IExternalApplication
         RibbonImages.Apply(viewport, RibbonIcon.Routing3D);
         viewport.ToolTip = "Start a new route, connect an open pipe/duct/conduit end, or branch along a main in one 3D workflow.";
         viewport.LongDescription = "Choose New route, Open pipe/duct/conduit end or Mid-run 90-degree branch, then use the same in-view preview and controls. " +
-            "Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Space cycles 45-degree planes. " +
+            "Use Snap finish · FAMILY CONNECTOR for a direct finish on an exact free matching family port. Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Q toggles a 45-degree lock in the same plane; Tab+Space cycles 45-degree planes. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. " +
             "Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
             "Pipe branches use the main Pipe Type’s Tee/Tap preference (tap = no main split); source taps can choose a smaller branch diameter. Round/rectangular ducts inherit profile/dimensions; conduits inherit type/level/diameter without a system type. Conduit tees are experimental and may be rejected by Revit/content. Nearby connection guides show dashed lines, target IDs and true 3D gaps; use the highlighted snap explicitly, or use native Snap finish to existing, to finish on a second run without restarting; true duct takeoffs have a separate action. No reducers, oval-duct connections or automatic proximity-based connection.";

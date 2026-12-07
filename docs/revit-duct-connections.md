@@ -6,7 +6,7 @@ For the newer **finish-on-existing** workflow and real duct takeoffs without res
 
 ## Duct workflow
 
-- **Connect to an open pipe / duct end**: pick near the desired free duct endpoint. An occupied or ambiguous end is rejected. The first segment must continue straight (union) or turn 90° (elbow), not reverse or make an angled transition.
+- **Connect to an open pipe / duct end**: pick near the desired free duct endpoint. An occupied or ambiguous end is rejected. The first segment must continue straight (union) or turn 45°/90° (elbow), not reverse or make an arbitrary-angle transition.
 - **Branch along a pipe / duct — 90° tee**: pick inside a straight duct, away from either end. The anchor is projected onto the true centreline. The first segment must be perpendicular to the main. The split and tee happen only on Create.
 - Source duct type, HVAC system type, reference level and diameter or width/height are inherited; rectangular width-axis orientation is transported through bends and checked against fitting ports. Source duct rotation is never used to make a fitting fit.
 - Tab changes principal planes; Tab then Space selects diagonal planes. Hold Space for native navigation. Create/Enter commits only clicked points, without review. Cancel/preview/point undo do not change the source.
@@ -14,7 +14,7 @@ For the newer **finish-on-existing** workflow and real duct takeoffs without res
 
 ## Scope and prerequisites
 
-Configure same-size union, 90° elbow and tee families/routing rules for the source duct type and dimensions. Unsupported families, fitting take-off lengths and rectangular branch orientations can still cause Revit to reject a route; the conservative endpoint exclusion of max(100 mm, twice the largest cross-section dimension, short-curve tolerance) is not a fitting-clearance guarantee. Start with long segments.
+Configure same-size union, 45°/90° elbow and tee families/routing rules for the source duct type and dimensions. Unsupported families, fitting take-off lengths and rectangular branch orientations can still cause Revit to reject a route; the conservative endpoint exclusion of max(100 mm, twice the largest cross-section dimension, short-curve tolerance) is not a fitting-clearance guarantee. Start with long segments.
 
 Existing sources must be editable, unpinned, ungrouped native straight two-end ducts, without intermediate taps. No existing oval/flex/fabrication/linked duct, fitting-body branch, reducer, transition, wye, cross, occupied fitting replacement or automatic proximity-based far-end connection is included. Standalone oval ducts remain available where the project's content supports them.
 
