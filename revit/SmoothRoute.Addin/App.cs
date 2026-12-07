@@ -52,6 +52,11 @@ public sealed class App : IExternalApplication
                 "SmoothRoute.ViewportBranch", "Branch\n45/90°", typeof(App).Assembly.Location, typeof(ViewportBranchCommand).FullName!));
             branch.ToolTip = "Force interior branch mode: pick an interior point on a straight run. Pipes accept a 45° wye/lateral or 90° tee first segment; ducts/conduits stay 90°.";
             branch.LongDescription = "Explicit branch override. The drawn first segment sets the angle: 45° wye/lateral or 90° tee for pipes (with the main Pipe Type’s Tee/Tap preference), 90° for ducts/conduits. The fitting angle is verified after Create; preserves existing connections or rolls back.";
+            var suggest = routing.AddPushButton(new PushButtonData(
+                "SmoothRoute.ViewportSuggest", "Suggest\nroute", typeof(App).Assembly.Location, typeof(ViewportSuggestCommand).FullName!));
+            suggest.ToolTip = "Suggestion routing: pick two straight runs, then cycle generated routes ranked by elbow count, 45°/90° elbows and length.";
+            suggest.LongDescription = "Picks two straight runs (an open end or an interior branch on either side) and proposes complete routes with the configured minimum leg. The best proposal opens in the normal viewport draft; Next suggestion cycles the alternatives. Nothing is created until Create, which still verifies every fitting and rolls back on failure.";
+            RibbonImages.Apply(suggest, RibbonIcon.Routing3D);
             RibbonImages.Apply(routing, RibbonIcon.Routing3D);
             routing.ToolTip = "3D Routing — click for dialog-free smart start; use the arrow for New route, Open end or Branch 45/90°.";
             routing.LongDescription = routingDescription;
