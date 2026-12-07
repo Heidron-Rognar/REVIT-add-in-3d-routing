@@ -211,6 +211,32 @@ public sealed class ViewportRouteDraft
         if (AwaitingAnchor) { _points[0] = candidate; AwaitingAnchor = false; }
         else _points.Add(candidate);
     }
+    // Adopt an externally generated route (suggestion routing) atomically: the anchor is
+    // kept, every point is validated exactly as if it had been clicked, and a rejected
+    // list leaves the previous draft untouched.
+    public void Replace(IReadOnlyList<RoutePoint> points)
+    {
+        if (points is null || points.Count < 2)
+            throw new ArgumentException("A suggested route needs at least a start and an end point.");
+        if (AwaitingAnchor) throw new ArgumentException("Place the route start before adopting a suggestion.");
+        if (RouteGeometry.Distance(points[0], _points[0]) > 1e-6)
+            throw new ArgumentException("A suggested route must start at this draft's anchor.");
+        var previous = _points.ToArray();
+        _points.Clear(); _points.Add(previous[0]);
+        try
+        {
+            foreach (var point in points.Skip(1))
+            {
+                Validate(point);
+                _points.Add(point);
+            }
+        }
+        catch
+        {
+            _points.Clear(); _points.AddRange(previous);
+            throw;
+        }
+    }
     public void Undo()
     {
         if (_points.Count > 1) _points.RemoveAt(_points.Count - 1);

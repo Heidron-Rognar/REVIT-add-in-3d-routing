@@ -688,6 +688,54 @@ Check("suggestion routing respects terminal approach, never reverses and rejects
     Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, maxResults: 0));
     Reject(() => SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, minimumSegmentMm: 0));
 });
+Check("suggestion sets combine terminal pairs, drop duplicates and skip impossible pairs", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
+    var options = SuggestionSet.Build(new[] { start }, new[] { end });
+    // Two distinct 45° shapes (5282 mm) and the one 90° route (7000 mm) that both styles agree on.
+    Assert(options.Count == 3);
+    Assert(options[0].Route.Diagonals == 1 && Math.Abs(options[0].Route.LengthMm - 5828.427) < 1);
+    Assert(options[^1].Route.Diagonals == 0 && Math.Abs(options[^1].Route.LengthMm - 7000) < 1e-6);
+    Assert(options.All(option => option.Label.Contains("elbow")));
+    Assert(SuggestionSet.Describe(options, 2).Contains("2/3"));
+    // A rotated connector cannot be proposed; the healthy pair still is.
+    var rotated = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0));
+    var mixed = SuggestionSet.Build(new[] { rotated, start }, new[] { end }, maxResults: 2);
+    Assert(mixed.Count == 2 && mixed.All(option => option.StartIndex == 1));
+    Reject(() => SuggestionSet.Build(Array.Empty<RouteTerminal>(), new[] { end }));
+    Reject(() => SuggestionSet.Build(new[] { start }, Array.Empty<RouteTerminal>()));
+    Reject(() => SuggestionSet.Build(new[] { start }, new[] { end }, maxResults: 0));
+    Assert(SuggestionSet.Describe(Array.Empty<SuggestionOption>(), 1).Contains("manually"));
+});
+Check("suggestion ranking still exposes the fewest-elbow versus shortest trade-off", () =>
+{
+    var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
+    var end = new RouteTerminal(new RoutePoint(2000, 0, 3000), new RoutePoint(1, 0, 0));
+    var fewest = SuggestionSet.Build(new[] { start }, new[] { end }, SuggestionRanking.FewestElbows);
+    var shortest = SuggestionSet.Build(new[] { start }, new[] { end }, SuggestionRanking.Shortest);
+    Assert(fewest[0].Route.Elbows == 2 && fewest[0].Route.Diagonals == 0);
+    Assert(shortest[0].Route.Elbows == 3 && shortest[0].Route.Diagonals == 1);
+    Assert(shortest[0].Route.LengthMm < fewest[0].Route.LengthMm);
+});
+Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
+{
+    var anchor = new RoutePoint(0, 0, 0);
+    var draft = new ViewportRouteDraft(anchor, null, 3, branchAxis: new RoutePoint(0, 0, 1), allow45Branch: true);
+    var route = new[]
+    {
+        anchor, new RoutePoint(1400, 0, 1400), new RoutePoint(3000, 0, 1400), new RoutePoint(3000, 0, 400)
+    };
+    draft.Replace(route);
+    Assert(draft.ClickedCount == 4 && draft.CanCommit && draft.Points.SequenceEqual(route));
+    var accepted = draft.Points.ToArray();
+    Reject(() => draft.Replace(new[] { anchor, new RoutePoint(1000, 0, 400) }));      // 68° is not a wye/tee
+    Assert(draft.Points.SequenceEqual(accepted));
+    Reject(() => draft.Replace(new[] { new RoutePoint(10, 0, 0), new RoutePoint(10, 0, 2000) })); // wrong anchor
+    Reject(() => draft.Replace(new[] { anchor }));
+    Reject(() => draft.Replace(Array.Empty<RoutePoint>()));
+    Assert(draft.Points.SequenceEqual(accepted));
+});
 Check("duct end direction supports straight, 45 and 90-degree turns, not reverse/arbitrary starts", () =>
 {
     var outward = new RoutePoint(1, 0, 0);

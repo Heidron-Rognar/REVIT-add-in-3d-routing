@@ -16,6 +16,7 @@
     <Compile Include="../../revit/SmoothRoute.Addin/JunctionContent.cs" Link="JunctionContent.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/FittingContent.cs" Link="FittingContent.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SuggestionRouting.cs" Link="SuggestionRouting.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/SuggestionSet.cs" Link="SuggestionSet.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DuctGeometry.cs" Link="DuctGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/FamilyConnectorGeometry.cs" Link="FamilyConnectorGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DestinationGeometry.cs" Link="DestinationGeometry.cs" />

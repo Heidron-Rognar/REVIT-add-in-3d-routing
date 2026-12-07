@@ -8,7 +8,7 @@ accepts what validation rejects, a browser-lab type error.
 
 | Job | Runner | Command | Proves |
 | --- | --- | --- | --- |
-| **Core checks (Revit-free)** | ubuntu-latest + .NET 8 | `dotnet run -c Release --project tests/SmoothRoute.CoreTests` | 129 geometry/decision checks: route normalisation, plane + Ortho + diagonal snapping, compass locks, viewport draft accept/undo, branch pick projection, **45°/90° branch angles, wye snapping, wye + finish pre-flight advisors, and the suggestion-routing engine (elbow/45°/length scoring, terminal approach rules)**, BOM state comparisons |
+| **Core checks (Revit-free)** | ubuntu-latest + .NET 8 | `dotnet run -c Release --project tests/SmoothRoute.CoreTests` | 132 geometry/decision checks: route normalisation, plane + Ortho + diagonal snapping, compass locks, viewport draft accept/undo, branch pick projection, **45°/90° branch angles, wye snapping, wye + finish pre-flight advisors, and the suggestion-routing engine (elbow/45°/length scoring, terminal approach rules)**, BOM state comparisons |
 | **C# syntax** | ubuntu-latest + Python 3.12 | `python scripts/check-csharp-syntax.py` | Every `revit/**` and `tests/**` `.cs` file still parses (tree-sitter, no Revit needed) |
 | **Browser lab** | ubuntu-latest + Node 22 | `npm ci && npm run typecheck && npm test` | The Vite/React lab typechecks and its routing tests pass |
 
