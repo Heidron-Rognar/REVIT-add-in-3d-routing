@@ -870,15 +870,29 @@ Check("a bend needs straight scaled to the run size, not a fixed 100 mm", () =>
         new[] { new RouteTerminal(new RoutePoint(400, 0, 0), new RoutePoint(-1, 0, 0)) }, minimumSegmentMm: 600);
     Assert(tooClose.Options.Count == 0);
 });
-Check("90 degrees only drops the 45 degree proposals", () =>
+Check("the bend mode keeps 45, 90 or both and nothing else", () =>
 {
     var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
     var end = new RouteTerminal(new RoutePoint(5000, 0, 2000), new RoutePoint(-1, 0, 0));
     var both = SuggestionSet.Plan(new[] { start }, new[] { end });
     Assert(both.Options.Any(option => option.Route.Diagonals > 0));
-    var only90 = SuggestionSet.Plan(new[] { start }, new[] { end }, allow45: false);
+    Assert(both.Options.Any(option => option.Route.Diagonals == 0));
+    var only90 = SuggestionSet.Plan(new[] { start }, new[] { end }, bends: SuggestionBends.Only90);
     Assert(only90.Options.Count > 0);
-    Assert(only90.Options.All(option => option.Route.Diagonals == 0 && option.Style == SuggestionStyle.Orthogonal));
+    Assert(only90.Options.All(option => option.Route.FortyFives == 0 && option.Route.Nineties == option.Route.Elbows));
+    Assert(only90.Options.All(option => option.Style == SuggestionStyle.Orthogonal));
+    // Every bend on this pair can be a 45° riser, so 45-only has something to offer here.
+    var only45 = SuggestionSet.Plan(new[] { start }, new[] { end }, bends: SuggestionBends.Only45);
+    Assert(only45.Options.Count > 0);
+    Assert(only45.Options.All(option => option.Route.Nineties == 0 && option.Route.FortyFives == option.Route.Elbows));
+    Assert(only45.Options.All(option => option.Style == SuggestionStyle.Allow45));
+    Assert(only45.Options[0].Route.Elbows == 2 && Math.Abs(only45.Options[0].Route.LengthMm - 5828.427) < 1);
+    // A right-angle pair cannot be done with 45° elbows only, and says so by returning nothing.
+    var tee = new RouteTerminal(new RoutePoint(3000, -4000, 0), new RoutePoint(0, 1, 0));
+    Assert(SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only45).Options.Count == 0);
+    Assert(SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only90).Options.Count > 0);
+    Assert(SuggestionRouting.BendsLabel(SuggestionBends.Only45) == "45° only");
+    Assert(SuggestionRouting.BendsLabel(SuggestionBends.Both) != SuggestionRouting.BendsLabel(SuggestionBends.Only90));
 });
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {

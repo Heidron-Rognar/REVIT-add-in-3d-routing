@@ -34,7 +34,8 @@ public static class SuggestionSet
     // `Exact` is false, so the panel can say that instead of silently ignoring the request.
     public static SuggestionPlan Plan(IReadOnlyList<RouteTerminal> starts, IReadOnlyList<RouteTerminal> ends,
         SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 6,
-        int? targetElbows = null, double detourMm = 300, RouteClearanceField? clearance = null, bool allow45 = true)
+        int? targetElbows = null, double detourMm = 300, RouteClearanceField? clearance = null,
+        SuggestionBends bends = SuggestionBends.Both)
     {
         if (starts is null || ends is null || starts.Count == 0 || ends.Count == 0)
             throw new ArgumentException("Suggestion routing needs at least one connection terminal on each side.");
@@ -46,9 +47,12 @@ public static class SuggestionSet
             target = requested;
         }
         var options = new List<SuggestionOption>();
-        var styles = allow45
-            ? new[] { SuggestionStyle.Orthogonal, SuggestionStyle.Allow45 }
-            : new[] { SuggestionStyle.Orthogonal };
+        var styles = bends switch
+        {
+            SuggestionBends.Only90 => new[] { SuggestionStyle.Orthogonal },
+            SuggestionBends.Only45 => new[] { SuggestionStyle.Allow45 },
+            _ => new[] { SuggestionStyle.Orthogonal, SuggestionStyle.Allow45 }
+        };
         foreach (var style in styles)
             for (var start = 0; start < starts.Count; start++)
                 for (var end = 0; end < ends.Count; end++)
@@ -59,7 +63,7 @@ public static class SuggestionSet
                         // A deeper per-pair pool: filtering by a fitting count needs the routes
                         // that a "first three" cut would throw away.
                         routes = SuggestionRouting.Suggest(starts[start], ends[end], style, ranking, minimumSegmentMm,
-                            maxResults: 9, detourMm: detourMm, clearance: clearance);
+                            maxResults: 9, detourMm: detourMm, clearance: clearance, bends: bends);
                     }
                     catch (ArgumentException)
                     {

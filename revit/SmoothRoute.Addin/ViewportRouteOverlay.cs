@@ -149,12 +149,12 @@ internal sealed class ViewportRouteOverlay : Window
             panel.Children.Add(new TextBlock { Text = "Bends the auto route may use", Foreground = Brushes.LightCyan,
                 Margin = new Thickness(0, 8, 0, 2) });
             var bends = new ComboBox { Width = 130, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
-            bends.ItemsSource = new[] { "45° and 90°", "90° only" };
+            bends.ItemsSource = new[] { "45° and 90°", "45° only", "90° only" };
             bends.SelectedIndex = 0;
             bends.SelectionChanged += (_, _) =>
             {
                 if (bends.SelectedIndex < 0) return;
-                Send(new(ViewportOperation.SetBends, Value: bends.SelectedIndex == 0 ? 1 : 0));
+                Send(new(ViewportOperation.SetBends, Value: bends.SelectedIndex));
             };
             panel.Children.Add(bends);
             panel.Children.Add(new TextBlock { Text = "Pick a count and the proposals are filtered to routes using exactly that many elbows. If nothing needs that many, the closest counts are shown and the status line says so. Only 45° and 90° bends are ever proposed: a sharper \"V\" bend is not a real fitting. If Create reports a 45° elbow it cannot place, switch to 90° only.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
