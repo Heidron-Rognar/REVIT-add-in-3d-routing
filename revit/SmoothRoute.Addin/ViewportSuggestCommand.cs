@@ -58,7 +58,7 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
                     start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
-                    startIsEnd, targetIsEnd, plan.TargetElbows, true, minimumLeg, plan.Note, clearance));
+                    startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg, plan.Note, clearance));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }

@@ -15,7 +15,8 @@ namespace SmoothRoute;
 internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> Options,
     IReadOnlyList<RouteTerminal> StartEnds, IReadOnlyList<RouteTerminal> StartMiddles,
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
-    bool StartIsEnd, bool EndIsEnd, int? Fittings, bool Allow45, double MinimumSegmentMm, string Note, RouteClearanceField? Clearance);
+    bool StartIsEnd, bool EndIsEnd, int? Fittings, SuggestionBends Bends, double MinimumSegmentMm, string Note,
+    RouteClearanceField? Clearance);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -39,9 +40,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private bool _suggestionStartIsEnd, _suggestionEndIsEnd;
     private RouteClearanceField? _suggestionClearance;
     private int? _suggestionFittings;
-    private bool _suggestionAllow45 = true;
+    private SuggestionBends _suggestionBends = SuggestionBends.Both;
     private double _suggestionMinimumMm = 100;
     private string _suggestionNote = "";
+    private string _suggestionContentNote = "";
     private ElementId? _suggestionTargetId;
     private bool _suggestionTargetIsEnd;
     private bool _suggestionTakeoff;
@@ -84,9 +86,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionEndIsEnd = suggestions?.EndIsEnd ?? true;
         _suggestionClearance = suggestions?.Clearance;
         _suggestionFittings = suggestions?.Fittings;
-        _suggestionAllow45 = suggestions?.Allow45 ?? true;
+        _suggestionBends = suggestions?.Bends ?? SuggestionBends.Both;
         _suggestionMinimumMm = suggestions?.MinimumSegmentMm ?? 100;
         _suggestionNote = suggestions?.Note ?? "";
+        _suggestionContentNote = suggestions is null
+            ? ""
+            : SuggestionContent.Describe(_document, options.TypeId, options.CategoryName, _suggestionBends);
         _options = options;
         var shape = !options.IsPipe && !options.IsConduit && _document.GetElement(options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
             ? ductType.Shape : ConnectorProfileType.Round;
@@ -222,8 +227,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 _destination = destination;
                 _suggestionIndex = position;
                 _commitFeedback.Clear();
-                _message = SuggestionSet.Describe(_suggestions, position) +
-                    (_suggestionNote.Length > 0 ? " · " + _suggestionNote : "") +
+                var fittingsText = _suggestionFittings is { } asked ? asked.ToString() : "any";
+                var settings = $"fittings {fittingsText}, {SuggestionRouting.BendsLabel(_suggestionBends)}";
+                var notes = string.Join(" · ", new[] { _suggestionNote, _suggestionContentNote }.Where(note => note.Length > 0));
+                _message = SuggestionSet.Describe(_suggestions, position) + " · " + settings +
+                    (notes.Length > 0 ? " · " + notes : "") +
                     ". Preview only: Create builds it, Next suggestion cycles, Backspace removes the finish.";
                 _dirty = true;
                 return;
@@ -237,17 +245,18 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     // The panel's fitting count re-plans from the terminals the picks produced, so changing it
     // never asks for another pick. A count nothing can satisfy keeps the current draft.
-    private void ReplanSuggestions(int? fittings, bool allow45)
+    private void ReplanSuggestions(int? fittings, SuggestionBends bends)
     {
         var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
         var ends = _suggestionEndIsEnd ? _suggestionEndEnds : _suggestionEndMiddles;
         if (starts.Count == 0 || ends.Count == 0) return;
-        if (fittings == _suggestionFittings && allow45 == _suggestionAllow45 && _suggestions.Count > 0)
+        if (fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
             return;   // same request, same draft
         var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, _suggestionMinimumMm,
-            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, allow45: allow45);
+            maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends);
         _suggestionFittings = fittings;
-        _suggestionAllow45 = allow45;
+        _suggestionBends = bends;
+        _suggestionContentNote = SuggestionContent.Describe(_document, _options.TypeId, _options.CategoryName, bends);
         if (plan.Options.Count == 0)
         {
             _message = plan.Note.Length > 0
@@ -428,10 +437,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.PreviousSuggestion when _suggestions.Count > 0:
                         AdoptSuggestion(_suggestionIndex <= 1 ? _suggestions.Count : _suggestionIndex - 1); redraw = true; break;
                     case ViewportOperation.SetFittings when _suggestionStartEnds.Count + _suggestionStartMiddles.Count > 0:
-                        ReplanSuggestions(request.Value < 0 ? null : (int)Math.Round(request.Value), _suggestionAllow45);
+                        ReplanSuggestions(request.Value < 0 ? null : (int)Math.Round(request.Value), _suggestionBends);
                         redraw = true; break;
                     case ViewportOperation.SetBends when _suggestionStartEnds.Count + _suggestionStartMiddles.Count > 0:
-                        ReplanSuggestions(_suggestionFittings, request.Value > 0);
+                        ReplanSuggestions(_suggestionFittings, (SuggestionBends)Math.Clamp((int)Math.Round(request.Value), 0, 2));
                         redraw = true; break;
                     case ViewportOperation.Pick when request.Screen is { } screen:
                         if (_destination is not null) { _message = "Finish is locked. Create to connect, or Backspace to remove the finish and keep drawing."; break; }

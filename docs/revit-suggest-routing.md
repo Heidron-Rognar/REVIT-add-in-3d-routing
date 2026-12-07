@@ -12,7 +12,7 @@ Each proposal is scored on the things you actually care about:
 | **Quickest** | total centreline length; ranking can be *fewest elbows first* or *shortest first* |
 | **Clash avoidance** | every candidate is tested against the pipe/duct/conduit centre-lines around the two picks — **with their insulation thickness added** — and against the bodies of **fittings and mechanical equipment**. A route closer than *(new radius + their radius + 50 mm)*, or one that passes through a fitting/equipment box, is thrown away before ranking. If nothing survives, you are told that instead of being shown the hit |
 | **Room for the fitting** | every leg is at least **two run sizes long** (floor 100 mm) — a Ø300 run gets 600 mm legs — because a socket elbow takes roughly its own diameter out of each side. The sideways leg of a detour scales the same way |
-| **Bends allowed** | panel control: `45° and 90°` or `90° only`; use 90° only when the type has no 45° elbow content |
+| **Bends allowed** | panel control: `45° and 90°`, `45° only` or `90° only`. A 45-only route needs every bend to be 45°, so it can honestly return nothing where the run has to turn a right angle |
 | **Fitting count you want** | the panel's **Fittings the auto route must use** list filters the proposals to routes using exactly that many elbows (0 = straight run). If nothing needs that many, the closest counts are shown and the status line says so instead of silently ignoring you |
 
 ## How to use it
@@ -24,10 +24,49 @@ Each proposal is scored on the things you actually care about:
 5. The draft opens pre-filled with the best proposal. The HUD shows `Suggestion 1/N · …`; **◀ Previous suggestion** and **Next suggestion ▶** cycle both ways, and a proposal that cannot be adopted is skipped with its reason.
 6. Optional controls, all of which re-plan from the same two picks:
    - **Fittings the auto route must use** — exactly that many elbows (0 = straight); the closest counts come back when the number is impossible.
-   - **Bends the auto route may use** — `45° and 90°` or `90° only`.
+   - **Bends the auto route may use** — `45° and 90°`, `45° only` or `90° only`.
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
 
+Every change re-plans from the same two picks and keeps the clash field. The HUD prints the
+current settings (`fittings 2, 90° only`) and the number of matching proposals
+(`Suggestion 1/1`), so a control that filters the list down without changing the first proposal
+is still visibly doing something.
+
 No model change happens before Create, and the chosen proposal still goes through the normal source/destination verification.
+
+## Ducts and conduits
+
+The proposal maths, the bend rules, the detour, the fitting count and the clearance field are
+category agnostic — they only see points, radii and angles. What differs is **content and size**,
+which lives in Revit:
+
+| Step | Pipe | Duct | Conduit |
+| --- | --- | --- | --- |
+| Size used for legs and clash | round diameter | widest side of the rectangular section, or the diameter | round diameter (trade size) |
+| Elbow content | from the type's routing preferences | same | same |
+| 45° availability | usually present | usually present | often 90° only |
+| Insulation | read from the pipe insulation | read from the duct insulation | none normally |
+
+**Verified in CI (no Revit):** the geometry, the 45/90-only rules, the detour family, the
+fitting-count filter and the clearance maths for both round and rectangular obstacles. Every
+category runs through exactly the same code there.
+
+**Only a host run can prove:** that *your* type's elbow rules resolve for the picked size, and
+that Revit accepts the route at Create. So Suggest route now pre-flights the content and says it
+in the HUD:
+
+- `no elbow rule on this duct type · Create will fail on any bend until one is added`
+- `elbow content does not name a 45° family · if a 45° bend fails, set Bends to 90° only`
+
+### Five-minute host check, once per category
+
+1. Draw two short runs of the category (a duct, then a conduit) with free ends ~6 m apart, one about 2 m higher.
+2. **3D Routing ▾ → Suggest route**, pick both ends, choose `END → END`.
+3. Read the HUD: it must say `Suggestion 1/N · fittings any, 45° + 90°` and must *not* carry a content warning.
+4. **Next suggestion** a couple of times, then set **Bends** to `90° only` — the HUD setting must change and the list must shrink or stay.
+5. Set **Fittings** to `2` — the HUD must print `fittings 2`; if nothing needs exactly two elbows it says `closest counts shown`.
+6. **Create real pipes** on one route. A rollback here means content or size, and the message now names the angle and both leg lengths.
+7. Repeat for the other category. Conduits are the most likely to have 90°-only content.
 
 ## Status
 
