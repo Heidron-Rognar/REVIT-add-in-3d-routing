@@ -710,8 +710,23 @@ Check("3D length labels keep a solid element-parallel baseline and camera-facing
     // Continuous vector font: 1=3, each 0=4, each M=4 strokes. Nothing extra:
     // one baseline + the glyph strokes for "100 MM"; no leaders/extensions/ticks.
     Assert(a.Count == 1 + 3 + 4 + 4 + 4 + 4);
-    Assert(a.All(l => l.Ink == PreviewInk.Dimension));
-    Assert(AnnotationGeometry.Build(new[] { label with { Draft = true } }, front).All(l => l.Ink == PreviewInk.DimensionDraft));
+    Assert(a[0].Ink == PreviewInk.Dimension && a.Skip(1).All(l => l.Ink == PreviewInk.DimensionText));
+    var draft = AnnotationGeometry.Build(new[] { label with { Draft = true } }, front);
+    Assert(draft[0].Ink == PreviewInk.DimensionDraft && draft.Skip(1).All(l => l.Ink == PreviewInk.DimensionDraftText));
+});
+Check("3D dimension text palette preserves default colors and offers unique live/saved custom colors", () =>
+{
+    Assert(AnnotationColors.Resolve(AnnotationTextColor.Default) == new AnnotationRgb(230, 240, 255));
+    Assert(AnnotationColors.Resolve(AnnotationTextColor.Default, true) == new AnnotationRgb(255, 219, 135));
+    Assert(AnnotationColors.Resolve(AnnotationTextColor.Black) == new AnnotationRgb(0, 0, 0));
+    Assert(AnnotationColors.Resolve(AnnotationTextColor.White) == new AnnotationRgb(255, 255, 255));
+    Assert(AnnotationColors.All.Count == 10 && AnnotationColors.All.Distinct().Count() == 10);
+    Assert(AnnotationColors.All.Select(c => AnnotationColors.Label(c)).Distinct().Count() == 10);
+    Assert(AnnotationColors.All.Select(c => AnnotationColors.Resolve(c)).Distinct().Count() == 10);
+    foreach (var color in AnnotationColors.All.Where(c => c != AnnotationTextColor.Default))
+        Assert(AnnotationColors.Resolve(color) == AnnotationColors.Resolve(color, true));
+    Reject(() => AnnotationColors.Resolve((AnnotationTextColor)999));
+    Reject(() => AnnotationColors.Label((AnnotationTextColor)(-1)));
 });
 Check("3D label text keeps its screen size when zooming", () =>
 {

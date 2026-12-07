@@ -16,6 +16,7 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
     private PreviewLine[] _renderLines = Array.Empty<PreviewLine>();
     private AnnotationCamera? _builtCamera;
     private int _version;
+    private AnnotationTextColor _textColor;
     private int _builtVersion = -1;
     private VertexBuffer? _vertices;
     private IndexBuffer? _indices;
@@ -52,7 +53,12 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
 
     public void Update(IReadOnlyList<PreviewLine> lines, IReadOnlyList<AnnotationMeasure>? annotations = null)
     {
-        lock (_gate) { _lines = lines.ToArray(); _annotations = annotations?.ToArray() ?? Array.Empty<AnnotationMeasure>(); _version++; }
+        lock (_gate)
+        {
+            _lines = lines.ToArray(); _annotations = annotations?.ToArray() ?? Array.Empty<AnnotationMeasure>();
+            // Capture the preference in the API update, not in a render callback.
+            _textColor = RouteAnnotationDisplay.TextColor; _version++;
+        }
     }
 
     public Outline GetBoundingBox(View view)
@@ -108,14 +114,22 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
         }
     }
 
-    private static ColorWithTransparency ColorFor(PreviewInk ink) => ink switch
+    private ColorWithTransparency ColorFor(PreviewInk ink)
     {
-        PreviewInk.Dimension => new(230, 240, 255, 0), PreviewInk.DimensionDraft => new(255, 219, 135, 0),
-        PreviewInk.Nearby => new(105, 245, 155, 0), PreviewInk.NearbyBlocked => new(255, 168, 72, 0),
-        PreviewInk.Route => new(54, 225, 190, 0), PreviewInk.Candidate => new(255, 208, 88, 0),
-        PreviewInk.Invalid => new(255, 96, 96, 0), PreviewInk.AxisU => new(126, 180, 255, 0),
-        PreviewInk.AxisV => new(184, 152, 255, 0), _ => new(74, 116, 164, 0)
-    };
+        if (ink is PreviewInk.DimensionText or PreviewInk.DimensionDraftText)
+        {
+            var rgb = AnnotationColors.Resolve(_textColor, ink == PreviewInk.DimensionDraftText);
+            return new(rgb.R, rgb.G, rgb.B, 0);
+        }
+        return ink switch
+        {
+            PreviewInk.Dimension => new(230, 240, 255, 0), PreviewInk.DimensionDraft => new(255, 219, 135, 0),
+            PreviewInk.Nearby => new(105, 245, 155, 0), PreviewInk.NearbyBlocked => new(255, 168, 72, 0),
+            PreviewInk.Route => new(54, 225, 190, 0), PreviewInk.Candidate => new(255, 208, 88, 0),
+            PreviewInk.Invalid => new(255, 96, 96, 0), PreviewInk.AxisU => new(126, 180, 255, 0),
+            PreviewInk.AxisV => new(184, 152, 255, 0), _ => new(74, 116, 164, 0)
+        };
+    }
     private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
     private static RoutePoint Direction(XYZ p) => new(p.X, p.Y, p.Z);
     private static XYZ Xyz(RoutePoint p) => new(p.X / 304.8, p.Y / 304.8, p.Z / 304.8);

@@ -121,10 +121,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     // Called only from a Revit command/external event, including while navigation is
     // suspended. Refresh labels without resuming input or discarding the route draft.
-    public void LabelsVisibilityChangedInApi()
+    public void LabelsDisplayChangedInApi()
     {
         if (_stopped) return;
         _overlay.SetLabelVisibility(RouteAnnotationDisplay.Visible);
+        _overlay.SetLabelTextColor(RouteAnnotationDisplay.TextColor);
         _server.Update(Preview(_lastCandidate, _lastCandidateValid), Dimensions(_lastCandidate, _lastCandidateValid));
         _dirty = true;
     }
@@ -214,6 +215,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.ClearPrefix: break;
                     case ViewportOperation.LabelsVisible:
                         RouteAnnotationDisplay.SetVisible(request.Value > 0, application); redraw = true; break;
+                    case ViewportOperation.LabelTextColor:
+                        RouteAnnotationDisplay.SetTextColor(request.TextColor, application); redraw = true; break;
                     case ViewportOperation.LiveDimensions:
                         _liveDimensions = request.Value > 0; redraw = true; break;
                     case ViewportOperation.KeepDimensions:

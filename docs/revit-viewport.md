@@ -4,6 +4,8 @@
 
 **Rejected Create feedback:** failed Enter/Create now shows an explicit error dialog with expandable diagnostics and retains a persistent error banner, rather than allowing cursor text to hide the failure. Successful creation still closes immediately with no extra confirmation. See [tee/tap troubleshooting and host checks](revit-pipe-taps.md#if-enter--create-appears-stuck-on-a-cyan-draft).
 
+**Dimension text color:** use the swatched **Dimension text color (live + saved)** dropdown while routing, or **3D Labels → Dimension text color** outside routing. Ten choices including Default; session-wide text only, with solid line colors and no-leader layout unchanged. [Color scope and native checks](revit-3d-annotations.md#dimension-font--text-color).
+
 **Live and saved measurements:** use the **Show 3D labels (live + saved)** checkbox or **Labels ON/OFF** ribbon switch to hide/show labels without deleting membership or stopping routing.  the routing panel now has **Live 3D dimensions** and optional **Keep labels after Create**. **3D Labels** on the ribbon manages existing elements. See [3D label usage, limitations and required host tests](revit-3d-annotations.md). These are camera-facing custom graphics, not native dimensions.
 
 **New: nearby dashed connection guides.** Hover near a same-category pipe, duct or conduit for a target ring, broken-line final-leg preview, actual 3D cursor gap and target ID. Green passes the initial snap checks; amber explains a block. **Next target** cycles nearby candidates; **Use highlighted snap** locks the selected finish before Create. Ordinary clicks still do not connect. [Reach, safety limits and mandatory host tests](revit-nearby-snapping.md). Experimental: native build/display/input/fitting tests remain required.

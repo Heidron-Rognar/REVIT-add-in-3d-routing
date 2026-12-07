@@ -39,7 +39,7 @@ public sealed class App : IExternalApplication
             "SmoothRoute.3DLabels", "3D\nLabels", typeof(App).Assembly.Location, typeof(RouteAnnotationCommand).FullName!));
         RibbonImages.Apply(labels, RibbonIcon.Labels);
         labels.ToolTip = "Add/remove saved element-linked measurements on straight pipes, ducts and conduits, or show/hide them.";
-        labels.LongDescription = "Custom screen-facing labels in orthographic 3D views. A solid nearby dimension line and length-only text follow their owning elements, without a leader. Not native Revit dimensions/tags, and not a sheet/export workflow. Select elements normally, then Enter in the Apply labels panel to register without a native Finish step. During 3D Routing use Live dimensions and Keep labels after Create.";
+        labels.LongDescription = "Custom screen-facing labels in orthographic 3D views. A solid nearby dimension line and length-only text follow their owning elements, without a leader. Not native Revit dimensions/tags, and not a sheet/export workflow. Select elements normally, then Enter in the Apply labels panel to register without a native Finish step. Use 3D Labels → Dimension text color or the routing panel’s swatched dropdown to choose a session-wide font color for live and saved measurements; solid line colors stay unchanged. During 3D Routing use Live dimensions and Keep labels after Create.";
         var labelsToggle = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.Toggle3DLabels", "Labels\nON", typeof(App).Assembly.Location, typeof(ToggleRouteLabelsCommand).FullName!));
         RibbonImages.Apply(labelsToggle, RibbonIcon.LabelsOn);
