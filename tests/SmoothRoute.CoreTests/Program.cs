@@ -2119,4 +2119,71 @@ Check("conduit sweep bend fit-room and ConduitRouteRules handle Conduit with and
     Assert(ConduitRouteRules.IsCompatible(withFittings, startIsEnd: false, withFittings, endIsEnd: true,
         new(0, 1, 0), new(-1, 0, 0), new RoutePoint[] { new(0, 0, 0), new(0, 1000, 0), new(2000, 1000, 0) }));
 });
+Check("ViewCube face orientations automatically select face-on working planes without disturbing isometric views", () =>
+{
+    var top = new RoutePoint(0, 0, 1);
+    var bottom = new RoutePoint(0, 0, -1);
+    var front = new RoutePoint(0, -1, 0);
+    var back = new RoutePoint(0, 1, 0);
+    var right = new RoutePoint(1, 0, 0);
+    var left = new RoutePoint(-1, 0, 0);
+    var iso = new RoutePoint(1, -1, 1);
+
+    // Every ViewCube face switches an edge-on plane to its exact face-on working plane:
+    Assert(ViewportPlanes.BestFacingPlane(top, ViewportPlane.XZ) == ViewportPlane.XY);
+    Assert(ViewportPlanes.BestFacingPlane(bottom, ViewportPlane.YZ) == ViewportPlane.XY);
+    Assert(ViewportPlanes.BestFacingPlane(front, ViewportPlane.XY) == ViewportPlane.XZ);
+    Assert(ViewportPlanes.BestFacingPlane(back, ViewportPlane.YZ) == ViewportPlane.XZ);
+    Assert(ViewportPlanes.BestFacingPlane(right, ViewportPlane.XY) == ViewportPlane.YZ);
+    Assert(ViewportPlanes.BestFacingPlane(left, ViewportPlane.XZ) == ViewportPlane.YZ);
+
+    // Isometric views keep any chosen plane untouched (primary, diagonal, or sloped):
+    foreach (var plane in new[] { ViewportPlane.XY, ViewportPlane.XZ, ViewportPlane.YZ })
+    {
+        Assert(!ViewportPlanes.IsEdgeOn(plane, iso));
+        Assert(ViewportPlanes.BestFacingPlane(iso, plane) == plane);
+    }
+
+    // End-to-end ViewCube face switching during an active route draft (Top -> Front -> Right -> Bottom -> Isometric):
+    var draft = new ViewportRouteDraft(new(0, 0, 1800), null, 3);
+    Assert(!draft.EnsureFacingPlane(top, out var selected) && selected == ViewportPlane.XY);
+    draft.Accept(draft.Constrain(new(2000, 0, 1800)));
+
+    // Snap ViewCube to FRONT: XY is edge-on -> auto-switches to XZ and projects cleanly.
+    Assert(draft.EnsureFacingPlane(front, out selected) && selected == ViewportPlane.XZ && draft.Plane == ViewportPlane.XZ);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(500, 250), new ScreenBounds(0, 0, 1000, 1000),
+        new(1000, 0, 1000), new(3000, 0, 3000), new(1, 0, 0), new(0, 0, 1), front,
+        draft.Anchor, draft.Plane, out var frontHit, out _));
+    draft.Accept(draft.Constrain(frontHit));
+
+    // Snap ViewCube to RIGHT: XZ is edge-on -> auto-switches to YZ and projects cleanly.
+    Assert(draft.EnsureFacingPlane(right, out selected) && selected == ViewportPlane.YZ && draft.Plane == ViewportPlane.YZ);
+    Assert(ViewportGeometry.TryProject(new ScreenPosition(750, 500), new ScreenBounds(0, 0, 1000, 1000),
+        new(0, -1000, 1500), new(0, 1000, 3500), new(0, 1, 0), new(0, 0, 1), right,
+        draft.Anchor, draft.Plane, out var rightHit, out _));
+    draft.Accept(draft.Constrain(rightHit));
+
+    // Orbit slightly to Isometric while on YZ -> preserves YZ!
+    Assert(!draft.EnsureFacingPlane(iso, out selected) && selected == ViewportPlane.YZ && draft.Plane == ViewportPlane.YZ);
+
+    // Snap ViewCube to BOTTOM: YZ is edge-on -> auto-switches back to XY.
+    Assert(draft.EnsureFacingPlane(bottom, out selected) && selected == ViewportPlane.XY && draft.Plane == ViewportPlane.XY);
+
+    // Compass shortcuts adapt to flat ViewCube faces (Tab+E in Top uses XY; Tab+U in Right uses YZ;
+    // orbiting onto Top while Up is locked clears the dead-on lock and lands on XY):
+    draft.CyclePlane(false, 1000);
+    Assert(draft.TryLetter('E', 1050, top) && draft.Compass.Direction == CompassDirection.East && draft.Plane == ViewportPlane.XY);
+    draft.CyclePlane(false, 2000);
+    Assert(draft.TryLetter('U', 2050, right) && draft.Compass.Direction == CompassDirection.Up && draft.Plane == ViewportPlane.YZ);
+    Assert(draft.EnsureFacingPlane(top, out selected) && selected == ViewportPlane.XY && draft.Compass.Direction is null);
+
+    // Starting New route on Front/Right draws the pre-anchor grid & cross flat on XZ/YZ and Undo restores initialPlane:
+    var frontStart = new ViewportRouteDraft(new(1000, 500, 2800), null, 3, awaitingAnchor: true, initialPlane: ViewportPlane.XZ);
+    var anchorLines = ViewportGeometry.BuildAnchorPreview(frontStart.Anchor, new(1250, 500, 3050), true, 500, frontStart.Plane);
+    Assert(anchorLines.Count == 20 && anchorLines.All(l => Math.Abs(l.A.Y - 500) < 1e-8 && Math.Abs(l.B.Y - 500) < 1e-8));
+    frontStart.Accept(new(1250, 500, 3050));
+    frontStart.SelectPlane(ViewportPlane.YZ);
+    frontStart.Undo();
+    Assert(frontStart.AwaitingAnchor && frontStart.Plane == ViewportPlane.XZ);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

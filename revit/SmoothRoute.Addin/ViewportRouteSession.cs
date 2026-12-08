@@ -78,10 +78,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private bool _stopped;
     private bool _executing;
     private long _lastCheck;
+    private RoutePoint? _lastViewDirection;
+    private bool _hasSyncedView;
     private string _message = "Click the model area to place the first point. Create real pipes commits clicked points immediately; no extra confirmation.";
 
     private ViewportRouteSession(UIApplication application, RouteOptions options, XYZ start,
-        IRouteSource? source = null, ViewportSuggestionSetup? suggestions = null)
+        IRouteSource? source = null, ViewportSuggestionSetup? suggestions = null, ViewportPlane initialPlane = ViewportPlane.XY)
     {
         _application = application; _document = application.ActiveUIDocument.Document;
         _viewId = _document.ActiveView.Id; _source = source;
@@ -115,8 +117,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _draftMinimumMm = minimum;
         _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
             awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null,
-            allow45Branch: source?.Allows45Branch == true);
-        if (source is null) _message = "Click the START point on the level + offset XY plane. No connection or model elements are created yet.";
+            allow45Branch: source?.Allows45Branch == true, initialPlane: initialPlane);
+        if (source is null) _message = initialPlane == ViewportPlane.XY
+            ? "Click the START point on the level + offset XY plane. No connection or model elements are created yet."
+            : $"Click the START point on the {ViewportPlanes.ShortName(initialPlane)} plane. No connection or model elements are created yet.";
         else if (source.PerpendicularAxis is not null) _message = source.CommitDescription + (source.Allows45Branch
             ? " First segment snaps to 45° (wye/lateral) or 90° (tee) to the main. " + (source as MidPipeConnection)?.WyeHint + " No main edits occur during preview."
             : " First segment must be perpendicular (90°). No main edits occur during preview.");
@@ -174,22 +178,28 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         var uiView = uiDocument.GetOpenUIViews().FirstOrDefault(v => v.ViewId == view.Id)
             ?? throw new InvalidOperationException("The active 3D view is not open.");
         var corners = uiView.GetZoomCorners();
-        // Seed only the visual grid at the screen centre on the chosen elevation. This is NOT
+        var lower = Mm(corners[0]); var upper = Mm(corners[1]);
+        var viewDir = Direction(view.ViewDirection);
+        var startPlane = ViewportPlanes.BestFacingPlane(viewDir, ViewportPlane.XY);
+        var startOrigin = startPlane == ViewportPlane.XY
+            ? new RoutePoint(0, 0, elevation)
+            : ViewportGeometry.Scale(ViewportGeometry.Add(lower, upper), 0.5);
+        // Seed only the visual grid at the screen centre on the active facing plane. This is NOT
         // a clicked anchor, native work plane, model element, connection or route segment.
         if (!ViewportGeometry.TryProject(new ScreenPosition(1, 1), new ScreenBounds(0, 0, 2, 2),
-            Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection), Direction(view.UpDirection),
-            Direction(view.ViewDirection), new RoutePoint(0, 0, elevation), ViewportPlane.XY, out var seed, out _))
-            throw new ArgumentException("The starting XY plane is edge-on or cannot be projected. Orbit Revit to an isometric/Top view, then start 3D Routing → New route again. No session was started.");
-        StartSession(application, options, Feet(seed));
+            lower, upper, Direction(view.RightDirection), Direction(view.UpDirection),
+            viewDir, startOrigin, startPlane, out var seed, out _))
+            throw new ArgumentException("The starting working plane is edge-on or cannot be projected. Orbit Revit to an orthographic 3D view, then start 3D Routing → New route again. No session was started.");
+        StartSession(application, options, Feet(seed), initialPlane: startPlane);
     }
 
     private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null,
-        SuggestedRun? target = null, ViewportSuggestionSetup? suggestions = null)
+        SuggestedRun? target = null, ViewportSuggestionSetup? suggestions = null, ViewportPlane initialPlane = ViewportPlane.XY)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
         RouteDefaults.Remember(options); // later dialog-free equipment picks reuse this type/system
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
-        var session = new ViewportRouteSession(application, options, start, source, suggestions);
+        var session = new ViewportRouteSession(application, options, start, source, suggestions, initialPlane);
         Current = session;
         if (target is not null && suggestions is { Options.Count: > 0 })
         {
@@ -516,6 +526,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 candidate = _draft.AwaitingAnchor ? hit : _draft.Constrain(hit); return true;
             }
             var redraw = _dirty; _dirty = false;
+            if (!_navigating && SyncPlaneToView(view)) redraw = true;
             while (_requests.Count > 0)
             {
                 var request = _requests.Dequeue();
@@ -529,6 +540,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     { EnterNavigation(true); continue; }
                     _overlay.StopNavigation();
                     _navigating = false; _recoveryWindow.Hide(); _pointer = null; redraw = true;
+                    SyncPlaneToView(view);
                     _overlay.ShowDrawing(bounds); continue;
                 }
                 if (_navigating) continue;
@@ -536,7 +548,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     ViewportOperation.SelectPlane or ViewportOperation.Toggle45 or ViewportOperation.Letter))
                 {
                     _draft.Compass.CancelPrefix();
-                    _message = "Choose the start point on the selected level + offset XY plane first. Then you can change planes.";
+                    _message = $"Choose the start point on the active {ViewportPlanes.ShortName(_draft.Plane)} plane first (or hold Space to switch ViewCube faces). Then you can change planes.";
                     continue;
                 }
                 if (request.Operation is not (ViewportOperation.Cycle or ViewportOperation.Letter)) _draft.Compass.CancelPrefix();
@@ -594,7 +606,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _draft.CycleDiagonalPlane(request.Reverse); redraw = true;
                         _message = "45° plane selected. Tab returns to main planes; Space alone holds navigation."; break;
                     case ViewportOperation.Letter:
-                        if (_draft.TryLetter(request.Letter, request.TimeMs))
+                        if (_draft.TryLetter(request.Letter, request.TimeMs, Direction(view.ViewDirection)))
                         {
                             redraw = true;
                             if (request.Letter is 'Q' or 'q') _message = _draft.Diagonal45 ? "45° diagonal lock ON in the same plane. Tab + Q toggles off." : "45° diagonal lock OFF; current plane unchanged.";
@@ -610,7 +622,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     case ViewportOperation.Undo:
                         if (_destination is not null) { _destination = null; _message = "Finish snap removed. Continue routing or pick another destination."; }
                         _draft.Undo(); _commitFeedback.Clear(); redraw = true;
-                        if (_draft.AwaitingAnchor) _message = "Click a new START point on the level + offset XY plane.";
+                        if (_draft.AwaitingAnchor)
+                        {
+                            _draft.EnsureFacingPlane(Direction(view.ViewDirection), out _);
+                            _message = $"Click a new START point on the {ViewportPlanes.ShortName(_draft.Plane)} plane.";
+                        }
                         break;
                     case ViewportOperation.FinishFamily or ViewportOperation.FinishSnap or ViewportOperation.FinishTakeoff when !_draft.AwaitingAnchor && _destination is null:
                         _requests.Clear(); _pointer = null; ClearNearby();
@@ -731,7 +747,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             if (cursor != _lastCandidate || valid != _lastCandidateValid) redraw = true;
             _lastCandidate = cursor; _lastCandidateValid = valid;
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : _draft.Diagonal45 ? "45° IN-PLANE LOCK · Tab + Q" : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
-            _overlay.UpdateHud(_draft.AwaitingAnchor ? "PLACE START POINT · XY plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
+            _overlay.UpdateHud(_draft.AwaitingAnchor ? $"PLACE START POINT · {ViewportPlanes.ShortName(_draft.Plane)} plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
                 _commitFeedback.Status(_message, cursorMessage),
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +
                 (_destination is not null ? "\n" + _destination.Label : "") +
@@ -860,13 +876,34 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             return lines;
         }
         // Before the first click: grid + cursor cross only, never a segment from the seed.
-        return ViewportGeometry.BuildAnchorPreview(_draft.Anchor, cursor, valid, step);
+        return ViewportGeometry.BuildAnchorPreview(_draft.Anchor, cursor, valid, step, _draft.Plane);
+    }
+
+    private bool SyncPlaneToView(View3D view)
+    {
+        var viewDir = ViewportGeometry.Unit(Direction(view.ViewDirection));
+        if (_lastViewDirection is { } prev && RouteGeometry.Distance(prev, viewDir) <= 1e-4)
+            return false;
+        var firstSync = !_hasSyncedView;
+        _hasSyncedView = true;
+        _lastViewDirection = viewDir;
+        if (!_draft.EnsureFacingPlane(viewDir, out var switched))
+            return false;
+        ClearNearby();
+        if (_draft.AwaitingAnchor)
+            _message = $"Click the START point on the {ViewportPlanes.ShortName(switched)} plane. No connection or model elements are created yet.";
+        else if (firstSync && _source is not null)
+            _message += $" Working plane set to {ViewportPlanes.Label(switched)} for this view.";
+        else
+            _message = $"Working plane auto-switched to {ViewportPlanes.Label(switched)} for this view angle. Press Tab to change planes.";
+        return true;
     }
 
     private void EnterNavigation(bool recovery)
     {
         if (recovery) _overlay.StopNavigation();
         ClearNearby();
+        _lastViewDirection = null;
         _navigating = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
         _server.Update(Preview(null, false), Dimensions(null, false));
         _application.ActiveUIDocument?.RefreshActiveView();

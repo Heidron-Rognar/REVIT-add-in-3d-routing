@@ -29,6 +29,15 @@ public static class CompassRouting
         _ => throw new ArgumentException("Unknown compass direction.")
     };
 
+    // Every internal axis lies in two orthogonal primary planes (X in XY/XZ, Y in XY/YZ, Z in XZ/YZ).
+    public static RoutingPlane AlternatePlaneFor(CompassDirection direction, RoutingPlane current) => direction switch
+    {
+        CompassDirection.North or CompassDirection.South => current == RoutingPlane.XY ? RoutingPlane.YZ : RoutingPlane.XY,
+        CompassDirection.East or CompassDirection.West => current == RoutingPlane.XY ? RoutingPlane.XZ : RoutingPlane.XY,
+        CompassDirection.Up or CompassDirection.Down => current == RoutingPlane.YZ ? RoutingPlane.XZ : RoutingPlane.YZ,
+        _ => throw new ArgumentException("Unknown compass direction.")
+    };
+
     // Apply AFTER grid snapping, instead of Ortho. Opposite-side motion clamps to the anchor;
     // the normal route validation rejects that zero-length pick rather than routing backwards.
     public static RoutePoint Constrain(RoutePoint candidate, RoutePoint anchor, CompassDirection direction)
@@ -93,6 +102,18 @@ public sealed class CompassShortcuts
         Direction = selected == _beforeTab ? null : selected;
         // Even when toggling off, retain the plane that contains the chosen direction.
         Plane = CompassRouting.PlaneFor(selected.Value, Plane);
+        return true;
+    }
+
+    // When a flat ViewCube face makes the default compass plane edge-on (e.g. East in Top view
+    // or Up in Right view), switch to the orthogonal plane that also contains the active axis.
+    public bool EnsureVisiblePlane(RoutePoint viewDirection)
+    {
+        if (Direction is not { } dir) return false;
+        if (!ViewportPlanes.IsEdgeOn(ViewportPlanes.FromAxis(Plane), viewDirection)) return false;
+        var alt = CompassRouting.AlternatePlaneFor(dir, Plane);
+        if (ViewportPlanes.IsEdgeOn(ViewportPlanes.FromAxis(alt), viewDirection)) return false;
+        Plane = alt;
         return true;
     }
 }

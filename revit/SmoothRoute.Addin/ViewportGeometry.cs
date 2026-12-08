@@ -16,7 +16,7 @@ public static class ViewportGeometry
     public static RoutePoint Scale(RoutePoint p, double scale) => new(p.X * scale, p.Y * scale, p.Z * scale);
     public static double Dot(RoutePoint a, RoutePoint b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
     private static RoutePoint Cross(RoutePoint a, RoutePoint b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
-    private static RoutePoint Unit(RoutePoint p)
+    public static RoutePoint Unit(RoutePoint p)
     {
         var n = Math.Sqrt(Dot(p, p));
         if (!double.IsFinite(n) || n <= 1e-12) throw new ArgumentException("Invalid view direction.");
@@ -46,8 +46,8 @@ public static class ViewportGeometry
             right = Unit(right); up = Unit(up); viewDirection = Unit(viewDirection);
             var normal = ViewportPlanes.Frame(plane).Normal;
             var denominator = Dot(viewDirection, normal);
-            if (Math.Abs(denominator) < 0.06)
-            { reason = "The working plane is edge-on. Hold Space, orbit to an isometric view, then release Space and the mouse buttons."; return false; }
+            if (Math.Abs(denominator) < ViewportPlanes.EdgeOnCosine)
+            { reason = "The working plane is edge-on to this view. Switch plane (Tab) or hold Space to orbit."; return false; }
             var span = Subtract(upperRight, lowerLeft);
             var x = (cursor.X - bounds.Left) / (bounds.Right - bounds.Left);
             var y = 1 - (cursor.Y - bounds.Top) / (bounds.Bottom - bounds.Top);
@@ -59,15 +59,17 @@ public static class ViewportGeometry
         catch (ArgumentException ex) { reason = ex.Message; return false; }
     }
 
-    public static IReadOnlyList<PreviewLine> BuildAnchorPreview(RoutePoint seed, RoutePoint? cursor, bool valid, double gridStepMm)
+    public static IReadOnlyList<PreviewLine> BuildAnchorPreview(RoutePoint seed, RoutePoint? cursor, bool valid, double gridStepMm,
+        ViewportPlane plane = ViewportPlane.XY)
     {
-        var lines = BuildPreview(new[] { seed }, null, false, ViewportPlane.XY, 1, gridStepMm).ToList();
+        var lines = BuildPreview(new[] { seed }, null, false, plane, 1, gridStepMm).ToList();
         if (cursor is { } p && Finite(p))
         {
             var size = gridStepMm * 0.2;
             var ink = valid ? PreviewInk.Candidate : PreviewInk.Invalid;
-            lines.Add(new PreviewLine(p with { X = p.X - size }, p with { X = p.X + size }, ink));
-            lines.Add(new PreviewLine(p with { Y = p.Y - size }, p with { Y = p.Y + size }, ink));
+            var frame = ViewportPlanes.Frame(plane);
+            lines.Add(new PreviewLine(Add(p, Scale(frame.U, -size)), Add(p, Scale(frame.U, size)), ink));
+            lines.Add(new PreviewLine(Add(p, Scale(frame.V, -size)), Add(p, Scale(frame.V, size)), ink));
         }
         return lines;
     }
@@ -128,6 +130,7 @@ public sealed class ViewportRouteDraft
     public RoutePoint Anchor => _points[^1];
     public CompassShortcuts Compass { get; } = new();
     private ViewportPlane _plane = ViewportPlane.XY;
+    private readonly ViewportPlane _initialPlane;
     private ViewportPlane? _lastDiagonal;
     private ViewportPlane _beforeTabPlane;
     public bool Diagonal45 { get; private set; }
@@ -152,7 +155,7 @@ public sealed class ViewportRouteDraft
     {
         SelectPlane(ViewportPlanes.CycleDiagonal(_lastDiagonal ?? ViewportPlane.XY, reverse));
     }
-    public bool TryLetter(char letter, long timeMs)
+    public bool TryLetter(char letter, long timeMs, RoutePoint? viewDirection = null)
     {
         if (letter is 'Q' or 'q')
         {
@@ -161,21 +164,47 @@ public sealed class ViewportRouteDraft
         }
         if (!Compass.TryLetter(letter, timeMs)) return false;
         Diagonal45 = false; // A direction or explicit Free command exits diagonal lock.
-        if (letter is not ('F' or 'f')) _plane = ViewportPlanes.FromAxis(Compass.Plane);
+        if (letter is not ('F' or 'f'))
+        {
+            if (viewDirection is { } viewDir) Compass.EnsureVisiblePlane(viewDir);
+            _plane = ViewportPlanes.FromAxis(Compass.Plane);
+        }
+        return true;
+    }
+    // Automatically aligns the working plane when the camera snaps to a flat ViewCube face
+    // (Top/Bottom -> XY, Front/Back -> XZ, Right/Left -> YZ) while preserving any plane that
+    // is already viewable (e.g. isometric 3D views).
+    public bool EnsureFacingPlane(RoutePoint viewDirection, out ViewportPlane selected)
+    {
+        if (!ViewportPlanes.IsEdgeOn(Plane, viewDirection))
+        {
+            selected = Plane;
+            return false;
+        }
+        if (Compass.EnsureVisiblePlane(viewDirection))
+        {
+            _plane = selected = ViewportPlanes.FromAxis(Compass.Plane);
+            return true;
+        }
+        Compass.Select(null);
+        _plane = selected = ViewportPlanes.BestFacingPlane(viewDirection, _plane);
+        if (ViewportPlanes.IsDiagonal(selected)) _lastDiagonal = selected;
         return true;
     }
     public double SnapMm { get; private set; } = 250;
     public bool Ortho { get; set; } = true;
 
     public ViewportRouteDraft(RoutePoint start, RoutePoint? outward, double minimumMm, bool awaitingAnchor = false,
-        RoutePoint? branchAxis = null, bool allow45Branch = false)
+        RoutePoint? branchAxis = null, bool allow45Branch = false, ViewportPlane initialPlane = ViewportPlane.XY)
     {
         if (!double.IsFinite(minimumMm) || minimumMm <= 0 || !double.IsFinite(start.X) || !double.IsFinite(start.Y) || !double.IsFinite(start.Z))
             throw new ArgumentException("Invalid route anchor or minimum length.");
+        _ = ViewportPlanes.Frame(initialPlane);
         _points = new List<RoutePoint> { start }; _outward = outward; _minimum = minimumMm;
         _branchAxis = branchAxis; _allow45Branch = allow45Branch && branchAxis is not null;
         if (awaitingAnchor && (outward is not null || branchAxis is not null)) throw new ArgumentException("Connected extensions already have a source anchor.");
         AwaitingAnchor = _allowAnchorReset = awaitingAnchor;
+        _plane = _initialPlane = initialPlane;
     }
     public void SetSnap(double mm)
     {
@@ -242,7 +271,7 @@ public sealed class ViewportRouteDraft
         if (_points.Count > 1) _points.RemoveAt(_points.Count - 1);
         else if (_allowAnchorReset)
         {
-            AwaitingAnchor = true; SelectPlane(ViewportPlane.XY);
+            AwaitingAnchor = true; SelectPlane(_initialPlane);
         }
     }
 }
