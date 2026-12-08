@@ -70,8 +70,9 @@ public sealed class ViewportRouteCommand : IExternalCommand
             {
                 // The port rarely fixes a system type, and the project may hold several. Ask once
                 // when the answer is genuinely ambiguous; otherwise keep the dialog-free start.
-                var systemType = FamilySystemChooser.Ask(uiDocument.Document, familyPick,
-                    RouteDefaults.RememberedSystem(familyPick.IsPipe), commandData.Application.MainWindowHandle);
+                if (!FamilySystemChooser.TryAsk(uiDocument.Document, familyPick,
+                        RouteDefaults.RememberedSystem(familyPick.IsPipe), commandData.Application.MainWindowHandle, out var systemType))
+                    return Result.Cancelled;
                 familyOptions = RouteDefaults.ForFamily(uiDocument.Document, familyPick, systemType);
             }
             catch (ArgumentException) { /* fall back to the properties window below */ }

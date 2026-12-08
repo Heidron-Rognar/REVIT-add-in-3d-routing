@@ -33,14 +33,17 @@ internal static class FamilySystemChooser
         return matching.Length > 0 ? matching : all;
     }
 
-    // Returns the system type the user settled on, or null when the route should keep the default
-    // (unambiguous case). Cancelling the window cancels the whole draft start: nothing is created.
-    public static ElementId? Ask(Document document, FamilyConnectorPick pick, ElementId? preferred, IntPtr owner)
+    // True with the system type the user settled on (or the only candidate), false when the user
+    // cancelled - the caller then cancels the draft start and creates nothing. Deliberately no
+    // exception: Autodesk's OperationCanceledException has no parameterless constructor, and this
+    // path must not depend on guessing a Revit API signature.
+    public static bool TryAsk(Document document, FamilyConnectorPick pick, ElementId? preferred, IntPtr owner, out ElementId? systemType)
     {
+        systemType = null;
         var candidates = Candidates(document, pick);
-        if (candidates.Count == 0) return null;
+        if (candidates.Count == 0) return true;
         var chosen = candidates.FirstOrDefault(c => c.Id == preferred) ?? candidates[0];
-        if (candidates.Count == 1) return chosen.Id;
+        if (candidates.Count == 1) { systemType = chosen.Id; return true; }
         var list = new ListBox
         {
             ItemsSource = candidates,
@@ -75,8 +78,9 @@ internal static class FamilySystemChooser
         accept.Click += (_, _) => window.DialogResult = true;
         buttons.Children.Add(accept);
         buttons.Children.Add(cancel);
-        if (window.ShowDialog() != true) throw new Autodesk.Revit.Exceptions.OperationCanceledException();
-        return list.SelectedItem is Choice choice ? choice.Id : null;
+        if (window.ShowDialog() != true) return false;
+        systemType = list.SelectedItem is Choice choice ? choice.Id : null;
+        return true;
     }
 
     private static IEnumerable<Element> SystemTypes(Document document, bool pipe) =>
