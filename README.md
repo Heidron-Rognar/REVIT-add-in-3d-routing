@@ -96,7 +96,7 @@ See [the Revit guide](revit/README.md) for usage, troubleshooting and uninstall 
 
 ## What is implemented
 
-- Native Revit **Create Route**, **Extend Pipe**, and unified **3D Routing** ribbon command and WPF settings dialog.
+- Native Revit **Create Route**, **Extend Pipe**, **Lengthen pipe**, and unified **3D Routing** ribbon command and WPF settings dialog.
 - Project pipe/duct types, matching system categories, reference levels, and millimetre sizing.
 - Horizontal route picking on the active work plane at a fixed elevation.
 - 3D routes using XYZ millimetre offsets relative to a picked anchor.
@@ -123,6 +123,8 @@ Close Revit and run `.\scripts\Install-Revit.ps1` again to rebuild/reinstall the
    For the native pad: click points, Tab cycles XY/XZ/YZ at the last point, Enter finishes, and Esc cancels. Then the existing model-creation confirmation appears.
 5. Confirm creation. A straight extension requires a compatible **union**; a turn requires a compatible **elbow** in the type's routing preferences. Revit may trim the selected pipe end for the fitting.
 6. Check the physical connection in Revit. Undo once to remove the route and restore the source pipe.
+
+**Lengthen pipe** is the no-fitting option: pick a straight pipe near its free end, enter how much longer it should be (negative shortens), and the *same* element gets a longer centreline — no union, elbow, coupling or extra segment, so it works on pipe types that have no union content at all. Type, system, size, elevation and slope are unchanged, the opposite end and everything connected to it are verified unchanged, and one Undo restores the original length.
 
 The original **Extend Pipe** command is open-end only. For experimental tee/wye insertion use **3D Routing ▾ → Branch 45/90°**; finish a running route with **Snap finish to existing** without restarting ([guide](docs/revit-destination-snapping.md)). More detail and required connection tests are in [the Revit guide](revit/README.md#extend-an-existing-pipe).
 
