@@ -9,7 +9,7 @@ namespace SmoothRoute;
 internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId, XYZ Origin,
     XYZ OutwardDirection, ElementId TypeId, ElementId SystemTypeId, ElementId LevelId,
     double DiameterMm, double ElevationMm, int OtherEndId, XYZ OtherEndOrigin,
-    IReadOnlyList<ElementId> OtherEndNeighborIds) : IRouteSource
+    IReadOnlyList<ElementId> OtherEndNeighborIds, FittingGroupContent Unions, FittingGroupContent Elbows) : IRouteSource
 {
     public ElementId SourceId => PipeId;
     public bool IsConduit => false;
@@ -23,6 +23,9 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     public bool Allows45Branch => false;
     public string Label => $"Open end of pipe {PipeId}";
     public string CommitDescription => $"Connect to pipe {PipeId} using a union or elbow. The source may be trimmed.";
+    // Shown in the HUD before the first click: says which fitting this type cannot supply, so
+    // the user knows before drawing instead of losing the transaction to "failed to insert union".
+    public string ContentHint => FinishContentAdvisor.DescribeSource(Unions, Elbows);
     public void Validate(Document document) => ResolveFreeEnd(document);
     public void ValidateDirection(XYZ nextPoint) => FittingFor(nextPoint);
     public static ExistingPipeConnection Pick(UIDocument uiDocument, Reference? picked = null)
@@ -68,7 +71,9 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
             pipe.GetTypeId(), systemId, level.Id,
             UnitUtils.ConvertFromInternalUnits(pipe.Diameter, UnitTypeId.Millimeters),
             UnitUtils.ConvertFromInternalUnits(end.Origin.Z - level.ProjectElevation, UnitTypeId.Millimeters),
-            ends[1].Id, ends[1].Origin, PhysicalNeighbors(ends[1]));
+            ends[1].Id, ends[1].Origin, PhysicalNeighbors(ends[1]),
+            FittingContentReader.Read(document, pipe.GetTypeId(), RoutingPreferenceRuleGroupType.Unions),
+            FittingContentReader.Read(document, pipe.GetTypeId(), RoutingPreferenceRuleGroupType.Elbows));
     }
 
     public Connector ResolveFreeEnd(Document document)
@@ -93,6 +98,11 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
     {
+        // Ask the type first: Revit reports a missing union as "failed to insert union" with no
+        // mention of which setting is empty, so name the group before anything is created.
+        var kind = FittingFor(nextPoint);
+        if (FinishContentAdvisor.MissingSourceFitting(kind, "pipe", Unions, Elbows) is { } missing)
+            throw new InvalidOperationException(missing);
         try
         {
             var source = ResolveFreeEnd(document);
@@ -113,8 +123,17 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException("Could not connect to the existing pipe. Check union/elbow routing preferences, " +
-                "matching sizes and fitting clearance. The complete route and any source-pipe changes will be rolled back. " + ex.Message, ex);
+            // The rule group is present (the pre-flight above would have stopped otherwise), so
+            // name what else is left: size coverage, alignment or room. Revit only says
+            // "failed to insert union", which sent everyone to the same dead end.
+            var need = kind == StartFittingKind.Union ? "union" : "elbow";
+            var group = kind == StartFittingKind.Union ? Unions : Elbows;
+            var names = group.Names.Count > 0 ? $" ({string.Join(", ", group.Names.Distinct().Take(4))})" : "";
+            var detail = group.HasRules
+                ? FormattableString.Invariant($"This type does have {group.Rules} {need} rule(s){names}, so the rule is not the problem: the {need} family most likely has no {DiameterMm:0.##} mm size, the two connectors are not exactly aligned, or there is no room for the fitting. ")
+                : string.Empty;
+            throw new InvalidOperationException("Could not connect to the existing pipe. " + detail +
+                "The complete route and any source-pipe changes will be rolled back. " + ex.Message, ex);
         }
     }
 

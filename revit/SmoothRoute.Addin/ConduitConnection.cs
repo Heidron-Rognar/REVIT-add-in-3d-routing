@@ -131,6 +131,12 @@ internal sealed class ConduitConnection : IRouteSource
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
     {
+        // Same pre-flight as pipes and ducts: the empty rule group is the reason, so say it.
+        if (!IsBranch && FinishContentAdvisor.MissingSourceFitting(
+                RouteGeometry.ClassifyStartConnection(V(_outward!), V(nextPoint - Origin)), "conduit",
+                FittingContentReader.Read(document, TypeId, RoutingPreferenceRuleGroupType.Unions),
+                FittingContentReader.Read(document, TypeId, RoutingPreferenceRuleGroupType.Elbows)) is { } missing)
+            throw new InvalidOperationException(missing);
         try
         {
             Validate(document); ValidateDirection(nextPoint); VerifySegment(firstSegment);

@@ -621,6 +621,25 @@ Check("finish pre-flight warns before Create when the destination type has no ro
     Assert(!FinishContentAdvisor.KnownMissing(FinishNeed.EndJoin, none, none, none, strict: false));
     Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, two, two, none, strict: false).Contains("union + elbow"));
     Assert(FinishContentAdvisor.Describe(FinishNeed.EndJoin, none, two, none, strict: false).Contains("likely fail"));
+    // The source side of the same question: a straight continuation needs a union, a turn needs
+    // an elbow. Naming the empty group is what replaces Revit's bare "failed to insert union".
+    Assert(FinishContentAdvisor.DescribeSource(two, two).Length == 0);
+    Assert(FinishContentAdvisor.DescribeSource(none, two).Contains("no union rule") &&
+           FinishContentAdvisor.DescribeSource(none, two).Contains("straight on will fail"));
+    Assert(FinishContentAdvisor.DescribeSource(two, none).Contains("no elbow rule"));
+    var unknown = new FittingGroupContent(0, Array.Empty<string>(), Known: false);
+    Assert(FinishContentAdvisor.DescribeSource(unknown, unknown).Length == 0);
+    Assert(FinishContentAdvisor.MissingSourceFitting(StartFittingKind.Union, "pipe", two, two) is null);
+    var noUnion = FinishContentAdvisor.MissingSourceFitting(StartFittingKind.Union, "pipe", none, two);
+    Assert(noUnion is not null && noUnion.Contains("no union") && noUnion.Contains("Routing Preferences → Unions"));
+    Assert(noUnion!.Contains("make the first segment turn"));
+    var noElbow = FinishContentAdvisor.MissingSourceFitting(StartFittingKind.Elbow, "pipe", two, none);
+    Assert(noElbow is not null && noElbow.Contains("no elbow") && noElbow.Contains("extend straight on"));
+    // A read that failed proves nothing, so it never blocks a connection.
+    Assert(FinishContentAdvisor.MissingSourceFitting(StartFittingKind.Union, "pipe", unknown, unknown) is null);
+    // The group that is present is never blocked because the other one is missing.
+    Assert(FinishContentAdvisor.MissingSourceFitting(StartFittingKind.Elbow, "pipe", none, two) is null);
+    Assert(FinishContentAdvisor.MissingSourceFitting(StartFittingKind.Union, "pipe", two, none) is null);
 });
 Check("suggestion routing connects facing ends straight and offsets with the fewest 90 elbows", () =>
 {

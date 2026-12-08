@@ -165,6 +165,13 @@ internal sealed class DuctConnection : IRouteSource
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
     {
+        // Name the empty routing-preference group before Revit fails with a bare
+        // "failed to insert union/elbow".
+        if (!IsBranch && FinishContentAdvisor.MissingSourceFitting(
+                DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin)), "duct",
+                FittingContentReader.Read(document, TypeId, RoutingPreferenceRuleGroupType.Unions),
+                FittingContentReader.Read(document, TypeId, RoutingPreferenceRuleGroupType.Elbows)) is { } missing)
+            throw new InvalidOperationException(missing);
         try
         {
             Validate(document); ValidateDirection(nextPoint);
