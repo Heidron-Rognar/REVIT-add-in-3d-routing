@@ -184,7 +184,7 @@ internal static class RouteBuilder
         }
 
         if (showSuccessDialog) TaskDialog.Show("SmoothRoute", extendSource
-            ? $"Lengthened {source?.Label} to {chain.Count == 0 ? "its new end" : "the first route point"} and created {segments.Count} new segment(s) and {Math.Max(0, chain.Count - 1)} elbow(s)." +
+            ? $"Lengthened {source?.Label} to {(chain.Count == 0 ? "its new end" : "the first route point")} and created {segments.Count} new segment(s) and {Math.Max(0, chain.Count - 1)} elbow(s)." +
               (segments.Count == 0 ? " No fitting and no extra segment: the run itself is simply longer." : " The run was lengthened instead of being joined with a union or coupling.") +
               (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
               "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production."
