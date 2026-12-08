@@ -40,7 +40,10 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             var middleSource = start.CanMiddle ? TrySource(uiDocument, first, branch: true) : null;
             if (startIsEnd && endSource is null) startIsEnd = false;      // fall back to what exists
             if (!startIsEnd && middleSource is null) startIsEnd = true;
-            var source = startIsEnd ? endSource : middleSource
+            // The parentheses matter: without them `??` only guards the false branch, so a first
+            // run that can be connected neither way carried a null source into the rest of the
+            // command (the compiler's CS8602 on this file).
+            var source = (startIsEnd ? endSource : middleSource)
                 ?? throw new ArgumentException("The first run cannot be connected at its end or its middle. Use 3D Routing → New route instead.");
             var starts = startIsEnd ? start.EndTerminals : start.MiddleTerminals;
             var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminals;
