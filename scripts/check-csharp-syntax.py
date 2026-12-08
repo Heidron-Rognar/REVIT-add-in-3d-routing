@@ -17,10 +17,30 @@ Usage (from the repository root):
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 
 from tree_sitter import Language, Parser
 import tree_sitter_c_sharp
+
+
+# `$"... {cond ? "a" : "b"} ..."` does not compile: the ':' is read as a format specifier
+# (CS8361/CS8076). tree-sitter parses it happily, so the C# compiler is the only thing that
+# used to catch it — and only after a Revit round trip. Require the parentheses, as the rest
+# of the codebase already does.
+_HOLE = re.compile(r"\{([^{}]*)\}")
+
+
+def unparenthesized_conditionals(path: pathlib.Path) -> list[tuple[int, str]]:
+    found = []
+    for number, line in enumerate(path.read_text().splitlines(), 1):
+        if '$"' not in line and '$@"' not in line:
+            continue
+        for match in _HOLE.finditer(line):
+            hole = match.group(1).strip()
+            if " ? " in hole and " : " in hole and not hole.startswith("("):
+                found.append((number, match.group(0)))
+    return found
 
 
 def main() -> int:
@@ -38,6 +58,12 @@ def main() -> int:
         print(f"{len(broken)} of {len(files)} C# files have syntax errors:", file=sys.stderr)
         for path in broken:
             print(f"  {path}", file=sys.stderr)
+        return 1
+    conditionals = [(path, hit) for path in files for hit in unparenthesized_conditionals(path)]
+    if conditionals:
+        print(f"{len(conditionals)} interpolation hole(s) need parentheses around a conditional:", file=sys.stderr)
+        for path, (number, hole) in conditionals:
+            print(f"  {path.relative_to(root)}:{number}: {hole}", file=sys.stderr)
         return 1
     print(f"C# syntax OK: {len(files)} files parsed, 0 errors.")
     return 0
