@@ -116,6 +116,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             ? " First segment snaps to 45° (wye/lateral) or 90° (tee) to the main. " + (source as MidPipeConnection)?.WyeHint + " No main edits occur during preview."
             : " First segment must be perpendicular (90°). No main edits occur during preview.");
         else if (source is FamilyConnectorSource) _message = source.CommitDescription + " The first segment is locked to the connector's outward arrow; nothing connects until Create.";
+        else if (source is ExistingPipeConnection { ContentHint.Length: > 0 } existing)
+            _message = source.CommitDescription + " " + existing.ContentHint;   // say it before drawing, not after Create fails
         _server = new RoutePreviewServer(_document, _viewId);
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit,
             suggestions: _suggestions.Count > 0
@@ -660,7 +662,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     {
         var context = "SmoothRoute 3D Routing — rejected Create\n" +
             (_source?.Label ?? "Standalone route") + "\n" + (_destination?.Label ?? "No destination snap") +
-            FormattableString.Invariant($"\nCategory: {_options.CategoryName}; type: {_options.TypeId}; level: {_options.LevelId}; system: {_options.SystemTypeId}\nDiameter: {_options.DiameterMm:0.###} mm; W/H: {_options.WidthMm:0.###}/{_options.HeightMm:0.###} mm; keep labels: {_keepDimensions}\nAccepted points: {_draft.ClickedCount}") +
+            FormattableString.Invariant($"\nCategory: {_options.CategoryName}; type: {_options.TypeId}; level: {_options.LevelId}; system: {_options.SystemTypeId}\nDiameter: {_options.DiameterMm:0.###} mm; ") +
+            // Pipes and conduits carry placeholder width/height; printing "W/H: 400/200" on a
+            // Ø80 pipe reads like a bug in the diagnostic instead of a placeholder.
+            (!_options.IsPipe && !_options.IsConduit
+                ? FormattableString.Invariant($"W/H: {_options.WidthMm:0.###}/{_options.HeightMm:0.###} mm; ")
+                : string.Empty) +
+            FormattableString.Invariant($"keep labels: {_keepDimensions}\nAccepted points: {_draft.ClickedCount}") +
             "\n" + string.Join("\n", _draft.Points.Select((p, i) => FormattableString.Invariant($"{i}: {p.X:0.###}, {p.Y:0.###}, {p.Z:0.###} mm")));
         _commitFeedback.Reject(exception, context);
         _message = _commitFeedback.Error!;

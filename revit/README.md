@@ -210,7 +210,7 @@ These are **additional, unexecuted Revit-host tests**; syntax validation is not 
 7. Pick an occupied end while the other end is open: it must reject, never switch ends. Also test a fully connected pipe, midpoint, vertical pipe in plan, pinned/grouped pipe, linked pipe and an uneditable workshared pipe. All must reject or fail without changes.
 8. Cancel source selection, settings and final confirmation separately. In horizontal mode press Esc before adding a second total point: all leave source and model untouched. Esc after one added point should show confirmation.
 9. Try routing straight back into the source. Verify rejection before a transaction. Try unsupported angles or insufficient fitting clearance and verify rollback of **both** the new route and any source-pipe trimming.
-10. In the disposable project, remove the compatible union or elbow routing rule and try that kind of extension. Verify a useful failure and no partial elements or modified source pipe.
+10. In the disposable project, remove the compatible union or elbow routing rule and try that kind of extension. The command must now refuse **before** touching the model, naming the empty rule group and the fix; verify a useful message and no partial elements or modified source pipe.
 11. Use a type where the source fitting succeeds but a later route elbow cannot be created (e.g. a very short intermediate run). Confirm the original pipe, its opposite-end connections, and all new elements are restored/removed together.
 12. Regression-test Create Route for standalone pipe and duct creation; it must not request an existing source or create an unintended connection.
 

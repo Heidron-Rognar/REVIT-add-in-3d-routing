@@ -13,7 +13,7 @@ internal static class FittingContentReader
     {
         try
         {
-            if (document.GetElement(typeId) is not MEPCurveType type) return new FittingGroupContent(0, Array.Empty<string>());
+            if (document.GetElement(typeId) is not MEPCurveType type) return new FittingGroupContent(0, Array.Empty<string>(), Known: false);
             var rules = type.RoutingPreferenceManager;
             var count = rules.GetNumberOfRules(group);
             var names = new List<string>(count * 2);
@@ -27,7 +27,8 @@ internal static class FittingContentReader
         }
         catch (Exception)
         {
-            return new FittingGroupContent(0, Array.Empty<string>());
+            // A failed read is not an empty type: callers must not block a connection on it.
+            return new FittingGroupContent(0, Array.Empty<string>(), Known: false);
         }
     }
 }
