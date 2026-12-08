@@ -971,7 +971,9 @@ Check("a straight first leg lengthens the run instead of adding a fitting", () =
     Refuse(() => PipeExtension.Validate(staysPut, openEnd, openEnd));
     Refuse(() => PipeExtension.Validate(staysPut, openEnd, new RoutePoint(1050, 2000, 3000), minimumLengthMm: 100));
     Refuse(() => PipeExtension.Validate(staysPut, staysPut, target));
-    Assert(Math.Abs(PipeExtension.Validate(staysPut, openEnd, new RoutePoint(1100, 2000, 3000), minimumLengthMm: 100).NewLengthMm - 100) < 1e-9);
+    // A short run may still be lengthened as long as the result clears the minimum.
+    Assert(Math.Abs(PipeExtension.Validate(new RoutePoint(0, 0, 0), new RoutePoint(30, 0, 0),
+        new RoutePoint(260, 0, 0), minimumLengthMm: 100).NewLengthMm - 260) < 1e-9);
     // A rotated result is not the same run.
     Assert(!PipeExtension.SameAxis(staysPut, openEnd, staysPut, new RoutePoint(4000, 2000, 3300)));
 });
