@@ -62,6 +62,13 @@ internal static class FinishContentAdvisor
         };
     }
 
+    // Pipes no longer use a union here at all: a straight first segment lengthens the run itself,
+    // so only a turning first segment needs content. Keeps the HUD honest for pipe picks.
+    public static string DescribePipeSource(FittingGroupContent elbows) =>
+        !elbows.Known || elbows.HasRules
+            ? string.Empty
+            : "no elbow rule on this type · a turning first segment will fail at Create; a straight first segment lengthens this pipe itself, which needs no fitting";
+
     // Returns the sentence that stops a doomed connection before Revit is asked, or null when
     // the rule group the join needs is actually present.
     public static string? MissingSourceFitting(StartFittingKind kind, string category,

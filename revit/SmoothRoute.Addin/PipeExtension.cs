@@ -1,44 +1,47 @@
 namespace SmoothRoute;
 
-// Lengthening an existing run is not a connection: the same pipe element gets a longer
-// centreline, so no union, elbow, coupling or new segment is introduced and the opposite end
-// stays exactly where it is (including anything connected to it). This file is the arithmetic
-// and the rules only; the command reads the model and writes one LocationCurve.
-public readonly record struct PipeExtensionPlan(RoutePoint FixedEnd, RoutePoint NewEnd,
-    double OldLengthMm, double NewLengthMm, double DeltaMm);
+// A straight route out of an open run end is not a connection: the run itself gets longer and
+// the route continues from its new end, so no union/coupling is inserted and the opposite end
+// stays exactly where it is. This file is the arithmetic and the rules only; the source classes
+// read the model and write one LocationCurve.
+public readonly record struct PipeExtensionCheck(double OldLengthMm, double NewLengthMm);
 
 public static class PipeExtension
 {
-    // `staysPut` is the end that must not move; `moves` is the picked, open end. A positive
-    // delta lengthens, a negative one shortens. Only the distance along the same axis changes,
-    // so the run cannot rotate, shift sideways or change its slope.
-    public static PipeExtensionPlan Plan(RoutePoint staysPut, RoutePoint moves, double deltaMm,
+    // `staysPut` is the end that must not move, `moves` is the picked open end, and `target` is
+    // the route's own first point — used as-is, never recomputed, so a fitting placed there meets
+    // the extended end exactly. Only the distance along the same axis may change: a target that
+    // would rotate or shift the run is refused, because then it is not the same run any more.
+    public static PipeExtensionCheck Validate(RoutePoint staysPut, RoutePoint moves, RoutePoint target,
         double minimumLengthMm = 100)
     {
-        foreach (var point in new[] { staysPut, moves })
+        foreach (var point in new[] { staysPut, moves, target })
             if (!double.IsFinite(point.X) || !double.IsFinite(point.Y) || !double.IsFinite(point.Z))
                 throw new ArgumentException("The pipe endpoints must be finite coordinates.");
         if (!double.IsFinite(minimumLengthMm) || minimumLengthMm <= 0)
             throw new ArgumentException("The minimum pipe length must be positive.");
-        var length = RouteGeometry.Distance(staysPut, moves);
-        if (length <= 1e-9)
-            throw new ArgumentException("This pipe has no measurable length, so it cannot be extended along its axis.");
-        if (!double.IsFinite(deltaMm))
-            throw new ArgumentException("Enter the length to add in mm.");
-        if (Math.Abs(deltaMm) < 1e-9)
-            throw new ArgumentException("Enter how much longer the pipe should be (use a negative value to shorten it).");
-        var newLength = length + deltaMm;
+        var oldLength = RouteGeometry.Distance(staysPut, moves);
+        if (oldLength <= 1e-9)
+            throw new ArgumentException("This run has no measurable length, so it cannot be lengthened along its axis.");
+        var newLength = RouteGeometry.Distance(staysPut, target);
+        if (Math.Abs(newLength - oldLength) <= 1e-9)
+            throw new ArgumentException("The first route segment has no length, so there is nothing to lengthen.");
         if (newLength < minimumLengthMm)
-            throw new ArgumentException($"That would leave the pipe {newLength:0.#} mm long. Revit needs at least " +
-                $"{minimumLengthMm:0.#} mm of straight pipe, so shorten it by less than {length - minimumLengthMm:0.#} mm.");
-        var axis = new RoutePoint((moves.X - staysPut.X) / length, (moves.Y - staysPut.Y) / length,
-            (moves.Z - staysPut.Z) / length);
-        var newEnd = new RoutePoint(moves.X + axis.X * deltaMm, moves.Y + axis.Y * deltaMm, moves.Z + axis.Z * deltaMm);
-        return new PipeExtensionPlan(staysPut, newEnd, length, newLength, deltaMm);
+            throw new ArgumentException($"That would leave the run {newLength:0.#} mm long. Revit needs at least " +
+                $"{minimumLengthMm:0.#} mm of straight run, so keep the first segment longer.");
+        // A route leaves the open end outward, so the only lengthening it can express is a longer
+        // run. A target inside the pipe belongs to a reversal, which is rejected before this point.
+        if (newLength < oldLength - 1e-9)
+            throw new ArgumentException("The first route segment would end inside the pipe instead of beyond its " +
+                "open end. Draw outward from the end to lengthen it.");
+        if (!SameAxis(staysPut, moves, staysPut, target))
+            throw new ArgumentException("The first route segment does not continue along this run, so it is a turn " +
+                "(elbow) and not a lengthening.");
+        return new PipeExtensionCheck(oldLength, newLength);
     }
 
-    // Same axis test the rest of the add-in uses: the extended run must still point exactly the
-    // way it did, or the entity that was lengthened is not the entity that was picked.
+    // Same axis test the rest of the add-in uses: the lengthened run must still point exactly the
+    // way it did, or the entity that was changed is not the entity that was picked.
     public static bool SameAxis(RoutePoint beforeStaysPut, RoutePoint beforeMoves,
         RoutePoint afterStaysPut, RoutePoint afterMoves, double tolerance = 1e-6)
     {
