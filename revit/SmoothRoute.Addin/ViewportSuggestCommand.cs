@@ -50,7 +50,7 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                 : (IReadOnlyList<RouteTerminal>)start.EndTerminals
                     .Where(t => RouteGeometry.Distance(t.Point, SuggestionPicks.Mm(endSource.Origin)) < 1.0)
                     .ToList();
-            var startMiddleTerminals = middleSource is MidPipeConnection { Allows45Branch: true, WyeSupport: not WyeAvailability.Unsupported }
+            var startMiddleTerminals = middleSource is MidPipeConnection { Allows45Branch: true, WyeSupport: not WyeAvailability.Unavailable }
                 ? start.MiddleWyeTerminals
                 : start.MiddleTerminals;
             var starts = startIsEnd ? startEndTerminals : startMiddleTerminals;
