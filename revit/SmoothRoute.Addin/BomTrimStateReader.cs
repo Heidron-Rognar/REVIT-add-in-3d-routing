@@ -10,7 +10,7 @@ namespace SmoothRoute;
 // Unknown geometry/read errors fail closed; bounds alone are not proof of no motion.
 internal static class BomTrimStateReader
 {
-    public static bool TryRead(Element element, out BomTrimState? state, out string reason, bool allowElectricalPorts = false)
+    public static bool TryRead(Element element, out BomTrimState? state, out string reason, bool allowElectricalPorts = false, bool keepDetail = false)
     {
         state = null;
         try
@@ -32,9 +32,11 @@ internal static class BomTrimStateReader
                 Add("transform:" + Point(transform.Origin) + Point(transform.BasisX) + Point(transform.BasisY) + Point(transform.BasisZ));
             }
             Add($"state:{element.Pinned}:{element.GroupId.Value}:{element.AssemblyInstanceId.Value}:{element.DesignOption?.Id.Value}");
-            using var options = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = true, ComputeReferences = false };
+            // Physical geometry only. Invisible objects (reference planes, sketch curves, connector
+            // helpers, system graphics) appear and change when a run is attached and are not the
+            // family's shape, so they must not be reported as moved geometry.
+            using var options = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = false, ComputeReferences = false };
             var geometry = element.get_Geometry(options) ?? throw new InvalidOperationException("No family geometry.");
-            void Triangle(XYZ a, XYZ b, XYZ c, Transform t) => Add("triangle:" + string.Join(";", new[] { Point(t.OfPoint(a)), Point(t.OfPoint(b)), Point(t.OfPoint(c)) }.OrderBy(x => x, StringComparer.Ordinal)));
             void Read(GeometryElement collection, Transform t, int depth)
             {
                 if (depth > 16) throw new InvalidOperationException("Nested family geometry exceeds the snapshot depth budget.");
@@ -46,27 +48,37 @@ internal static class BomTrimStateReader
                             using (var symbol = instance.GetSymbolGeometry()) Read(symbol, t.Multiply(instance.Transform), depth + 1);
                             break;
                         case Solid solid:
-                            Add("solid:" + Number(solid.Volume) + ":" + Number(solid.SurfaceArea));
-                            foreach (Face face in solid.Faces)
                             {
-                                Add("face-material:" + face.MaterialElementId.Value);
-                                using var faceMesh = face.Triangulate();
-                                if (faceMesh.NumTriangles > 30000) throw new InvalidOperationException("Face tessellation exceeds the snapshot budget.");
-                                for (var i = 0; i < faceMesh.NumTriangles; i++)
+                                var box = solid.GetBoundingBox();
+                                Add("solid:" + Number(solid.Volume) + ":" + Number(solid.SurfaceArea) +
+                                    ":faces:" + solid.Faces.Size + ":edges:" + solid.Edges.Size +
+                                    ":box:" + Point(t.OfPoint(box.Min)) + Point(t.OfPoint(box.Max)));
+                                foreach (Face face in solid.Faces)
                                 {
-                                    var triangle = faceMesh.get_Triangle(i);
-                                    Triangle(triangle.get_Vertex(0), triangle.get_Vertex(1), triangle.get_Vertex(2), t);
+                                    Add("face:" + face.MaterialElementId.Value + ":loops:" + face.EdgeLoops.Size);
+                                    if (solid.Faces.Size > 20000) throw new InvalidOperationException("Face count exceeds the snapshot budget.");
                                 }
+                                break;
                             }
-                            break;
                         case Mesh mesh:
-                            if (mesh.NumTriangles > 30000) throw new InvalidOperationException("Mesh exceeds the snapshot budget.");
-                            for (var i = 0; i < mesh.NumTriangles; i++)
                             {
-                                var triangle = mesh.get_Triangle(i);
-                                Triangle(triangle.get_Vertex(0), triangle.get_Vertex(1), triangle.get_Vertex(2), t);
+                                // No analytic volume or area on a raw mesh: count and extent only.
+                                if (mesh.NumTriangles > 30000) throw new InvalidOperationException("Mesh exceeds the snapshot budget.");
+                                var min = new XYZ(double.MaxValue, double.MaxValue, double.MaxValue);
+                                var max = new XYZ(double.MinValue, double.MinValue, double.MinValue);
+                                for (var i = 0; i < mesh.NumTriangles; i++)
+                                {
+                                    var triangle = mesh.get_Triangle(i);
+                                    for (var v = 0; v < 3; v++)
+                                    {
+                                        var point = t.OfPoint(triangle.get_Vertex(v));
+                                        min = new XYZ(Math.Min(min.X, point.X), Math.Min(min.Y, point.Y), Math.Min(min.Z, point.Z));
+                                        max = new XYZ(Math.Max(max.X, point.X), Math.Max(max.Y, point.Y), Math.Max(max.Z, point.Z));
+                                    }
+                                }
+                                Add("mesh:" + mesh.NumTriangles + ":box:" + Point(min) + Point(max));
+                                break;
                             }
-                            break;
                         case Curve curve:
                             Add("curve:" + curve.GetType().FullName + ":" + string.Join(";", curve.Tessellate().Select(p => Point(t.OfPoint(p))))); break;
                         case PolyLine polyline:
@@ -125,7 +137,8 @@ internal static class BomTrimStateReader
                 parameters.Add($"{parameter.Id.Value}:{parameter.StorageType}:{parameter.HasValue}:{value}");
             }
             state = new(element.GetType().FullName!, element.GetTypeId().Value, Hash(tokens), Hash(materialTokens),
-                Hash(parameters), links.ToArray(), ports.ToArray());
+                Hash(parameters), links.ToArray(), ports.ToArray(),
+                keepDetail && tokens.Count <= 200000 ? tokens.ToArray() : null);
             reason = "Complete retained-family snapshot."; return true;
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }

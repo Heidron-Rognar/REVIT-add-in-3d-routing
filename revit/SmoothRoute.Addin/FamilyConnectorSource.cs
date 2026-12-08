@@ -283,7 +283,7 @@ internal sealed class FamilyConnectorSource : IRouteSource
 
     private static BomTrimState ReadState(FamilyInstance family)
     {
-        if (!BomTrimStateReader.TryRead(family, out var state, out var reason, allowElectricalPorts: true) || state is null) throw new InvalidOperationException("Cannot safely snapshot this family: " + reason);
+        if (!BomTrimStateReader.TryRead(family, out var state, out var reason, allowElectricalPorts: true, keepDetail: true) || state is null) throw new InvalidOperationException("Cannot safely snapshot this family: " + reason);
         var metadata = new List<string>();
         foreach (Parameter p in family.Parameters)
         {
