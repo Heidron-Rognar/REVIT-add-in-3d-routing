@@ -24,6 +24,16 @@ public sealed class App : IExternalApplication
             "Use the focused Tab routing pad to cycle XY/XZ/YZ planes, or Tab then N/S/E/W/U/D to lock an internal-axis direction (not Revit model-view Tab). " +
             "Inherits the source type, system and diameter. Uses a union for a straight extension or an elbow for a turn. " +
             "No mid-pipe tees, linked pipes, or connections to a second existing pipe.";
+        // Plain "make this pipe longer": one curve edit on the existing element, so it needs no
+        // union/elbow content at all. Kept next to Extend Pipe, which does create a fitting.
+        var lengthen = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.LengthenPipe", "Lengthen\npipe", typeof(App).Assembly.Location, typeof(LengthenPipeCommand).FullName!));
+        RibbonImages.Apply(lengthen, RibbonIcon.ExtendPipe);
+        lengthen.ToolTip = "Make an existing straight pipe longer (or shorter) along its own axis — no union, elbow or new segment.";
+        lengthen.LongDescription = "Pick a straight pipe near its FREE end, then enter how much to add (a negative value shortens). " +
+            "The same element gets a longer centreline: type, system, size, elevation and slope are unchanged, the opposite end and its " +
+            "connections stay exactly as they are, and nothing is connected at the new end. Use this when the pipe type has no union content " +
+            "or when you simply want the run to be longer. One Undo restores the original length.";
         // Main 3D Routing button = smart start with NO dialog: the next click in
         // the viewport decides end / branch / equipment. The split drop-down keeps
         // New route and the explicit end and branch overrides. The smart button

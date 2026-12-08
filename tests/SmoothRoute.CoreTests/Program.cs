@@ -950,6 +950,37 @@ Check("the leads leave room for the fitting the route joins", () =>
     Assert(SuggestionSet.Plan(new[] { start }, new[] { end }, minimumSegmentMm: 200).Options.Count > 0);
 });
 
+Check("lengthening a pipe keeps the far end, the axis and the type", () =>
+{
+    var fixedEnd = new RoutePoint(1000, 2000, 3000);
+    var openEnd = new RoutePoint(4000, 2000, 3000);          // 3000 mm along +X
+    var longer = PipeExtension.Plan(fixedEnd, openEnd, 1500);
+    Assert(Math.Abs(longer.OldLengthMm - 3000) < 1e-9 && Math.Abs(longer.NewLengthMm - 4500) < 1e-9);
+    Assert(longer.FixedEnd == fixedEnd);                      // the far end never moves
+    Assert(Math.Abs(longer.NewEnd.X - 5500) < 1e-9 && Math.Abs(longer.NewEnd.Y - 2000) < 1e-9 && Math.Abs(longer.NewEnd.Z - 3000) < 1e-9);
+    Assert(PipeExtension.SameAxis(fixedEnd, openEnd, longer.FixedEnd, longer.NewEnd));
+    // Shortening is the same edit with a negative length, and cannot rotate the run either.
+    var shorter = PipeExtension.Plan(fixedEnd, openEnd, -1200);
+    Assert(Math.Abs(shorter.NewLengthMm - 1800) < 1e-9 && PipeExtension.SameAxis(fixedEnd, openEnd, shorter.FixedEnd, shorter.NewEnd));
+    Assert(Math.Abs(shorter.NewEnd.X - 2800) < 1e-9);
+    // A diagonal run lengthens along its own slope instead of being squared off.
+    var slopedFix = new RoutePoint(0, 0, 0);
+    var slopedOpen = new RoutePoint(300, 400, 0);             // 500 mm, 3-4-5
+    var sloped = PipeExtension.Plan(slopedFix, slopedOpen, 500);
+    Assert(Math.Abs(sloped.NewLengthMm - 1000) < 1e-9);
+    Assert(Math.Abs(sloped.NewEnd.X - 600) < 1e-6 && Math.Abs(sloped.NewEnd.Y - 800) < 1e-6 && Math.Abs(sloped.NewEnd.Z) < 1e-9);
+    Assert(PipeExtension.SameAxis(slopedFix, slopedOpen, sloped.FixedEnd, sloped.NewEnd));
+    // Refusals: no change, not a number, and a pipe that would become too short to exist.
+    void Refuse(Action action) { try { action(); Assert(false); } catch (ArgumentException) { } }
+    Refuse(() => PipeExtension.Plan(fixedEnd, openEnd, 0));
+    Refuse(() => PipeExtension.Plan(fixedEnd, openEnd, double.NaN));
+    Refuse(() => PipeExtension.Plan(fixedEnd, openEnd, -2950, minimumLengthMm: 100));
+    Refuse(() => PipeExtension.Plan(fixedEnd, fixedEnd, 500));
+    Assert(Math.Abs(PipeExtension.Plan(fixedEnd, openEnd, -2900, minimumLengthMm: 100).NewLengthMm - 100) < 1e-9);
+    // A rotated result is not the same run.
+    Assert(!PipeExtension.SameAxis(fixedEnd, openEnd, fixedEnd, new RoutePoint(4000, 2000, 3300)));
+});
+
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>
 {
     var anchor = new RoutePoint(0, 0, 0);
