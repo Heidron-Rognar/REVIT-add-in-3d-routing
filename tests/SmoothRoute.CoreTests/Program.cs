@@ -1993,12 +1993,13 @@ Check("400x200 parallel ducts find flat 2-elbow Only45 S-offset and signed -Z tr
     Assert(clear45.Options[0].Route.Elbows == 2 && clear45.Options[0].Route.Nineties == 0);
     Assert(clear45.Options[0].Route.Points.All(p => Math.Abs(p.Z - 1000) < 1e-6));
 
-    // Obstructed at Z = 1000 AND above (+Z up to 3200): engine dips UNDER (-Z) with twist-free rectangular routes!
+    // Continuous overhead trunk blocking Z = 1000 AND above (+Z up to 3200) across the full X span:
+    // engine dips UNDER (-Z) with twist-free rectangular routes!
     var overheadBlock = new RouteClearanceField(
         routeRadiusMm: Math.Sqrt(400 * 400 + 200 * 200) / 2,
         obstacles: Array.Empty<RouteObstacle>(),
         clearanceMm: 25,
-        boxes: new[] { new RouteObstacleBox(new(8000, 1500, 800), new(14000, 3500, 3200)) });
+        boxes: new[] { new RouteObstacleBox(new(0, 1500, 800), new(30000, 3500, 3200)) });
 
     var under90 = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumSegmentMm: 800,
         maxResults: 8, clearance: overheadBlock, bends: SuggestionBends.Only90,
