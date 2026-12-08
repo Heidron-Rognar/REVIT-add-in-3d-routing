@@ -6,12 +6,46 @@ public readonly record struct PlaneFrame(RoutePoint U, RoutePoint V, RoutePoint 
 
 public static class ViewportPlanes
 {
+    public const double EdgeOnCosine = 0.06;
     public static IReadOnlyList<ViewportPlane> All { get; } = Array.AsReadOnly(Enum.GetValues<ViewportPlane>());
     public static ViewportPlane FromAxis(RoutingPlane plane) => plane switch
     {
         RoutingPlane.XY => ViewportPlane.XY, RoutingPlane.XZ => ViewportPlane.XZ, RoutingPlane.YZ => ViewportPlane.YZ,
         _ => throw new ArgumentException("Unknown routing plane.")
     };
+    public static string ShortName(ViewportPlane plane) => plane switch
+    {
+        ViewportPlane.XY => "XY", ViewportPlane.XZ => "XZ", ViewportPlane.YZ => "YZ",
+        ViewportPlane.VerticalNE => "NE–SW 45°", ViewportPlane.VerticalSE => "SE–NW 45°",
+        ViewportPlane.SlopeX => "Slope +X", ViewportPlane.SlopeY => "Slope +Y",
+        _ => throw new ArgumentException("Unknown viewport plane.")
+    };
+    public static bool IsEdgeOn(ViewportPlane plane, RoutePoint viewDirection)
+    {
+        var unit = ViewportGeometry.Unit(viewDirection);
+        return Math.Abs(ViewportGeometry.Dot(unit, Frame(plane).Normal)) < EdgeOnCosine;
+    }
+    // Keeps the current plane whenever it is viewable (e.g. isometric 3D views), and when
+    // edge-on (e.g. snapped to a ViewCube face) picks the primary plane most face-on:
+    // Top/Bottom (±Z) -> XY, Front/Back (±Y) -> XZ, Right/Left (±X) -> YZ.
+    public static ViewportPlane BestFacingPlane(RoutePoint viewDirection, ViewportPlane current = ViewportPlane.XY)
+    {
+        var unit = ViewportGeometry.Unit(viewDirection);
+        if (Math.Abs(ViewportGeometry.Dot(unit, Frame(current).Normal)) >= EdgeOnCosine)
+            return current;
+        var best = ViewportPlane.XY;
+        var bestScore = -1.0;
+        foreach (var candidate in new[] { ViewportPlane.XY, ViewportPlane.XZ, ViewportPlane.YZ })
+        {
+            var score = Math.Abs(ViewportGeometry.Dot(unit, Frame(candidate).Normal));
+            if (score > bestScore + 1e-9)
+            {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
+    }
     public static ViewportPlane Cycle(ViewportPlane plane, bool reverse = false)
     {
         _ = Frame(plane);
