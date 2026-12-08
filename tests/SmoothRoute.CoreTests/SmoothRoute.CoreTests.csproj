@@ -22,6 +22,7 @@
     <Compile Include="../../revit/SmoothRoute.Addin/FamilySystemMatch.cs" Link="FamilySystemMatch.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/RunExtension.cs" Link="RunExtension.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DuctGeometry.cs" Link="DuctGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/DuctRouteFrame.cs" Link="DuctRouteFrame.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/FamilyConnectorGeometry.cs" Link="FamilyConnectorGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/DestinationGeometry.cs" Link="DestinationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ConduitGeometry.cs" Link="ConduitGeometry.cs" />
