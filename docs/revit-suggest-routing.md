@@ -39,17 +39,17 @@ No model change happens before Create, and the chosen proposal still goes throug
 ## Ducts and conduits
 
 Round ducts, rectangular ducts, pipes and conduits share the same suggestion engine, bend rules,
-obstacle clearance field and fitting-count controls, with duct-specific physics enforced before any
-proposal is shown:
+obstacle clearance field and fitting-count controls, with duct- and conduit-specific physics
+enforced before any proposal is shown:
 
-| Step | Pipe | Rectangular / Round Duct | Conduit |
+| Step | Pipe | Rectangular / Round Duct | Conduit (`with` & `without Fittings`) |
 | --- | --- | --- | --- |
-| Size used for legs and clash | round diameter | widest side of the rectangular section (`max(W, H)`), or round diameter | round diameter (trade size) |
-| Rectangular cross-section & bend planes (`DuctRouteFrame`) | unrestricted (round) | **twist-free**: every elbow plane must align with the duct's hard or easy bend axis, and `DuctGeometry.TransportWidth` must arrive matching the target end or tee cross-section (`W × H` without a 90° roll) | unrestricted (round) |
-| Over / under obstacle bridges | signed `±` perpendicular detours (`[1×, 2×, 3×]` clearance) + 45° trapezoidal ramp bridges | same — goes cleanly **under** (`-Z`) or **over** (`+Z`) overhead ducts/beams in `90° only`, `45° + 90°` and `45° only` | same |
-| Middle branch side & tee spacing | prefers horizontal side branches over top/bottom dives on ties; offers aligned perpendicular stations on parallel targets | same, plus extra `3.5 × size` collar clearance from ends already connected to an existing tee/elbow when run length permits | same |
-| Rotated XY building grids | routes in local grid coordinates when connectors share a rotated XY frame | same | same |
-| Elbow & junction content | from the type's routing preferences | same (warns if Middle is used without a Tee rule) | same |
+| Size & leg fit-room | `max(100, 2 × D)` | `max(100, 2 × max(W, H))` (or `2 × D`) | **sweep bend radius** (`~2.4 × R_bend`, floor `250 mm`, with tight `1.2 × R_bend` fallback for closely spaced runs) |
+| Cross-section & terminal landing | round; union or elbow at open ends | **twist-free** (`DuctRouteFrame`): hard/easy bend axes + `TransportWidth` cross-section match | `Conduit with Fittings`: coupling, sweep elbow or tee; **`Conduit without Fittings`**: lengthens source and lands with a 45°/90° sweep bend directly on the target open end (**zero couplings or doomed tees**) |
+| Over / under obstacle bridges | signed `±` perpendicular detours (`[1×, 2×, 3×]`) + 45° trapezoidal ramps + 3D double-diagonal 45s | same | same — dodges pipes, ducts, conduits, **cable trays**, fittings, mechanical equipment and **electrical panels/equipment** |
+| Middle branch side & tee spacing | prefers horizontal side branches on ties; aligned perpendicular stations | same + `3.5 × size` collar clearance from connected ends | enabled when `ConduitType` has a `Tee` family (`Conduit with Fittings`), with extra connected-end sweep clearance; automatically skipped on `Conduit without Fittings` so clicking anywhere connects the free open end |
+| Rotated XY building grids | local `PlanarFrame` projection | same | same |
+| Pre-flight content read | `RoutingPreferenceManager` | `RoutingPreferenceManager` | `ConduitType.IsWithFitting` + `RBS_CURVETYPE_DEFAULT_BEND / UNION / TEE` (no false `"no elbow rule"` warning) |
 | Insulation | read from `PipeInsulation` | read from `DuctInsulation` | none normally |
 
 **Verified in CI (no Revit):** the geometry, the 45/90-only rules, the detour family, the

@@ -2056,4 +2056,67 @@ Check("SuggestionRouting handles rotated XY building grids while keeping axis va
         bends: SuggestionBends.Only90, startLeadMm: 600, endLeadMm: 600);
     Assert(oneElbow.Any(r => r.Elbows == 1 && r.Nineties == 1));
 });
+Check("conduit sweep bend fit-room and ConduitRouteRules handle Conduit with and without Fittings", () =>
+{
+    // Pipe fit-room is unchanged (`max(100, 2*D)`), while conduit fit-room scales by sweep bend radius.
+    Assert(SuggestionFitRoom.MinimumLegMm(false, 16, 0, 0, isConduit: false) == 100);
+    Assert(SuggestionFitRoom.MinimumLegMm(false, 16, 0, 0, isConduit: true) >= 250);
+    var leg53 = SuggestionFitRoom.MinimumLegMm(false, 53, 0, 0, isConduit: true); // 2" conduit -> 570 mm
+    Assert(leg53 == 570 && SuggestionFitRoom.TightConduitLegMm(53) < leg53);
+    Assert(SuggestionFitRoom.LeadMm(leg53, isConduit: true, isEnd: true) == leg53);
+    Assert(SuggestionFitRoom.LeadMm(leg53, isConduit: true, isEnd: false) > leg53);
+
+    var withoutFittings = new ConduitTypeCapabilities(IsConduit: true, IsWithFitting: false, HasBend: true, HasUnion: false, HasTee: false);
+    var withFittings = new ConduitTypeCapabilities(IsConduit: true, IsWithFitting: true, HasBend: true, HasUnion: true, HasTee: true);
+
+    var sOpen = new RouteTerminal(new(0, 0, 0), new(1, 0, 0), AllowTurnAtTerminal: true);
+    var eParallel = new RouteTerminal(new(3000, 1200, 0), new(-1, 0, 0), AllowTurnAtTerminal: true);
+    bool ValidWithout(SuggestionOption o, RouteTerminal s, RouteTerminal e) =>
+        ConduitRouteRules.IsCompatible(withoutFittings, true, withoutFittings, true, s.Outward, e.Outward, o.Route.Points);
+
+    // 1) Parallel 2" `Conduit without Fittings` open ends: both Only90 and Only45 land directly on
+    //    `eParallel` with a sweep elbow (0 couplings/unions needed!).
+    var parallel90 = SuggestionSet.Plan(new[] { sOpen }, new[] { eParallel }, SuggestionRanking.FewestElbows, leg53,
+        bends: SuggestionBends.Only90, startLeadMm: leg53, endLeadMm: leg53,
+        accept: o => ValidWithout(o, sOpen, eParallel));
+    Assert(parallel90.Options.Count > 0 && parallel90.Options[0].Route.Elbows == 2 && parallel90.Options[0].Route.FortyFives == 0);
+
+    var parallel45 = SuggestionSet.Plan(new[] { sOpen }, new[] { eParallel }, SuggestionRanking.FewestElbows, leg53,
+        bends: SuggestionBends.Only45, startLeadMm: leg53, endLeadMm: leg53,
+        accept: o => ValidWithout(o, sOpen, eParallel));
+    Assert(parallel45.Options.Count > 0 && parallel45.Options[0].Route.Elbows == 2 && parallel45.Options[0].Route.Nineties == 0);
+
+    // 2) Full 3D X+Y+Z offset on `Conduit without Fittings`: Only90 uses 3 elbows (saves 1 fitting
+    //    vs 4-elbow stub+coupling), and Only45 uses a 4-elbow double-diagonal 45° route with 0 unions!
+    var e3D = new RouteTerminal(new(4000, 1200, 1600), new(-1, 0, 0), AllowTurnAtTerminal: true);
+    var threeD90 = SuggestionSet.Plan(new[] { sOpen }, new[] { e3D }, SuggestionRanking.FewestElbows, leg53,
+        bends: SuggestionBends.Only90, startLeadMm: leg53, endLeadMm: leg53,
+        accept: o => ValidWithout(o, sOpen, e3D));
+    Assert(threeD90.Options.Count > 0 && threeD90.Options[0].Route.Elbows == 3 && threeD90.Options[0].Route.FortyFives == 0);
+
+    var threeD45 = SuggestionSet.Plan(new[] { sOpen }, new[] { e3D }, SuggestionRanking.FewestElbows, leg53,
+        bends: SuggestionBends.Only45, startLeadMm: leg53, endLeadMm: leg53,
+        accept: o => ValidWithout(o, sOpen, e3D));
+    Assert(threeD45.Options.Count > 0 && threeD45.Options[0].Route.Elbows == 4 && threeD45.Options[0].Route.Nineties == 0);
+
+    // 3) Collinear open ends: `Conduit with Fittings` (`HasUnion == true`) takes the 0-elbow coupling
+    //    join, whereas `Conduit without Fittings` (`HasUnion == false`) rejects the doomed coupling and
+    //    proposes a zero-union 4-elbow saddle landing with a sweep bend on the target open end.
+    var eCollinear = new RouteTerminal(new(3000, 0, 0), new(-1, 0, 0), AllowTurnAtTerminal: true);
+    var withUnion = SuggestionSet.Plan(new[] { sOpen }, new[] { eCollinear }, SuggestionRanking.FewestElbows, leg53,
+        startLeadMm: leg53, endLeadMm: leg53,
+        accept: o => ConduitRouteRules.IsCompatible(withFittings, true, withFittings, true, sOpen.Outward, eCollinear.Outward, o.Route.Points));
+    Assert(withUnion.Options.Count > 0 && withUnion.Options[0].Route.Elbows == 0);
+
+    var noUnion = SuggestionSet.Plan(new[] { sOpen }, new[] { eCollinear }, SuggestionRanking.FewestElbows, leg53,
+        startLeadMm: leg53, endLeadMm: leg53,
+        accept: o => ValidWithout(o, sOpen, eCollinear));
+    Assert(noUnion.Options.Count > 0 && noUnion.Options[0].Route.Elbows == 4);
+
+    // 4) Middle tee requires `HasTee == true`.
+    Assert(!ConduitRouteRules.IsCompatible(withoutFittings, startIsEnd: false, withoutFittings, endIsEnd: true,
+        new(0, 1, 0), new(-1, 0, 0), new RoutePoint[] { new(0, 0, 0), new(0, 1000, 0), new(2000, 1000, 0) }));
+    Assert(ConduitRouteRules.IsCompatible(withFittings, startIsEnd: false, withFittings, endIsEnd: true,
+        new(0, 1, 0), new(-1, 0, 0), new RoutePoint[] { new(0, 0, 0), new(0, 1000, 0), new(2000, 1000, 0) }));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

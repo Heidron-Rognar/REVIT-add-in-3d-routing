@@ -124,12 +124,32 @@ public static class SuggestionRouting
 
         // 2) Multi-segment staircase and planar 45° families across lead sets.
         var leadPairs = new List<(double Start, double End)> { (lead0, lead1) };
+        void AddLeadPair(double s, double e)
+        {
+            if (leadPairs.All(p => Math.Abs(p.Start - s) > Tol || Math.Abs(p.End - e) > Tol))
+                leadPairs.Add((s, e));
+        }
         // Chamfer45 backs off by at most one `minimumSegmentMm` per cut corner, so adding one
         // `minimumSegmentMm` preserves the requested lead without doubling a large duct lead to 4×.
         if (bends == SuggestionBends.Only45)
-            leadPairs.Add((lead0 + minimumSegmentMm, lead1 + minimumSegmentMm));
+            AddLeadPair(lead0 + minimumSegmentMm, lead1 + minimumSegmentMm);
         if (localStart.AllowTurnAtTerminal && lead0 > minimumSegmentMm + Tol)
-            leadPairs.Add((minimumSegmentMm, lead1));
+            AddLeadPair(minimumSegmentMm, lead1);
+        // Open ends (`AllowTurnAtTerminal`) can also seat the first or last 45°/90° elbow right on
+        // the connector itself (`lead = 0`). Essential for "Conduit without Fittings" (which has
+        // sweep elbows but no couplings/unions) and saves a fitting on 3D offsets.
+        if (localEnd.AllowTurnAtTerminal)
+        {
+            AddLeadPair(lead0, 0);
+            if (bends == SuggestionBends.Only45) AddLeadPair(lead0 + minimumSegmentMm, 0);
+            if (localStart.AllowTurnAtTerminal && lead0 > minimumSegmentMm + Tol) AddLeadPair(minimumSegmentMm, 0);
+        }
+        if (localStart.AllowTurnAtTerminal)
+        {
+            AddLeadPair(0, lead1);
+            if (bends == SuggestionBends.Only45) AddLeadPair(0, lead1 + minimumSegmentMm);
+            if (localEnd.AllowTurnAtTerminal) AddLeadPair(0, 0);
+        }
 
         var detourWidths = new List<double>();
         if (detourMm > 0)
@@ -271,8 +291,8 @@ public static class SuggestionRouting
             }
             if (ViewportGeometry.Dot(d1, inwardEnd) < 1 - 1e-6)
             {
-                var backEnd = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, minimumSegmentMm * 0.25));
-                var backFar = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, 100000));
+                var backEnd = ViewportGeometry.Subtract(end.Point, ViewportGeometry.Scale(u1, minimumSegmentMm * 0.25));
+                var backFar = ViewportGeometry.Subtract(end.Point, ViewportGeometry.Scale(u1, 100000));
                 if (RouteClearanceField.SegmentDistance(start.Point, cornerFromStart, backEnd, backFar) < minimumSegmentMm * 0.5 - Tol)
                     continue;
             }
@@ -432,6 +452,26 @@ public static class SuggestionRouting
 
             if (remainder.Count >= 1) yield return remainder;
         }
+
+        // True 3D double-diagonal 45° family (`diag(a, b)` -> `axis(a)` -> `diag(a, c)`): when
+        // primary axis `a` has enough travel to carry both lateral offsets `b` and `c` at 45°,
+        // every bend stays strictly 45° without needing a 90° corner or chamfer.
+        for (var a = 0; a < 3; a++)
+        {
+            var b = (a + 1) % 3;
+            var c = (a + 2) % 3;
+            var absA = Math.Abs(components[a]);
+            var absB = Math.Abs(components[b]);
+            var absC = Math.Abs(components[c]);
+            if (absB <= Tol || absC <= Tol || absA < absB + absC - Tol) continue;
+            var d1 = new double[3]; d1[a] = Math.CopySign(absB, components[a]); d1[b] = components[b];
+            var d2 = new double[3]; d2[a] = Math.CopySign(absC, components[a]); d2[c] = components[c];
+            var mid = absA - absB - absC;
+            var seq = new List<RoutePoint>(3) { new(d1[0], d1[1], d1[2]) };
+            if (mid > Tol) seq.Add(AxisVector(a, Math.CopySign(mid, components[a])));
+            seq.Add(new RoutePoint(d2[0], d2[1], d2[2]));
+            yield return seq;
+        }
     }
 
     private static RoutePoint AxisVector(int index, double value) => index switch
@@ -506,6 +546,25 @@ public static class SuggestionRouting
         var minFirst = hasBend && startDot >= 1 - 1e-6 ? requiredStartMm : minimumSegmentMm;
         var minLast = hasBend && endDot >= 1 - 1e-6 ? requiredEndMm : minimumSegmentMm;
         if (firstLength < minFirst - Tol || lastLength < minLast - Tol) return false;
+
+        // When turning right at an open end, protect the existing run stub behind that open end
+        // (`-startOutward` / `-endOutward`) from being crossed by later/earlier segments.
+        if (start.AllowTurnAtTerminal && directions.Count > 1)
+        {
+            var stub0 = ViewportGeometry.Subtract(start.Point, ViewportGeometry.Scale(startOutward, minimumSegmentMm * 0.25));
+            var stub1 = ViewportGeometry.Subtract(start.Point, ViewportGeometry.Scale(startOutward, 2 * minimumSegmentMm));
+            for (var i = 1; i < directions.Count; i++)
+                if (RouteClearanceField.SegmentDistance(points[i], points[i + 1], stub0, stub1) < minimumSegmentMm * 0.45 - Tol)
+                    return false;
+        }
+        if (end.AllowTurnAtTerminal && directions.Count > 1)
+        {
+            var stub0 = ViewportGeometry.Subtract(end.Point, ViewportGeometry.Scale(endOutward, minimumSegmentMm * 0.25));
+            var stub1 = ViewportGeometry.Subtract(end.Point, ViewportGeometry.Scale(endOutward, 2 * minimumSegmentMm));
+            for (var i = 0; i < directions.Count - 1; i++)
+                if (RouteClearanceField.SegmentDistance(points[i], points[i + 1], stub0, stub1) < minimumSegmentMm * 0.45 - Tol)
+                    return false;
+        }
 
         // Only two fittings exist: 90° and 45°. Anything sharper than 45° (the 135° "V" bend, a
         // 30° kink or a 180° hairpin) cannot be built and is never offered.
