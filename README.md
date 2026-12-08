@@ -92,6 +92,14 @@ Close Revit, press **Win+R**, and run:
 
 Review the source/commit, type **Y**, wait for **Update installed successfully**, then reopen Revit. New installations follow **main**. An older installed updater may still show the development branch: installing the current main ZIP once replaces that launcher/feed configuration.
 
+**Want to keep Revit open while it updates?** Revit loads an add-in once per session and cannot reload it, and the installed DLL is locked while Revit runs — so the new build can only take effect in a new session. Add `-Stage` instead:
+
+```text
+%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd -Stage
+```
+
+That downloads, builds and tests the update **with Revit still running** and installs nothing. Keep working; when you close Revit, run the same command without `-Stage` and it installs the staged build in seconds (no download, no build). Details: [updating.md](docs/updating.md).
+
 See [the Revit guide](revit/README.md) for usage, troubleshooting and uninstall steps, and [updater details](docs/updating.md) for backups and update behavior. There is no precompiled DLL/installer download; the scripts build locally against your installed Revit 2026 API.
 
 ## What is implemented
