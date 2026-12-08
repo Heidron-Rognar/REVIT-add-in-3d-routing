@@ -269,8 +269,12 @@ internal sealed class FamilyConnectorSource : IRouteSource
         var expected = options.IsPipe ? (document.GetElement(options.SystemTypeId) as PipingSystemType)?.SystemClassification.ToString()
             : (document.GetElement(options.SystemTypeId) as MechanicalSystemType)?.SystemClassification.ToString();
         var actual = options.IsPipe ? port.PipeSystemType.ToString() : port.DuctSystemType.ToString();
-        if (expected is null || (actual != expected && actual is not ("Global" or "Fitting")))
-            throw new ArgumentException($"Family connector classification {actual} does not match route classification {expected ?? "unavailable"}. No system settings are rewritten.");
+        // An equipment port with no classification of its own adopts the route's one, so it is
+        // accepted; a concrete different one is a genuine conflict and is refused.
+        if (!FamilySystemMatch.Accepts(expected, actual))
+            throw new ArgumentException(FormattableString.Invariant(
+                $"Family connector classification {actual} does not match route classification {expected ?? "unavailable"}. ") +
+                FamilySystemMatch.Explain(expected, actual) + " No system settings are rewritten.");
     }
 
     private static BomTrimState ReadState(FamilyInstance family)

@@ -165,6 +165,8 @@ To update an existing installation, close Revit and rerun `scripts\Install-Revit
 
 A source with no valid piping system type/reference level is rejected. Exact reversal back into the source is rejected before model changes. Unsupported angles, fittings, clearance or source edit restrictions abort the entire transaction.
 
+**An unclassified equipment port accepts the run you draw to it.** Family connectors are usually left at `UndefinedSystemType` and adopt the classification of the run connected to them, so SmoothRoute no longer refuses that case; only a concretely different classification (a Supply port asked to take a Return run) is refused, and the result is re-checked after the connection.
+
 **A straight first segment lengthens the run itself — pipe, duct or conduit.** When a route starts at a picked open end and its first segment continues along the run's axis, SmoothRoute does not create a segment plus a union/coupling: it moves that element's open end to the route's first point (same element, same type/system/size/elevation/slope, endpoint order preserved so flow direction cannot flip) and continues the route from there with ordinary elbows. Nothing is fitted at the source at all. Only a first segment that turns creates an elbow, which is why a pipe type with no union content still works. Rectangular ducts additionally verify that their width axis did not roll.
 
 After the extension it verifies the element's type/system/diameter, the untouched far end, that end's physical neighbours (set-compared with the pick-time snapshot), the axis, the requested length, and that the new end stayed free; any mismatch rolls the whole route back, and one Undo restores both the length and the route.
