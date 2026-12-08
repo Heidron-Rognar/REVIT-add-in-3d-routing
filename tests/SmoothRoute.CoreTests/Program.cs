@@ -86,6 +86,16 @@ Check("an unclassified equipment port accepts the route's system classification"
     Assert(!FamilySystemMatch.Accepts("Return.Hydronic", "Supply.Hydronic"));
     Assert(!FamilySystemMatch.Accepts("", "UndefinedSystemType"));
     Assert(FamilySystemMatch.IsUnassigned("undefined.system.type") && !FamilySystemMatch.IsUnassigned("Return.Hydronic"));
+    // Which system types may a port accept? This is what the system-type chooser offers, and what
+    // the remembered default is checked against, so a coil cannot be routed into a supply system.
+    Assert(FamilySystemMatch.PortAcceptsType("UndefinedSystemType", "Return.Hydronic"));
+    Assert(FamilySystemMatch.PortAcceptsType("UndefinedSystemType", "SupplyAir"));
+    Assert(FamilySystemMatch.PortAcceptsType("Global", "SupplyAir"));
+    Assert(FamilySystemMatch.PortAcceptsType("Fitting", "Return.Hydronic"));
+    Assert(FamilySystemMatch.PortAcceptsType("Return.Hydronic", "HydronicReturn"));
+    Assert(FamilySystemMatch.PortAcceptsType("Return.Hydronic", "Return.Hydronic"));
+    Assert(!FamilySystemMatch.PortAcceptsType("Return.Hydronic", "HydronicSupply"));
+    Assert(!FamilySystemMatch.PortAcceptsType("SupplyAir", "ReturnAir"));
     Assert(!FamilySystemMatch.Accepts("Return.Hydronic", "Supply.Hydronic"));
     Assert(!FamilySystemMatch.Accepts("SupplyAir", "ReturnAir"));
     Assert(!FamilySystemMatch.Accepts(null, "UndefinedSystemType"));

@@ -75,7 +75,8 @@ internal sealed class FamilyConnectorSource : IRouteSource
         ElevationMm = (Origin.Z - level.ProjectElevation) * 304.8;
         _minimumMm = Math.Max(3, document.Application.ShortCurveTolerance * 304.8 * 1.01);
         _before = ReadState(family);
-        Label = $"START ← FAMILY {pick.FamilyName} · ID {OwnerId.Value} · connector {_portId} · direct connection";
+        var systemName = options.IsConduit ? "" : " · system \"" + (document.GetElement(options.SystemTypeId)?.Name ?? options.SystemTypeId.Value.ToString()) + "\"";
+        Label = $"START ← FAMILY {pick.FamilyName} · ID {OwnerId.Value} · connector {_portId}{systemName} · direct connection";
     }
 
     public static FamilyConnectorSource Create(Document document, FamilyConnectorPick pick, RouteOptions options) =>
