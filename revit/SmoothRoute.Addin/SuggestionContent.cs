@@ -1,16 +1,33 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 
 namespace SmoothRoute;
 
 // Pre-flight for suggestion routing: does the picked type have the elbow and junction content a
-// proposal will need? Reads the type's own routing preferences for pipe, duct and conduit.
+// proposal will need? Pipes and ducts store rules in `RoutingPreferenceManager`; conduits store
+// their default Bend, Union and Tee families on `ConduitType` (`RBS_CURVETYPE_DEFAULT_*`).
 internal static class SuggestionContent
 {
     public static string Describe(Document document, ElementId typeId, string category, SuggestionBends bends)
     {
+        if (ReadConduitCapabilities(document, typeId) is { } conduit)
+        {
+            if (!conduit.HasBend)
+                return "no Bend (elbow) family set on this conduit type · set Bend in Type Properties before creating turns";
+            var mode = bends == SuggestionBends.Only45 ? "45° only · " : string.Empty;
+            if (!conduit.IsWithFitting)
+                return mode + "Conduit without Fittings · routes land on open ends with sweep bends (no couplings or tees)";
+            if (!conduit.HasUnion)
+                return mode + "no Union/Coupling set on this conduit type · routes land on open ends with sweep bends";
+            return bends == SuggestionBends.Only45
+                ? "45° only · every bend is strictly 45° (90° elbows excluded)"
+                : string.Empty;
+        }
+
         var elbows = FittingContentReader.Read(document, typeId, RoutingPreferenceRuleGroupType.Elbows);
+        if (!elbows.Known) return string.Empty;
         if (!elbows.HasRules)
             return $"no elbow rule on this {category} type · Create will fail on any bend until one is added";
         if (bends == SuggestionBends.Only90) return string.Empty;
@@ -25,6 +42,53 @@ internal static class SuggestionContent
         return has45
             ? string.Empty
             : "elbow content does not name a 45° family · if a 45° bend fails, set Bends to 90° only";
+    }
+
+    public static ConduitTypeCapabilities? ReadConduitCapabilities(Document document, ElementId typeId)
+    {
+        try
+        {
+            if (document.GetElement(typeId) is not ConduitType conduitType) return null;
+            var isWithFitting = true;
+            try { isWithFitting = conduitType.IsWithFitting; } catch (Exception) { }
+            var hasBend = HasFittingParameter(document, conduitType,
+                              BuiltInParameter.RBS_CURVETYPE_DEFAULT_BEND_PARAM,
+                              BuiltInParameter.RBS_CURVETYPE_DEFAULT_ELBOW_PARAM) ||
+                          FittingContentReader.Read(document, typeId, RoutingPreferenceRuleGroupType.Elbows).HasRules;
+            var hasUnion = isWithFitting && (
+                          HasFittingParameter(document, conduitType, BuiltInParameter.RBS_CURVETYPE_DEFAULT_UNION_PARAM) ||
+                          FittingContentReader.Read(document, typeId, RoutingPreferenceRuleGroupType.Unions).HasRules);
+            var hasTee = isWithFitting && (
+                          HasFittingParameter(document, conduitType, BuiltInParameter.RBS_CURVETYPE_DEFAULT_TEE_PARAM) ||
+                          FittingContentReader.Read(document, typeId, RoutingPreferenceRuleGroupType.Junctions).HasRules);
+            return new ConduitTypeCapabilities(IsConduit: true, IsWithFitting: isWithFitting, HasBend: hasBend, HasUnion: hasUnion, HasTee: hasTee);
+        }
+        catch (Exception)
+        {
+            return new ConduitTypeCapabilities(IsConduit: true, IsWithFitting: true, HasBend: true, HasUnion: true, HasTee: true);
+        }
+    }
+
+    public static string DescribeConduitTeeIssue(ConduitTypeCapabilities cap) =>
+        !cap.IsWithFitting
+            ? "'Conduit without Fittings' has no Tee fitting; switch the conduit type to 'Conduit with Fittings' (with a Tee family assigned) or connect at an open end."
+            : "This 'Conduit with Fittings' type has no Tee family assigned in Type Properties; assign a Tee family or connect at an open end.";
+
+    private static bool HasFittingParameter(Document document, ElementType type, params BuiltInParameter[] parameters)
+    {
+        foreach (var bip in parameters)
+        {
+            try
+            {
+                var param = type.get_Parameter(bip);
+                if (param is null || param.StorageType != StorageType.ElementId) continue;
+                var id = param.AsElementId();
+                if (id is not null && id != ElementId.InvalidElementId && document.GetElement(id) is FamilySymbol)
+                    return true;
+            }
+            catch (Exception) { }
+        }
+        return false;
     }
 
     // A middle start on a pipe whose type prefers a Tap needs a junction/takeoff rule. Nothing

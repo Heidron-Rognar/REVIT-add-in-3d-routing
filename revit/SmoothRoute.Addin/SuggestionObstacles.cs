@@ -20,7 +20,8 @@ internal static class SuggestionObstacles
     private static readonly BuiltInCategory[] BodyCategories =
     {
         BuiltInCategory.OST_PipeFitting, BuiltInCategory.OST_DuctFitting,
-        BuiltInCategory.OST_ConduitFitting, BuiltInCategory.OST_MechanicalEquipment
+        BuiltInCategory.OST_ConduitFitting, BuiltInCategory.OST_CableTrayFitting,
+        BuiltInCategory.OST_MechanicalEquipment, BuiltInCategory.OST_ElectricalEquipment
     };
 
     public static RouteClearanceField Collect(Document document, IEnumerable<ElementId> skip,
@@ -33,11 +34,10 @@ internal static class SuggestionObstacles
         var high = new RoutePoint(points.Max(p => p.X) + PadMm, points.Max(p => p.Y) + PadMm, points.Max(p => p.Z) + PadMm);
         var outline = new Outline(Feet(low), Feet(high));
 
-        // Runs: only the three native classes, because the clearance test needs a Line
-        // centreline. Insulation is read from the host, so it makes the run fatter.
+        // Runs: straight native pipe, duct, conduit and cable tray centrelines, plus insulation.
         var runs = new FilteredElementCollector(document)
             .WherePasses(new BoundingBoxIntersectsFilter(outline))
-            .WherePasses(new ElementMulticlassFilter(new[] { typeof(Pipe), typeof(Duct), typeof(Conduit) }));
+            .WherePasses(new ElementMulticlassFilter(new[] { typeof(Pipe), typeof(Duct), typeof(Conduit), typeof(CableTray) }));
         var obstacles = new List<RouteObstacle>();
         foreach (var element in runs)
         {

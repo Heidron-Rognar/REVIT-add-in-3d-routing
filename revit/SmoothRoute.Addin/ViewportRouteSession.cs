@@ -226,6 +226,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     }
     public string GetName() => "SmoothRoute 3D viewport route preview and commit";
 
+    private (IReadOnlyList<RouteTerminal> Starts, IReadOnlyList<RouteTerminal> Ends) ActiveSuggestionTerminals()
+    {
+        var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
+        var ends = _suggestionEndIsEnd
+            ? _suggestionEndEnds
+            : (_suggestionTargetRun?.MiddleTerminalsWithAligned(starts) ?? _suggestionEndMiddles);
+        return (starts, ends);
+    }
+
     private bool CanConnectSuggestion(SuggestionOption option)
     {
         if (_source is not { } source || _suggestionTargetId is not { } targetId ||
@@ -237,6 +246,14 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             if (!DuctRouteFrame.IsCompatible(
                     _suggestionStartRun?.ResolveDuctFrame(option.Route.Points[0], _suggestionStartIsEnd),
                     _suggestionTargetRun?.ResolveDuctFrame(option.Route.Points[^1], _suggestionTargetIsEnd),
+                    option.Route.Points))
+                return false;
+            var (starts, ends) = ActiveSuggestionTerminals();
+            if (option.StartIndex < starts.Count && option.EndIndex < ends.Count &&
+                !ConduitRouteRules.IsCompatible(
+                    _suggestionStartRun?.ConduitCapabilities, _suggestionStartIsEnd,
+                    _suggestionTargetRun?.ConduitCapabilities, _suggestionTargetIsEnd,
+                    starts[option.StartIndex].Outward, ends[option.EndIndex].Outward,
                     option.Route.Points))
                 return false;
             source.ValidateDirection(Feet(option.Route.Points[1]));
@@ -254,6 +271,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private void AdoptSuggestion(int index)
     {
         if (_suggestions.Count == 0 || _suggestionTargetId is not { } targetId) return;
+        var (starts, ends) = ActiveSuggestionTerminals();
         var start = Math.Clamp(index, 1, _suggestions.Count);
         var lastError = "";
         for (var attempt = 0; attempt < _suggestions.Count; attempt++)
@@ -267,6 +285,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         _suggestionTargetRun?.ResolveDuctFrame(option.Route.Points[^1], _suggestionTargetIsEnd),
                         option.Route.Points))
                     throw new ArgumentException("Rectangular duct cross-section orientation or bend plane is incompatible.");
+                if (option.StartIndex < starts.Count && option.EndIndex < ends.Count &&
+                    !ConduitRouteRules.IsCompatible(
+                        _suggestionStartRun?.ConduitCapabilities, _suggestionStartIsEnd,
+                        _suggestionTargetRun?.ConduitCapabilities, _suggestionTargetIsEnd,
+                        starts[option.StartIndex].Outward, ends[option.EndIndex].Outward,
+                        option.Route.Points))
+                    throw new ArgumentException("Conduit fitting support (Bend/Coupling/Tee) is incompatible with this route.");
                 _source?.ValidateDirection(Feet(option.Route.Points[1]));
                 var destination = RouteDestination.Capture(_application.ActiveUIDocument, _options,
                     Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
@@ -305,20 +330,29 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     // whenever the active settings cannot be satisfied.
     private void ReplanSuggestions(int? fittings, SuggestionBends bends, bool force = false)
     {
-        var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
-        var ends = _suggestionEndIsEnd
-            ? _suggestionEndEnds
-            : (_suggestionTargetRun?.MiddleTerminalsWithAligned(starts) ?? _suggestionEndMiddles);
+        var (starts, ends) = ActiveSuggestionTerminals();
         if (starts.Count == 0 || ends.Count == 0) return;
         if (!force && fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
             return;   // same request, same draft
-        // A bend needs room for itself plus the fitting the route leaves from (the new union,
-        // elbow or tee at the source, the tee/elbow at the target). Two minimum legs is what
-        // keeps Create from trying to seat an elbow on a 200 mm stub next to a fresh fitting.
-        var startLead = 2 * _suggestionMinimumMm;
+        var startLead = SuggestionFitRoom.LeadMm(_suggestionMinimumMm, _options.IsConduit, _suggestionStartIsEnd);
+        var endLead = SuggestionFitRoom.LeadMm(_suggestionMinimumMm, _options.IsConduit, _suggestionEndIsEnd);
         var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, _suggestionMinimumMm,
             maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends,
-            startLeadMm: startLead, endLeadMm: 2 * _suggestionMinimumMm, accept: CanConnectSuggestion);
+            startLeadMm: startLead, endLeadMm: endLead, accept: CanConnectSuggestion);
+        if (plan.Options.Count == 0 && _options.IsConduit)
+        {
+            var tightLeg = SuggestionFitRoom.TightConduitLegMm(_options.DiameterMm);
+            if (tightLeg < _suggestionMinimumMm - 1e-6)
+            {
+                var tightStart = SuggestionFitRoom.LeadMm(tightLeg, isConduit: true, _suggestionStartIsEnd);
+                var tightEnd = SuggestionFitRoom.LeadMm(tightLeg, isConduit: true, _suggestionEndIsEnd);
+                var tightPlan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, tightLeg,
+                    maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends,
+                    startLeadMm: tightStart, endLeadMm: tightEnd, accept: CanConnectSuggestion);
+                if (tightPlan.Options.Count > 0 || tightPlan.ReachableElbows.Count > plan.ReachableElbows.Count)
+                    plan = tightPlan;
+            }
+        }
         _suggestionFittings = fittings;
         _suggestionBends = bends;
         var startMiddleNote = _suggestionStartIsEnd || _suggestionStartRun is null ? "" : string.Join(" · ", new[]

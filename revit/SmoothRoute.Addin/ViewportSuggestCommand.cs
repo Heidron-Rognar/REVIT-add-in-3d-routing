@@ -37,6 +37,8 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             // a tap needs its branch-size dialog, and switching later from inside the viewport
             // event must not have to construct a source (or open a dialog) again.
             var endSource = start.CanEnd ? TrySource(uiDocument, first, branch: false) : null;
+            if (endSource is null && start.CanEnd && start.ConduitCapabilities is { IsConduit: true })
+                endSource = TryConduitFreeEndSource(uiDocument.Document, start);
             var middleSource = start.CanMiddle ? TrySource(uiDocument, first, branch: true) : null;
             if (startIsEnd && endSource is null) startIsEnd = false;      // fall back to what exists
             if (!startIsEnd && middleSource is null) startIsEnd = true;
@@ -76,6 +78,13 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                             target.ResolveDuctFrame(option.Route.Points[^1], targetIsEnd),
                             option.Route.Points))
                         return false;
+                    if (option.StartIndex < starts.Count && option.EndIndex < ends.Count &&
+                        !ConduitRouteRules.IsCompatible(
+                            start.ConduitCapabilities, startIsEnd,
+                            target.ConduitCapabilities, targetIsEnd,
+                            starts[option.StartIndex].Outward, ends[option.EndIndex].Outward,
+                            option.Route.Points))
+                        return false;
                     source.ValidateDirection(Feet(option.Route.Points[1]));
                     _ = RouteDestination.Capture(uiDocument, routeOptions, Feet(option.Route.Points[^2]),
                         target.RunId, Feet(option.Route.Points[^1]), target.Takeoff, source.SourceId, endpoint: targetIsEnd);
@@ -83,27 +92,39 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                 }
                 catch { return false; }
             }
-            // A bend needs straight either side of it, so the legs scale with the size: a Ø300
-            // run cannot seat an elbow in 100 mm, which is what made Create fail on a tight leg.
+            // A bend needs straight either side of it, so the legs scale with the size (and for
+            // conduits, with the sweep bend radius so back-to-back 90° sweeps never overlap).
             var minimumLeg = SuggestionFitRoom.MinimumLegMm(!source.IsPipe && !source.IsConduit,
-                source.DiameterMm, source.WidthMm, source.HeightMm);
-            // The first bend has to clear the fitting that joins the route to its source (a union
-            // or elbow at an end, a tee at a branch), and the last one has to clear the fitting
-            // that joins the target. One minimum leg is the room a bend needs by itself, so both
-            // leads get two — a bend 200 mm from a fresh tee has nothing left to be built in.
-            var startLead = 2 * minimumLeg;
+                source.DiameterMm, source.WidthMm, source.HeightMm, isConduit: source.IsConduit);
+            var startLead = SuggestionFitRoom.LeadMm(minimumLeg, source.IsConduit, startIsEnd);
+            var endLead = SuggestionFitRoom.LeadMm(minimumLeg, source.IsConduit, targetIsEnd);
             var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
-                maxResults: 8, clearance: clearance, startLeadMm: startLead, endLeadMm: 2 * minimumLeg, accept: CanConnect);
+                maxResults: 8, clearance: clearance, startLeadMm: startLead, endLeadMm: endLead, accept: CanConnect);
+            if (plan.Options.Count == 0 && source.IsConduit)
+            {
+                var tightLeg = SuggestionFitRoom.TightConduitLegMm(source.DiameterMm);
+                var tightStart = SuggestionFitRoom.LeadMm(tightLeg, isConduit: true, startIsEnd);
+                var tightEnd = SuggestionFitRoom.LeadMm(tightLeg, isConduit: true, targetIsEnd);
+                var tightPlan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, tightLeg,
+                    maxResults: 8, clearance: clearance, startLeadMm: tightStart, endLeadMm: tightEnd, accept: CanConnect);
+                if (tightPlan.Options.Count > 0)
+                {
+                    minimumLeg = tightLeg;
+                    plan = tightPlan;
+                }
+            }
             if (plan.Options.Count == 0)
             {
                 var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
-                    maxResults: 8, startLeadMm: startLead, endLeadMm: 2 * minimumLeg, accept: CanConnect);
+                    maxResults: 8, startLeadMm: startLead, endLeadMm: endLead, accept: CanConnect);
                 var isRectDuct = !source.IsPipe && !source.IsConduit && (start.HasRectangularDuct || target.HasRectangularDuct);
                 throw new ArgumentException(unfiltered.Options.Count > 0
-                    ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
+                    ? $"Every candidate route hits one of the {clearance.Count} nearby runs, cable trays, fittings or equipment bodies. Choose another end or side, or route it manually."
                     : isRectDuct
                         ? "No twist-free rectangular duct route: these two ducts cannot be joined with 45° or 90° elbows without rolling the width×height cross-section or skewing a bend plane. Match cross-section orientation, try End ↔ Middle, or route manually."
-                        : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
+                        : source.IsConduit
+                            ? "No buildable conduit route: verify both conduits have the same trade size (diameter), a Bend family in Type Properties, and enough sweep-radius room between open ends."
+                            : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
             }
             var startMiddleNote = startIsEnd ? "" : string.Join(" · ", new[]
             {
@@ -136,6 +157,19 @@ public sealed class ViewportSuggestCommand : IExternalCommand
         try { return MepSourcePicker.PickFrom(uiDocument, reference, branch, allow45: true); }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return null; }
         catch (System.OperationCanceledException) { return null; }
+        catch (Exception) { return null; }
+    }
+
+    // When a user clicks anywhere on a conduit whose closer end is already connected to a box or
+    // elbow, `ConduitConnection.Pick` rejects the occupied end; fall back to its free open end.
+    private static IRouteSource? TryConduitFreeEndSource(Document document, SuggestedRun start)
+    {
+        try
+        {
+            return start.EndTerminals.Count > 0
+                ? ConduitConnection.Capture(document, start.RunId, Feet(start.EndTerminals[0].Point), branch: false)
+                : null;
+        }
         catch (Exception) { return null; }
     }
 
