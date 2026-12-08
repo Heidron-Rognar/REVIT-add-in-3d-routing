@@ -7,7 +7,7 @@ namespace SmoothRoute;
 // Conduit has neither an HVAC/piping system type nor a BreakCurve API. A tee therefore
 // clones/trims the main and transfers only the original far-end physical connections,
 // exclusively inside RouteBuilder's transaction. Unsupported fitting content rolls back.
-internal sealed class ConduitConnection : IRouteSource
+internal sealed class ConduitConnection : IRouteSource, IExtendableRun
 {
     private sealed record Peer(ElementId Owner, int Port);
     private sealed record EndState(XYZ Point, XYZ Outward, IReadOnlyList<Peer> Peers);
@@ -36,7 +36,7 @@ internal sealed class ConduitConnection : IRouteSource
     public string Label => $"{(IsBranch ? "CONDUIT TEE" : "OPEN CONDUIT END")} · conduit {SourceId} · Ø{DiameterMm:0.##} mm";
     public string CommitDescription => IsBranch
         ? "Attempt a same-size 90° conduit tee using loaded conduit fitting content. Split and both outer connections are restored if Revit rejects it. No junction-box substitution."
-        : "Join the open conduit end with a matching coupling or elbow. Type, level and diameter are inherited; conduits have no pipe/duct system type.";
+        : "A first segment that continues straight on lengthens this conduit itself (no coupling); a turn joins the open end with a matching elbow. Type, level and diameter are inherited; conduits have no system type.";
 
     private ConduitConnection(Conduit conduit, XYZ origin, bool branch, bool terminal)
     {
@@ -127,6 +127,47 @@ internal sealed class ConduitConnection : IRouteSource
                 if (peer.Domain != end.Domain || peer.Shape != ConnectorProfileType.Round || Math.Abs(peer.Radius * 2 * 304.8 - _portDiameterMm) > 0.001)
                     throw new InvalidOperationException("The conduit fitting is not a matching-size physical connection.");
         }
+    }
+
+    // A first segment that continues along the conduit is a lengthening, not a connection.
+    public bool ContinuesStraight(XYZ nextPoint) =>
+        !IsBranch && RouteGeometry.ClassifyStartConnection(V(_outward!), V(nextPoint - Origin)) == StartFittingKind.Union;
+
+    // Lengthen this conduit to `newEnd` along its own axis: no coupling, elbow, extra segment or
+    // new connection. The opposite end, its neighbours and the size are verified.
+    public void ExtendTo(Document document, XYZ newEnd, double minimumMm)
+    {
+        if (IsBranch) throw new InvalidOperationException("A mid-run conduit tee is a junction, not a run to lengthen.");
+        Validate(document);
+        var conduit = Resolve(document, SourceId);
+        var line = (Line)((LocationCurve)conduit.Location).Curve;
+        var farEnd = Near(line.GetEndPoint(0), Origin) ? line.GetEndPoint(1) : line.GetEndPoint(0);
+        RunExtension.Validate(Mm(farEnd), Mm(Origin), Mm(newEnd), minimumMm);
+        var p0 = line.GetEndPoint(0);
+        var p1 = line.GetEndPoint(1);
+        var openIsP0 = Near(p0, Origin);
+        if (openIsP0 == Near(p1, Origin))
+            throw new InvalidOperationException("The picked conduit end moved. Cancel and select it again.");
+        ((LocationCurve)conduit.Location).Curve = Line.CreateBound(openIsP0 ? newEnd : p0, openIsP0 ? p1 : newEnd);
+        document.Regenerate();
+        VerifyExtended(document, newEnd);
+    }
+
+    private void VerifyExtended(Document document, XYZ newEnd)
+    {
+        var conduit = Resolve(document, SourceId);
+        CheckProperties(conduit, true);
+        var line = (Line)((LocationCurve)conduit.Location).Curve;
+        if (Math.Abs(line.Direction.DotProduct(_axis)) < 1 - 1e-8)
+            throw new InvalidOperationException("The conduit axis changed, so this is no longer the same run. The lengthening was rolled back.");
+        var ends = Ends(conduit);
+        CheckOuter(ends, true);   // the end at Origin is the one that moved; the far end must be untouched
+        var moved = ends.SingleOrDefault(c => Near(c.Origin, newEnd))
+            ?? throw new InvalidOperationException("The conduit did not end where the route asked. The lengthening was rolled back.");
+        if (moved.IsConnected)
+            throw new InvalidOperationException("The new conduit end landed on another connector and was joined. The lengthening was rolled back.");
+        if (Math.Abs(moved.Radius * 2 * 304.8 - _portDiameterMm) > 0.001)
+            throw new InvalidOperationException("The lengthened conduit's diameter changed. The lengthening was rolled back.");
     }
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)

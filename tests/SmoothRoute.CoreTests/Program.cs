@@ -65,7 +65,9 @@ Check("rejects nonfinite coordinates and invalid tolerance", () =>
     Reject(() => RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(double.NaN, 0, 0) }, 3));
     Reject(() => RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0) }, 0));
 });
-Check("straight extension uses a union in either model direction", () =>
+// "Union" in the classifier means "continues the run", which RouteBuilder now turns into a
+// lengthening of the run itself rather than a fitting — for pipes, ducts and conduits alike.
+Check("a straight continuation is classified as a run extension, in either model direction", () =>
 {
     Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(3000, 0, 0)) == StartFittingKind.Union);
     Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(-1, 0, 0), new RoutePoint(-3000, 0, 0)) == StartFittingKind.Union);
@@ -955,27 +957,27 @@ Check("a straight first leg lengthens the run instead of adding a fitting", () =
     var staysPut = new RoutePoint(1000, 2000, 3000);
     var openEnd = new RoutePoint(4000, 2000, 3000);          // 3000 mm along +X
     var target = new RoutePoint(5500, 2000, 3000);           // the route's own first point
-    var longer = PipeExtension.Validate(staysPut, openEnd, target);
+    var longer = RunExtension.Validate(staysPut, openEnd, target);
     Assert(Math.Abs(longer.OldLengthMm - 3000) < 1e-9 && Math.Abs(longer.NewLengthMm - 4500) < 1e-9);
-    Assert(PipeExtension.SameAxis(staysPut, openEnd, staysPut, target));
+    Assert(RunExtension.SameAxis(staysPut, openEnd, staysPut, target));
     // A sloped run lengthens along its own slope instead of being squared off.
     var slopedFix = new RoutePoint(0, 0, 0);
     var slopedOpen = new RoutePoint(300, 400, 0);            // 500 mm, 3-4-5
-    var sloped = PipeExtension.Validate(slopedFix, slopedOpen, new RoutePoint(600, 800, 0));
+    var sloped = RunExtension.Validate(slopedFix, slopedOpen, new RoutePoint(600, 800, 0));
     Assert(Math.Abs(sloped.NewLengthMm - 1000) < 1e-9);
-    Assert(PipeExtension.SameAxis(slopedFix, slopedOpen, slopedFix, new RoutePoint(600, 800, 0)));
+    Assert(RunExtension.SameAxis(slopedFix, slopedOpen, slopedFix, new RoutePoint(600, 800, 0)));
     // Refusals: a turn is an elbow and not a lengthening, no length change, and too short to exist.
     void Refuse(Action action) { try { action(); Assert(false); } catch (ArgumentException) { } }
-    Refuse(() => PipeExtension.Validate(staysPut, openEnd, new RoutePoint(4000, 2000, 3300)));
-    Refuse(() => PipeExtension.Validate(staysPut, openEnd, new RoutePoint(3000, 2000, 3000)));
-    Refuse(() => PipeExtension.Validate(staysPut, openEnd, openEnd));
-    Refuse(() => PipeExtension.Validate(staysPut, openEnd, new RoutePoint(1050, 2000, 3000), minimumLengthMm: 100));
-    Refuse(() => PipeExtension.Validate(staysPut, staysPut, target));
+    Refuse(() => RunExtension.Validate(staysPut, openEnd, new RoutePoint(4000, 2000, 3300)));
+    Refuse(() => RunExtension.Validate(staysPut, openEnd, new RoutePoint(3000, 2000, 3000)));
+    Refuse(() => RunExtension.Validate(staysPut, openEnd, openEnd));
+    Refuse(() => RunExtension.Validate(staysPut, openEnd, new RoutePoint(1050, 2000, 3000), minimumLengthMm: 100));
+    Refuse(() => RunExtension.Validate(staysPut, staysPut, target));
     // A short run may still be lengthened as long as the result clears the minimum.
-    Assert(Math.Abs(PipeExtension.Validate(new RoutePoint(0, 0, 0), new RoutePoint(30, 0, 0),
+    Assert(Math.Abs(RunExtension.Validate(new RoutePoint(0, 0, 0), new RoutePoint(30, 0, 0),
         new RoutePoint(260, 0, 0), minimumLengthMm: 100).NewLengthMm - 260) < 1e-9);
     // A rotated result is not the same run.
-    Assert(!PipeExtension.SameAxis(staysPut, openEnd, staysPut, new RoutePoint(4000, 2000, 3300)));
+    Assert(!RunExtension.SameAxis(staysPut, openEnd, staysPut, new RoutePoint(4000, 2000, 3300)));
 });
 
 Check("adopting a suggested route is atomic and keeps the draft anchor", () =>

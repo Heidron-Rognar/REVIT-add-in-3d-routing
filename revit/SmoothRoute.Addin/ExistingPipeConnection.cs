@@ -9,7 +9,7 @@ namespace SmoothRoute;
 internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId, XYZ Origin,
     XYZ OutwardDirection, ElementId TypeId, ElementId SystemTypeId, ElementId LevelId,
     double DiameterMm, double ElevationMm, int OtherEndId, XYZ OtherEndOrigin,
-    IReadOnlyList<ElementId> OtherEndNeighborIds, FittingGroupContent Unions, FittingGroupContent Elbows) : IRouteSource
+    IReadOnlyList<ElementId> OtherEndNeighborIds, FittingGroupContent Unions, FittingGroupContent Elbows) : IRouteSource, IExtendableRun
 {
     public ElementId SourceId => PipeId;
     public bool IsConduit => false;
@@ -93,6 +93,9 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
         return connector;
     }
 
+    // A first segment that continues along the pipe is a lengthening, not a connection.
+    public bool ContinuesStraight(XYZ nextPoint) => FittingFor(nextPoint) == StartFittingKind.Union;
+
     public StartFittingKind FittingFor(XYZ nextPoint) => RouteGeometry.ClassifyStartConnection(
         new RoutePoint(OutwardDirection.X, OutwardDirection.Y, OutwardDirection.Z),
         new RoutePoint(nextPoint.X - Origin.X, nextPoint.Y - Origin.Y, nextPoint.Z - Origin.Z));
@@ -106,7 +109,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
         var pipe = ResolvePipe(document);
         var line = (Line)((LocationCurve)pipe.Location).Curve;
         var staysPut = line.GetEndPoint(0).DistanceTo(OtherEndOrigin) <= 1e-6 ? line.GetEndPoint(0) : line.GetEndPoint(1);
-        PipeExtension.Validate(Mm(staysPut), Mm(Origin), Mm(newEnd), minimumMm);
+        RunExtension.Validate(Mm(staysPut), Mm(Origin), Mm(newEnd), minimumMm);
         // Keep the curve's own endpoint order: some pipe content derives flow direction from it,
         // and reversing the ends would flip the element for no reason.
         var p0 = line.GetEndPoint(0);
@@ -134,7 +137,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
             throw new InvalidOperationException("The opposite end of the pipe moved. The lengthening was rolled back.");
         if (moved.DistanceTo(newEnd) > 1e-6)
             throw new InvalidOperationException("The pipe did not end where the route asked. The lengthening was rolled back.");
-        if (!PipeExtension.SameAxis(Mm(OtherEndOrigin), Mm(Origin), Mm(staysPut), Mm(moved)))
+        if (!RunExtension.SameAxis(Mm(OtherEndOrigin), Mm(Origin), Mm(staysPut), Mm(moved)))
             throw new InvalidOperationException("The pipe axis changed, so this is no longer the same run. The lengthening was rolled back.");
         var far = pipe.ConnectorManager.Lookup(OtherEndId)
             ?? throw new InvalidOperationException("The opposite end connector was lost. The lengthening was rolled back.");

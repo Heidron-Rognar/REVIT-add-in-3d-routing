@@ -69,11 +69,11 @@ internal static class RouteBuilder
         transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions()
             .SetFailuresPreprocessor(failures).SetClearAfterRollback(true).SetForcedModalHandling(true));
 
-        // A first leg that continues straight out of an open pipe end is not a connection: the pipe
-        // itself is lengthened to that point and the route continues from its new end, so no union
-        // (or coupling) is inserted. Anything else is a turn and still gets an elbow.
-        var extendSource = source is ExistingPipeConnection pipeEnd &&
-            pipeEnd.FittingFor(normalized[1]) == StartFittingKind.Union &&
+        // A first leg that continues straight out of an open pipe, duct or conduit end is not a
+        // connection: that element itself is lengthened to the point and the route continues from
+        // its new end, so no union, coupling or elbow is inserted there. Anything else is a turn.
+        var extendable = source as IExtendableRun;
+        var extendSource = extendable is not null && extendable.ContinuesStraight(normalized[1]) &&
             (destination is null || normalized.Count >= 3);
         var segments = new List<MEPCurve>();
         for (var i = extendSource ? 1 : 0; i < normalized.Count - 1; i++)
@@ -93,7 +93,7 @@ internal static class RouteBuilder
         // Connect the source first; subsequent bends must leave this connection intact. A straight
         // first leg lengthens the existing pipe instead of adding a segment and a union fitting.
         ElementId? sourceFittingId = null;
-        if (extendSource && source is ExistingPipeConnection extendable)
+        if (extendSource && extendable is not null)
         {
             extendable.ExtendTo(document, normalized[1], minimumMm);
             document.Regenerate();
@@ -105,12 +105,12 @@ internal static class RouteBuilder
         // The chain the bends run along: the lengthened pipe takes the place of the first segment,
         // so junction i+1 stays the same point in both cases.
         var chain = new List<MEPCurve>(segments.Count + 1);
-        if (extendSource && source is ExistingPipeConnection lengthened)
+        if (extendSource && extendable is not null)
         {
             // Never continue with a chain that silently lost its first element: the bends would be
             // created at the wrong junctions.
-            chain.Add(document.GetElement(lengthened.PipeId) as MEPCurve
-                ?? throw new InvalidOperationException("The lengthened pipe is no longer available. The route was rolled back."));
+            chain.Add(document.GetElement(extendable.SourceId) as MEPCurve
+                ?? throw new InvalidOperationException("The lengthened run is no longer available. The route was rolled back."));
         }
         chain.AddRange(segments);
         for (var i = 0; i < chain.Count - 1; i++)
@@ -184,8 +184,8 @@ internal static class RouteBuilder
         }
 
         if (showSuccessDialog) TaskDialog.Show("SmoothRoute", extendSource
-            ? $"Lengthened pipe {(source as ExistingPipeConnection)?.PipeId} and created {segments.Count} new segment(s) and {Math.Max(0, chain.Count - 1)} elbow(s)." +
-              (segments.Count == 0 ? " No fitting and no extra segment: the run itself is simply longer." : " The pipe was lengthened instead of being joined with a union.") +
+            ? $"Lengthened {source?.Label} to {chain.Count == 0 ? "its new end" : "the first route point"} and created {segments.Count} new segment(s) and {Math.Max(0, chain.Count - 1)} elbow(s)." +
+              (segments.Count == 0 ? " No fitting and no extra segment: the run itself is simply longer." : " The run was lengthened instead of being joined with a union or coupling.") +
               (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
               "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production."
             : $"Created {segments.Count} segment(s) and {chain.Count - 1} route elbow(s)." +
