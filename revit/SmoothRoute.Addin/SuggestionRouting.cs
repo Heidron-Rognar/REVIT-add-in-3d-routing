@@ -134,7 +134,8 @@ public static class SuggestionRouting
         var detourWidths = new List<double>();
         if (detourMm > 0)
         {
-            foreach (var step in new[] { Math.Max(detourMm, minimumSegmentMm), 2 * minimumSegmentMm, 3 * minimumSegmentMm })
+            var baseDetour = Math.Max(detourMm, minimumSegmentMm);
+            foreach (var step in new[] { baseDetour, 2 * baseDetour, 3 * baseDetour })
                 if (detourWidths.All(existing => Math.Abs(existing - step) > Tol))
                     detourWidths.Add(step);
         }
