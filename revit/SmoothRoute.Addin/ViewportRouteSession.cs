@@ -223,12 +223,14 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     private bool CanConnectSuggestion(SuggestionOption option)
     {
-        if (_source is not { } source || _suggestionTargetId is not { } targetId) return false;
+        if (_source is not { } source || _suggestionTargetId is not { } targetId ||
+            _application.ActiveUIDocument is not { } uiDocument)
+            return false;
         try
         {
             if (RouteGeometry.Distance(option.Route.Points[0], Mm(source.Origin)) > 1e-3) return false;
             source.ValidateDirection(Feet(option.Route.Points[1]));
-            _ = RouteDestination.Capture(_application.ActiveUIDocument, _options,
+            _ = RouteDestination.Capture(uiDocument, _options,
                 Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
                 source.SourceId, endpoint: _suggestionTargetIsEnd);
             return true;
