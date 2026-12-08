@@ -1595,6 +1595,13 @@ Check("family connector ledger permits only the explicit new port link and no ge
     // A moved, resized or retyped opening is still refused, and the message names both sides.
     Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Ports = new[] { other, port with { Profile = port.Profile.Replace(":0.8:", ":0.5:") } } }, empty, out var portReason));
     Assert(portReason.Contains("connector port changed"));
+    // A geometry difference must name the tokens, not just the category.
+    var detailed = expected with { Detail = new[] { "solid:1:2", "curve:a" } };
+    Assert(!BomTrimStateCheck.Unchanged(detailed, detailed with { Geometry = "other geometry", Detail = new[] { "solid:1:2", "curve:b" } }, empty, out var geometryReason));
+    Assert(geometryReason.Contains("Gone: curve:a") && geometryReason.Contains("New: curve:b"));
+    // Without retained detail the message stays generic instead of inventing a cause.
+    Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Geometry = "other geometry" }, empty, out var blindReason));
+    Assert(!blindReason.Contains("Gone:"));
 });
 Check("pipe tap seating keeps the new branch collinear and its far endpoint usable", () =>
 {
