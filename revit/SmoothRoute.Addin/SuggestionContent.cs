@@ -20,8 +20,8 @@ internal static class SuggestionContent
         var has45 = names.Contains("45", StringComparison.Ordinal);
         if (bends == SuggestionBends.Only45)
             return has45
-                ? "45° only · every corner is cut with two 45° elbows and a short diagonal"
-                : "45° only · every corner is cut with two 45° elbows, but this type's elbow content does not name a 45° family, so Create may refuse";
+                ? "45° only · every bend is strictly 45° (90° elbows excluded)"
+                : "45° only · every bend is strictly 45°, but this type's elbow content does not name a 45° family, so Create may refuse";
         return has45
             ? string.Empty
             : "elbow content does not name a 45° family · if a 45° bend fails, set Bends to 90° only";

@@ -6,14 +6,14 @@ Each proposal is scored on the things you actually care about:
 
 | Criterion | How it is expressed |
 | --- | --- |
-| **Number of elbows** | counted after merging collinear segments; every bend is one fitting |
-| **Elbow type** | `90° elbows only` vs `45° risers allowed` — the 45° variant changes elevation diagonally instead of up-then-across |
-| **Where it connects** | you choose it per side: **END** (the free connector) or **MIDDLE** (branch off the run). So end → end, end → middle, middle → end and middle → middle are all available. Each terminal carries a direction, and a middle connection carries four (both sides, up, down) so the engine can try each |
+| **Number of elbows** | counted across start, interior and end turns after merging collinear segments; every bend is one fitting |
+| **Elbow type** | `90° elbows only` vs `45° + 90°` vs `45° elbows only` — 45° routes use planar 45° diagonals (`XY`, `XZ`, `YZ`), 45° pipe wye branches, open-end 45° turns and chamfered 90° corners |
+| **Where it connects** | you choose it per side: **END** (the free connector) or **MIDDLE** (branch off the run). So end → end, end → middle, middle → end and middle → middle are all available. Each terminal carries a direction; a middle connection carries the four 90° sides (plus eight 45° wye directions on a pipe main when tee/wye branching is supported) so the engine can try each |
 | **Quickest** | total centreline length; ranking can be *fewest elbows first* or *shortest first* |
 | **Clash avoidance** | every candidate is tested against the pipe/duct/conduit centre-lines around the two picks — **with their insulation thickness added** — and against the bodies of **fittings and mechanical equipment**. A route closer than *(new radius + their radius + 50 mm)*, or one that passes through a fitting/equipment box, is thrown away before ranking. If nothing survives, you are told that instead of being shown the hit |
 | **Room for the fitting** | every leg is at least **two run sizes long** (floor 100 mm) — a Ø300 run gets 600 mm legs — because a socket elbow takes roughly its own diameter out of each side. The sideways leg of a detour scales the same way |
-| **Bends allowed** | panel control: `45° and 90°`, `45° only` or `90° only`. `45° only` never emits a 90° elbow: a right-angle turn is **cut** with two 45° elbows and a short diagonal, so the geometry really changes (two fittings where one 90° would do). `90° only` never emits a 45° |
-| **Fitting count you want** | the panel's **Fittings the auto route must use** list filters the proposals to routes using exactly that many elbows (0 = straight run). If nothing needs that many, the closest counts are shown and the status line says so instead of silently ignoring you |
+| **Bends allowed** | panel control: `45° and 90°`, `45° only` or `90° only` — **strictly enforced**. `45° only` never emits a 90° elbow anywhere (start, interior or end): it searches direct 1-elbow 45° intersections, planar `XY`/`XZ`/`YZ` 45° offsets, 45° pipe wyes and chamfered corners (two 45° elbows + short diagonal). `90° only` strictly excludes all 45° elbows and 45° wyes |
+| **Fitting count you want** | the panel's **Fittings the auto route must use** list strictly filters proposals to routes using **exactly** that many elbows (0 = straight run). Elbow counts that cannot be built under the active connection and bend settings are **greyed out (`(unavailable)`)** in the dropdown until changing the connection or bend rule makes them possible; if an active count becomes impossible after a setting change, the draft is cleared instead of falling back to another count |
 
 ## How to use it
 
@@ -23,8 +23,8 @@ Each proposal is scored on the things you actually care about:
 4. If both runs offer more than one option, a dialog asks **how to connect**: `END → END`, `END → MIDDLE`, `MIDDLE → END`, `MIDDLE → MIDDLE`. Only the combinations the two picks support are listed; when there is only one, the dialog is skipped. Every route is clash-checked against the nearby runs before it is offered.
 5. The draft opens pre-filled with the best proposal. The HUD shows `Suggestion 1/N · …`; **◀ Previous suggestion** and **Next suggestion ▶** cycle both ways, and a proposal that cannot be adopted is skipped with its reason.
 6. Optional controls, all of which re-plan from the same two picks:
-   - **Fittings the auto route must use** — exactly that many elbows (0 = straight); the closest counts come back when the number is impossible.
-   - **Bends the auto route may use** — `45° and 90°`, `45° only` or `90° only`.
+   - **Fittings the auto route must use** — strictly filters to routes using that exact number of elbows (0 = straight); impossible counts are greyed out until changing the connection or bend rule makes them possible.
+   - **Bends the auto route may use** — `45° and 90°`, `45° only` or `90° only` (strictly enforced across all turns).
    - **First run / Second run: connect at** — `End` or `Middle`, whichever the pick supports. Both first-run connections are built **up front, when Suggest route starts** (so a tap's branch-size dialog appears there, and cancelling it just hides the Middle option). Changing the second run only re-plans; changing the first run swaps to the connection that was already built — nothing is created or prompted at switch time.
    All of these keep the clash field. If a choice leaves nothing buildable, the panel says so in red **and clears the previous proposal**, so a route that contradicts the settings can never be created by accident.
 7. Inspect the preview and **Create real pipes** (Enter). Backspace removes the finish, Cancel discards everything.
@@ -67,7 +67,7 @@ in the HUD:
 2. **3D Routing ▾ → Suggest route**, pick both ends, choose `END → END`.
 3. Read the HUD: it must say `Suggestion 1/N · fittings any, 45° + 90°` and must *not* carry a content warning.
 4. **Next suggestion** a couple of times, then set **Bends** to `90° only` — the HUD setting must change and the list must shrink or stay.
-5. Set **Fittings** to `2` — the HUD must print `fittings 2`; if nothing needs exactly two elbows it says `closest counts shown`.
+5. Open **Fittings** — impossible counts are greyed out (`(unavailable)`); pick an enabled count such as `2` and the HUD prints `fittings 2` with only 2-elbow routes shown.
 6. **Create real pipes** on one route. A rollback here means content or size, and the message now names the angle and both leg lengths.
 7. Repeat for the other category. Conduits are the most likely to have 90°-only content.
 

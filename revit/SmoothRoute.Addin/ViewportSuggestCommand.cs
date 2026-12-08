@@ -45,13 +45,37 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             // command (the compiler's CS8602 on this file).
             var source = (startIsEnd ? endSource : middleSource)
                 ?? throw new ArgumentException("The first run cannot be connected at its end or its middle. Use 3D Routing → New route instead.");
-            var starts = startIsEnd ? start.EndTerminals : start.MiddleTerminals;
+            var startEndTerminals = endSource is null
+                ? Array.Empty<RouteTerminal>()
+                : (IReadOnlyList<RouteTerminal>)start.EndTerminals
+                    .Where(t => RouteGeometry.Distance(t.Point, SuggestionPicks.Mm(endSource.Origin)) < 1.0)
+                    .ToList();
+            var startMiddleTerminals = middleSource is MidPipeConnection { Allows45Branch: true, WyeSupport: not WyeAvailability.Unsupported }
+                ? start.MiddleWyeTerminals
+                : start.MiddleTerminals;
+            var starts = startIsEnd ? startEndTerminals : startMiddleTerminals;
             var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminals;
             var radius = source.IsPipe || source.IsConduit
                 ? source.DiameterMm / 2
                 : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
             var clearance = SuggestionObstacles.Collect(uiDocument.Document,
-                new[] { first.ElementId, second.ElementId }, starts, ends, radius);
+                new[] { first.ElementId, second.ElementId },
+                start.EndTerminals.Concat(startMiddleTerminals).ToList(),
+                target.EndTerminals.Concat(target.MiddleTerminals).ToList(), radius);
+            var routeOptions = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
+                source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
+            bool CanConnect(SuggestionOption option)
+            {
+                try
+                {
+                    if (RouteGeometry.Distance(option.Route.Points[0], SuggestionPicks.Mm(source.Origin)) > 1e-3) return false;
+                    source.ValidateDirection(Feet(option.Route.Points[1]));
+                    _ = RouteDestination.Capture(uiDocument, routeOptions, Feet(option.Route.Points[^2]),
+                        target.RunId, Feet(option.Route.Points[^1]), target.Takeoff, source.SourceId, endpoint: targetIsEnd);
+                    return true;
+                }
+                catch { return false; }
+            }
             // A bend needs straight either side of it, so the legs scale with the size: a Ø300
             // run cannot seat an elbow in 100 mm, which is what made Create fail on a tight leg.
             var minimumLeg = SuggestionFitRoom.MinimumLegMm(!source.IsPipe && !source.IsConduit,
@@ -62,11 +86,11 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             // leads get two — a bend 200 mm from a fresh tee has nothing left to be built in.
             var startLead = 2 * minimumLeg;
             var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
-                maxResults: 8, clearance: clearance, startLeadMm: startLead, endLeadMm: 2 * minimumLeg);
+                maxResults: 8, clearance: clearance, startLeadMm: startLead, endLeadMm: 2 * minimumLeg, accept: CanConnect);
             if (plan.Options.Count == 0)
             {
                 var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
-                    maxResults: 8, startLeadMm: startLead, endLeadMm: 2 * minimumLeg);
+                    maxResults: 8, startLeadMm: startLead, endLeadMm: 2 * minimumLeg, accept: CanConnect);
                 throw new ArgumentException(unfiltered.Options.Count > 0
                     ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
                     : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
@@ -74,9 +98,10 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             var tapNote = startIsEnd ? "" : SuggestionContent.DescribeTapStart(uiDocument.Document, first.ElementId);
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
-                    start.EndTerminals, start.MiddleTerminals, target.EndTerminals, target.MiddleTerminals,
+                    startEndTerminals, startMiddleTerminals, target.EndTerminals, target.MiddleTerminals,
                     endSource, middleSource, startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg,
-                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)), clearance));
+                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)),
+                    clearance, plan.ReachableElbows));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
@@ -146,4 +171,6 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             !run.Pinned && run.GroupId == ElementId.InvalidElementId;
         public bool AllowReference(Reference reference, XYZ position) => false;
     }
+
+    private static XYZ Feet(RoutePoint p) => new(p.X / 304.8, p.Y / 304.8, p.Z / 304.8);
 }

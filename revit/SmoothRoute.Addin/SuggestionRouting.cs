@@ -2,51 +2,77 @@ namespace SmoothRoute;
 
 // Revit-free "suggestion routing" engine.
 //
-// Given two connection terminals (a point plus the direction the route must leave /
-// approach along), enumerate a small, bounded family of routes, discard anything that
-// is geometrically invalid for a real fitting, then rank what is left. The Revit side
-// turns each terminal into a source/destination and every point below is committed by
-// the existing verified pipeline — this file never touches the model.
-//
-// Scope of v1: axis-aligned terminals (a straight connector's direction). Rotated or
-// sloped terminals are rejected with a clear message rather than being approximated.
+// Given two connection terminals (a point plus the direction the route leaves / approaches
+// along), enumerate a bounded family of routes, discard anything that is geometrically invalid
+// for a real 45° or 90° fitting, enforce the requested bend restriction strictly, and rank what
+// remains. The Revit side turns each terminal into a source/destination and every point below is
+// committed by the existing verified pipeline — this file never touches the model.
 public enum SuggestionStyle { Orthogonal, Allow45 }
 
-// Which elbow families a proposal is allowed to use. Only45 is genuinely restrictive: a route
-// whose every bend is 45° is impossible where the run has to turn a right angle, so that mode
-// can honestly return nothing.
+// Which elbow angles a proposal is allowed to use. Both Only45 and Only90 are strictly enforced
+// across every bend in the route (including any elbow turn directly at an open-end connector).
 public enum SuggestionBends { Both, Only45, Only90 }
 public enum SuggestionRanking { FewestElbows, Shortest }
 
-// Point plus the unit direction pointing away from the element, along its connector.
-// The route leaves Start.Point along Start.Outward and arrives at End.Point travelling
-// against End.Outward (a new pipe in front of a connector faces back into it).
-public readonly record struct RouteTerminal(RoutePoint Point, RoutePoint Outward);
+// Point plus the unit direction pointing away from the element, along its connector or branch.
+// `AllowTurnAtTerminal` is true on open run ends that have enough length for Revit to place a
+// 45° or 90° elbow directly at the connector instead of requiring a straight lead first.
+// `Is45Branch` marks a 45° pipe wye/lateral middle branch so 90°-only mode strictly excludes it.
+public readonly record struct RouteTerminal(RoutePoint Point, RoutePoint Outward,
+    bool AllowTurnAtTerminal = false, bool Is45Branch = false);
 
 public sealed record RouteSuggestion(IReadOnlyList<RoutePoint> Points, int Elbows, int Diagonals, double LengthMm,
     bool Detour = false, int FortyFives = 0, int Nineties = 0)
 {
-    public string Summary => (Diagonals == 0
-        ? $"{Elbows} × 90° elbow, {LengthMm:0} mm"
-        : $"{Elbows} elbow(s), {Diagonals} at 45°, {LengthMm:0} mm") + (Detour ? " · detour" : "");
+    public string Summary => (Elbows == 0
+        ? $"0 elbows · straight, {LengthMm:0} mm"
+        : FortyFives == Elbows
+            ? $"{Elbows} × 45° elbow, {LengthMm:0} mm"
+            : Nineties == Elbows
+                ? $"{Elbows} × 90° elbow, {LengthMm:0} mm"
+                : $"{Elbows} elbows ({FortyFives} × 45° + {Nineties} × 90°), {LengthMm:0} mm")
+        + (Detour ? " · detour" : "");
 }
 
 public static class SuggestionRouting
 {
     private const double Tol = 1e-6;
-    // cos(45°): the only bend other than 90° that a real pipe/duct elbow can make.
+    // cos(45°): the only bend other than 90° that a real pipe/duct/conduit elbow can make.
     private const double DiagonalDot = 0.70710678118654752;
 
-    // `style` chooses which elbow families are generated (90° only, or 45° risers too);
-    // `ranking` chooses the sort key. `minimumSegmentMm` is the shortest leg a candidate
-    // may contain (fitting room). `startLeadMm`/`endLeadMm` are how much straight the route must
-    // leave before its first bend and keep after its last one: a bend that sits right next to the
-    // new tee/tap of the source has no room to be built, so the caller asks for more there.
+    // `style` chooses which elbow families are generated (90° only, or 45° offsets/risers too);
+    // `ranking` chooses the sort key. `minimumSegmentMm` is the shortest leg a candidate may
+    // contain (fitting room). `startLeadMm`/`endLeadMm` are how much straight the route must
+    // leave before its first bend and keep after its last one when leaving/entering straight.
     // Zero means "one minimum leg".
     public static IReadOnlyList<RouteSuggestion> Suggest(RouteTerminal start, RouteTerminal end, SuggestionStyle style,
         SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 3,
         double detourMm = 300, RouteClearanceField? clearance = null, SuggestionBends bends = SuggestionBends.Both,
         double startLeadMm = 0, double endLeadMm = 0)
+    {
+        if (maxResults is < 1 or > 9) throw new ArgumentException("Ask for between 1 and 9 suggestions.");
+        return SuggestCore(start, end, style, ranking, minimumSegmentMm, detourMm, clearance, bends, startLeadMm, endLeadMm)
+            .Take(maxResults)
+            .ToList();
+    }
+
+    // Deeper per-elbow-count pool used by `SuggestionSet.Plan` so no reachable elbow count (0..12)
+    // is truncated away before the UI marks which counts are possible vs greyed out.
+    internal static IReadOnlyList<RouteSuggestion> SuggestPool(RouteTerminal start, RouteTerminal end, SuggestionStyle style,
+        SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100,
+        double detourMm = 300, RouteClearanceField? clearance = null, SuggestionBends bends = SuggestionBends.Both,
+        double startLeadMm = 0, double endLeadMm = 0, int perCountLimit = 8)
+    {
+        var all = SuggestCore(start, end, style, ranking, minimumSegmentMm, detourMm, clearance, bends, startLeadMm, endLeadMm);
+        var kept = all
+            .GroupBy(candidate => candidate.Elbows)
+            .SelectMany(group => group.Take(Math.Max(1, perCountLimit)));
+        return Order(kept, ranking).ToList();
+    }
+
+    private static IReadOnlyList<RouteSuggestion> SuggestCore(RouteTerminal start, RouteTerminal end, SuggestionStyle style,
+        SuggestionRanking ranking, double minimumSegmentMm, double detourMm, RouteClearanceField? clearance,
+        SuggestionBends bends, double startLeadMm, double endLeadMm)
     {
         if (!double.IsFinite(minimumSegmentMm) || minimumSegmentMm <= 0)
             throw new ArgumentException("Suggestion routing needs a positive minimum segment length.");
@@ -54,94 +80,227 @@ public static class SuggestionRouting
             throw new ArgumentException("The detour offset must be zero or positive.");
         if (!double.IsFinite(startLeadMm) || startLeadMm < 0 || !double.IsFinite(endLeadMm) || endLeadMm < 0)
             throw new ArgumentException("The lead lengths must be zero or positive.");
-        if (maxResults is < 1 or > 9) throw new ArgumentException("Ask for between 1 and 9 suggestions.");
         if (!Finite(start.Point) || !Finite(end.Point))
             throw new ArgumentException("Suggestion routing needs finite connection points.");
-        var u0 = Axis(start.Outward, "start");
-        var u1 = Axis(end.Outward, "end");
+        if (bends == SuggestionBends.Only90 && (start.Is45Branch || end.Is45Branch))
+            throw new ArgumentException("A 45° wye branch cannot be used while Bends is 90° only.");
+        if (bends == SuggestionBends.Only90 && style == SuggestionStyle.Allow45)
+            style = SuggestionStyle.Orthogonal;
+
+        var u0 = TerminalDirection(start.Outward, "start", style, bends);
+        var u1 = TerminalDirection(end.Outward, "end", style, bends);
         var separation = RouteGeometry.Distance(start.Point, end.Point);
         if (separation <= minimumSegmentMm)
             throw new ArgumentException($"The two connection points are only {separation:0} mm apart and this size needs {minimumSegmentMm:0} mm either side of a bend. Route this pair manually.");
 
         var lead0 = startLeadMm > 0 ? startLeadMm : minimumSegmentMm;
         var lead1 = endLeadMm > 0 ? endLeadMm : minimumSegmentMm;
-        // 45°-only corners are cut with two 45° elbows, which needs the bend further from the
-        // connection than a single 90° elbow does. Try the ordinary leads and the doubled set.
-        (double Start, double End)[] leads = bends == SuggestionBends.Only45
-            ? new[] { (Start: lead0, End: lead1), (Start: 2 * lead0, End: 2 * lead1) }
-            : new[] { (Start: lead0, End: lead1) };
-        var found = new List<RouteSuggestion>();
-        foreach (var (leadStart, leadEnd) in leads)
+        // When an open-end source lengthens straight along its own axis, no fitting is placed at
+        // `start.Point` itself, so one `minimumSegmentMm` is already clean straight pipe before
+        // the first elbow when a wider lead would overshoot a tight offset.
+        var requiredStart = start.AllowTurnAtTerminal ? minimumSegmentMm : lead0;
+        var requiredEnd = lead1;
+
+        var found = new List<(RouteSuggestion Suggestion, int TerminalTurns)>();
+        void Accept(IReadOnlyList<RoutePoint> raw, bool detour)
+        {
+            if (Simplify(raw) is not { } simplified) return;
+            foreach (var candidate in Candidates(simplified, start, end, u0, u1, style, bends,
+                         minimumSegmentMm, requiredStart, requiredEnd))
+            {
+                if (clearance is not null && !clearance.IsClear(candidate)) continue;
+                var measured = Measure(candidate, u0, u1, detour);
+                if (!MatchesBends(measured, bends, start, end)) continue;
+                found.Add((measured, CountTerminalTurns(candidate, u0, u1)));
+            }
+        }
+
+        // 1) Exact 0-, 1- and 2-elbow direct/intersection solutions (collinear, 1-elbow 45° or 90°
+        //    ray intersections, and open-end elbow turns).
+        foreach (var direct in DirectCandidates(start, end, u0, u1, style, bends, minimumSegmentMm))
+            Accept(direct, detour: false);
+
+        // 2) Multi-segment staircase and planar 45° families across lead sets.
+        var leadPairs = new List<(double Start, double End)> { (lead0, lead1) };
+        if (bends == SuggestionBends.Only45)
+            leadPairs.Add((2 * lead0, 2 * lead1));
+        if (start.AllowTurnAtTerminal && lead0 > minimumSegmentMm + Tol)
+            leadPairs.Add((minimumSegmentMm, lead1));
+
+        var detourWidths = new List<double>();
+        if (detourMm > 0)
+        {
+            var baseDetour = Math.Max(detourMm, minimumSegmentMm);
+            detourWidths.Add(baseDetour);
+            // Cutting two back-to-back 90° corners on a sideways detour needs straight left in the
+            // middle leg; 3 × minimumSegmentMm leaves a full minimum leg after two cuts.
+            if (bends == SuggestionBends.Only45 && 3 * minimumSegmentMm > baseDetour + Tol)
+                detourWidths.Add(3 * minimumSegmentMm);
+        }
+
+        foreach (var (leadStart, leadEnd) in leadPairs)
         {
             var s0 = ViewportGeometry.Add(start.Point, ViewportGeometry.Scale(u0, leadStart));
             var e0 = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, leadEnd));
             var delta = ViewportGeometry.Subtract(e0, s0);
-            // Cutting a corner moves the bend back towards the connection, so only the doubled
-            // lead set can afford it and still honour the lead the caller asked for.
-            var canCut = leadStart > lead0 + 1e-9 || leadEnd > lead1 + 1e-9;
             void Consider(IReadOnlyList<RoutePoint> moves, bool detour)
             {
                 var points = new List<RoutePoint>(moves.Count + 3) { start.Point, s0 };
                 var cursor = s0;
                 foreach (var move in moves) { cursor = ViewportGeometry.Add(cursor, move); points.Add(cursor); }
                 points.Add(end.Point);
-                if (Simplify(points) is not { } simplified) return;
-                foreach (var candidate in Candidates(simplified, u0, u1, minimumSegmentMm, bends, canCut))
-                {
-                    if (clearance is not null && !clearance.IsClear(candidate)) continue;   // hits an existing run
-                    var measured = Measure(candidate, detour);
-                    if (bends == SuggestionBends.Only45 && measured.Nineties > 0) continue;
-                    if (bends == SuggestionBends.Only90 && measured.FortyFives > 0) continue;
-                    found.Add(measured);
-                }
+                Accept(points, detour);
             }
             foreach (var moves in MoveFamilies(delta, style))
             {
                 foreach (var order in Permutations(moves)) Consider(order, detour: false);
-                // A perpendicular out-and-back leg inserted around the same moves lets the route
-                // turn around when the two connectors face the same way (or the target is behind
-                // the source). It also gives the "exactly N fittings" request something to aim at.
-                if (detourMm <= 0) continue;
-                // The sideways loop is a leg like any other, so it must be long enough for a fitting
-                // on this size too — a 300 mm step is no use on a Ø300 run.
-                var detour = Math.Max(detourMm, minimumSegmentMm);
-                foreach (var axis in PerpendicularAxes(u0))
-                    foreach (var order in Permutations(moves))
-                    {
-                        var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, detour) };
-                        loop.AddRange(order);
-                        loop.Add(ViewportGeometry.Scale(axis, -detour));
-                        Consider(loop, detour: true);
-                    }
+                foreach (var detour in detourWidths)
+                    foreach (var axis in PerpendicularAxes(u0))
+                        foreach (var order in Permutations(moves))
+                        {
+                            var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, detour) };
+                            loop.AddRange(order);
+                            loop.Add(ViewportGeometry.Scale(axis, -detour));
+                            Consider(loop, detour: true);
+                        }
             }
         }
-        var ranked = found
-            .GroupBy(candidate => Key(candidate.Points))
-            .Select(group => group.OrderBy(candidate => candidate.LengthMm).First());
-        var ordered = ranking == SuggestionRanking.Shortest
-            ? ranked.OrderBy(candidate => candidate.LengthMm).ThenBy(candidate => candidate.Elbows)
-            : ranked.OrderBy(candidate => candidate.Elbows).ThenBy(candidate => candidate.LengthMm);
-        return ordered.Take(maxResults).ToList();
+
+        var deduplicated = found
+            .GroupBy(entry => Key(entry.Suggestion.Points))
+            .Select(group => group
+                .OrderBy(entry => entry.TerminalTurns)
+                .ThenBy(entry => entry.Suggestion.LengthMm)
+                .First());
+        return OrderWithTieBreak(deduplicated, ranking).ToList();
+    }
+
+    private static IEnumerable<RouteSuggestion> Order(IEnumerable<RouteSuggestion> items, SuggestionRanking ranking) =>
+        ranking == SuggestionRanking.Shortest
+            ? items.OrderBy(candidate => Math.Round(candidate.LengthMm, 3)).ThenBy(candidate => candidate.Elbows)
+            : items.OrderBy(candidate => candidate.Elbows).ThenBy(candidate => Math.Round(candidate.LengthMm, 3));
+
+    private static IEnumerable<RouteSuggestion> OrderWithTieBreak(
+        IEnumerable<(RouteSuggestion Suggestion, int TerminalTurns)> items, SuggestionRanking ranking) =>
+        (ranking == SuggestionRanking.Shortest
+            ? items.OrderBy(entry => Math.Round(entry.Suggestion.LengthMm, 3))
+                   .ThenBy(entry => entry.Suggestion.Elbows)
+                   .ThenBy(entry => entry.TerminalTurns)
+            : items.OrderBy(entry => entry.Suggestion.Elbows)
+                   .ThenBy(entry => Math.Round(entry.Suggestion.LengthMm, 1))
+                   .ThenBy(entry => entry.TerminalTurns)
+                   .ThenBy(entry => entry.Suggestion.LengthMm))
+        .Select(entry => entry.Suggestion);
+
+    // Exact 1-segment `[start, end]` and 2-segment `[start, corner, end]` routes. Solves
+    // `t0 * d0 + t1 * d1 = end.Point - start.Point` in 3D so any coplanar 1-elbow 45° or 90°
+    // intersection is found with exact geometry instead of fixed-lead approximation.
+    private static IEnumerable<IReadOnlyList<RoutePoint>> DirectCandidates(RouteTerminal start, RouteTerminal end,
+        RoutePoint u0, RoutePoint u1, SuggestionStyle style, SuggestionBends bends, double minimumSegmentMm)
+    {
+        yield return new[] { start.Point, end.Point };
+
+        var inwardEnd = ViewportGeometry.Scale(u1, -1);
+        var pairs = new List<(RoutePoint D0, RoutePoint D1)> { (u0, inwardEnd) };
+        if (end.AllowTurnAtTerminal)
+            foreach (var d1 in TurnDirections(inwardEnd, style, bends))
+                pairs.Add((u0, d1));
+        if (start.AllowTurnAtTerminal)
+            foreach (var d0 in TurnDirections(u0, style, bends))
+                pairs.Add((d0, inwardEnd));
+
+        var delta = ViewportGeometry.Subtract(end.Point, start.Point);
+        foreach (var (d0, d1) in pairs)
+        {
+            var c = ViewportGeometry.Dot(d0, d1);
+            if (Math.Abs(c) >= 1 - 1e-6) continue;
+            var det = 1 - c * c;
+            if (det <= 1e-9) continue;
+            var dot0 = ViewportGeometry.Dot(delta, d0);
+            var dot1 = ViewportGeometry.Dot(delta, d1);
+            var t0 = (dot0 - c * dot1) / det;
+            var t1 = (dot1 - c * dot0) / det;
+            if (t0 < minimumSegmentMm * 0.5 - Tol || t1 < minimumSegmentMm * 0.5 - Tol) continue;
+            var cornerFromStart = ViewportGeometry.Add(start.Point, ViewportGeometry.Scale(d0, t0));
+            var cornerFromEnd = ViewportGeometry.Subtract(end.Point, ViewportGeometry.Scale(d1, t1));
+            if (RouteGeometry.Distance(cornerFromStart, cornerFromEnd) > 1e-3) continue; // skew rays in 3D
+
+            // When turning right at a terminal, keep the opposite leg clear of the existing run
+            // behind that connector (the source/target runs themselves are skipped in `clearance`).
+            if (ViewportGeometry.Dot(d0, u0) < 1 - 1e-6)
+            {
+                var backStart = ViewportGeometry.Subtract(start.Point, ViewportGeometry.Scale(u0, minimumSegmentMm * 0.25));
+                var backFar = ViewportGeometry.Subtract(start.Point, ViewportGeometry.Scale(u0, 100000));
+                if (RouteClearanceField.SegmentDistance(cornerFromStart, end.Point, backStart, backFar) < minimumSegmentMm * 0.5 - Tol)
+                    continue;
+            }
+            if (ViewportGeometry.Dot(d1, inwardEnd) < 1 - 1e-6)
+            {
+                var backEnd = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, minimumSegmentMm * 0.25));
+                var backFar = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, 100000));
+                if (RouteClearanceField.SegmentDistance(start.Point, cornerFromStart, backEnd, backFar) < minimumSegmentMm * 0.5 - Tol)
+                    continue;
+            }
+            yield return new[] { start.Point, cornerFromStart, end.Point };
+        }
+    }
+
+    private static IEnumerable<RoutePoint> TurnDirections(RoutePoint straight, SuggestionStyle style, SuggestionBends bends)
+    {
+        foreach (var perp in PerpendicularAxes(straight))
+            foreach (var sign in new[] { 1d, -1d })
+            {
+                var p = ViewportGeometry.Scale(perp, sign);
+                if (bends != SuggestionBends.Only45 && IsStandardDirection(p, style))
+                    yield return p;
+                if (style == SuggestionStyle.Allow45 && bends != SuggestionBends.Only90)
+                {
+                    var diag = ViewportGeometry.Scale(ViewportGeometry.Add(straight, p), DiagonalDot);
+                    if (IsStandardDirection(diag, style))
+                        yield return diag;
+                }
+            }
+    }
+
+    // Strict bend-mode predicate shared by SuggestionRouting and SuggestionSet:
+    //   Only45 -> zero 90° bends anywhere (every elbow is 45°; 0-elbow straight remains valid if not a 90° wye mismatch)
+    //   Only90 -> zero 45° bends or 45° wyes anywhere (every elbow is 90°; 0-elbow straight remains valid)
+    public static bool MatchesBends(RouteSuggestion route, SuggestionBends bends, RouteTerminal start = default, RouteTerminal end = default)
+    {
+        if (route.FortyFives + route.Nineties != route.Elbows) return false;
+        return bends switch
+        {
+            SuggestionBends.Only45 => route.Nineties == 0 && route.FortyFives == route.Elbows,
+            SuggestionBends.Only90 => !start.Is45Branch && !end.Is45Branch &&
+                                      route.FortyFives == 0 && route.Nineties == route.Elbows,
+            _ => true
+        };
     }
 
     // The route itself, plus — when only 45° elbows are allowed — the same route with every
-    // right angle replaced by two 45° elbows. Both are re-validated, so a corner that cannot be
-    // cut cleanly (no straight left for the elbows) is simply not offered.
+    // right angle replaced by two 45° elbows. Both are validated against the required leads so a
+    // corner cut that eats too much of the first or last leg is rejected cleanly.
     private static IEnumerable<IReadOnlyList<RoutePoint>> Candidates(IReadOnlyList<RoutePoint> points,
-        RoutePoint u0, RoutePoint u1, double minimumSegmentMm, SuggestionBends bends, bool canCut)
+        RouteTerminal start, RouteTerminal end, RoutePoint u0, RoutePoint u1,
+        SuggestionStyle style, SuggestionBends bends,
+        double minimumSegmentMm, double requiredStartMm, double requiredEndMm)
     {
-        if (!Valid(points, u0, u1, minimumSegmentMm)) yield break;
-        if (bends != SuggestionBends.Only45 || CountNineties(points) == 0) { yield return points; yield break; }
-        if (!canCut) yield break;    // a 90° route is not a 45°-only route
+        if (Valid(points, start, end, u0, u1, style, minimumSegmentMm, requiredStartMm, requiredEndMm))
+        {
+            if (bends != SuggestionBends.Only45 || CountAllNineties(points, u0, u1) == 0)
+                yield return points;
+        }
+        if (bends != SuggestionBends.Only45) yield break;
+        if (CountNineties(points) == 0) yield break;
         if (Chamfer45(points, minimumSegmentMm) is not { } chamfered) yield break;
-        if (CountNineties(chamfered) > 0) yield break;
-        if (!Valid(chamfered, u0, u1, minimumSegmentMm)) yield break;
+        if (CountAllNineties(chamfered, u0, u1) > 0) yield break;
+        if (!Valid(chamfered, start, end, u0, u1, style, minimumSegmentMm, requiredStartMm, requiredEndMm)) yield break;
         yield return chamfered;
     }
 
     // Cut a corner with two 45° elbows: at each 90° corner, come back d along the incoming leg
     // and go d along the outgoing leg, joining the two with a short diagonal. That diagonal is
-    // the "stub" between the two 45s, and it is the only way to turn a corner using 45° elbows.
+    // the "stub" between the two 45s, and it is the only way to turn a 90° corner using 45s.
     private static IReadOnlyList<RoutePoint>? Chamfer45(IReadOnlyList<RoutePoint> points, double minimumSegmentMm)
     {
         var output = new List<RoutePoint>(points.Count * 2) { points[0] };
@@ -175,8 +334,28 @@ public static class SuggestionRouting
         return count;
     }
 
+    private static int CountAllNineties(IReadOnlyList<RoutePoint> points, RoutePoint u0, RoutePoint u1)
+    {
+        var count = CountNineties(points);
+        if (Direction(points[0], points[1]) is { } first && Math.Abs(ViewportGeometry.Dot(u0, first)) <= 1e-6)
+            count++;
+        if (Direction(points[^2], points[^1]) is { } last && Math.Abs(ViewportGeometry.Dot(last, ViewportGeometry.Scale(u1, -1))) <= 1e-6)
+            count++;
+        return count;
+    }
+
+    private static int CountTerminalTurns(IReadOnlyList<RoutePoint> points, RoutePoint u0, RoutePoint u1)
+    {
+        var turns = 0;
+        if (Direction(points[0], points[1]) is { } first && ViewportGeometry.Dot(u0, first) < 1 - 1e-6)
+            turns++;
+        if (Direction(points[^2], points[^1]) is { } last && ViewportGeometry.Dot(last, ViewportGeometry.Scale(u1, -1)) < 1 - 1e-6)
+            turns++;
+        return turns;
+    }
+
     public static string StyleLabel(SuggestionStyle style) => style == SuggestionStyle.Allow45
-        ? "45° risers allowed" : "90° elbows only";
+        ? "45° + 90° elbows" : "90° elbows only";
 
     public static string BendsLabel(SuggestionBends bends) => bends switch
     {
@@ -188,8 +367,8 @@ public static class SuggestionRouting
     public static string RankingLabel(SuggestionRanking ranking) => ranking == SuggestionRanking.Shortest
         ? "shortest first" : "fewest elbows first";
 
-    // One move list per elbow family: the plain orthogonal staircase, then one list per
-    // horizontal axis that can ride with the elevation change at exactly 45°.
+    // One move list for the plain orthogonal staircase, plus — when 45° is allowed — one list
+    // for EVERY coordinate plane (XZ, YZ and XY) whose two axes both have nonzero travel.
     private static IEnumerable<IReadOnlyList<RoutePoint>> MoveFamilies(RoutePoint delta, SuggestionStyle style)
     {
         var axes = new List<RoutePoint>(3);
@@ -197,34 +376,35 @@ public static class SuggestionRouting
         if (Math.Abs(delta.Y) > Tol) axes.Add(new RoutePoint(0, delta.Y, 0));
         if (Math.Abs(delta.Z) > Tol) axes.Add(new RoutePoint(0, 0, delta.Z));
         if (axes.Count > 0) yield return axes;
-        if (style != SuggestionStyle.Allow45 || Math.Abs(delta.Z) <= Tol) yield break;
-        foreach (var paired in new[] { new RoutePoint(delta.X, 0, 0), new RoutePoint(0, delta.Y, 0) })
+        if (style != SuggestionStyle.Allow45) yield break;
+
+        var components = new[] { delta.X, delta.Y, delta.Z };
+        // XZ, YZ, and XY planar 45° offsets.
+        foreach (var (a, b, c) in new[] { (0, 2, 1), (1, 2, 0), (0, 1, 2) })
         {
-            var horizontal = paired.X != 0 ? paired.X : paired.Y;
-            if (Math.Abs(horizontal) <= Tol) continue;
-            var rise = Math.Min(Math.Abs(horizontal), Math.Abs(delta.Z));   // shared 45° offset
-            var diagonal = new RoutePoint(
-                paired.X == 0 ? 0 : Math.CopySign(rise, paired.X),
-                paired.Y == 0 ? 0 : Math.CopySign(rise, paired.Y),
-                Math.CopySign(rise, delta.Z));
-            var remainder = new List<RoutePoint> { diagonal };
-            var leftoverHorizontal = Math.Abs(horizontal) - rise;
-            if (leftoverHorizontal > Tol)
-                remainder.Add(paired.X != 0
-                    ? new RoutePoint(Math.CopySign(leftoverHorizontal, paired.X), 0, 0)
-                    : new RoutePoint(0, Math.CopySign(leftoverHorizontal, paired.Y), 0));
-            var leftoverRise = Math.Abs(delta.Z) - rise;
-            if (leftoverRise > Tol) remainder.Add(new RoutePoint(0, 0, Math.CopySign(leftoverRise, delta.Z)));
-            foreach (var axis in axes)
-            {
-                if (axis.X != 0 && paired.X != 0) continue;   // paired horizontal axis
-                if (axis.Y != 0 && paired.Y != 0) continue;
-                if (axis.Z != 0) continue;                    // elevation is on the diagonal
-                remainder.Add(axis);
-            }
-            if (remainder.Count > 1) yield return remainder;
+            if (Math.Abs(components[a]) <= Tol || Math.Abs(components[b]) <= Tol) continue;
+            var shared = Math.Min(Math.Abs(components[a]), Math.Abs(components[b]));
+            var diag = new double[3];
+            diag[a] = Math.CopySign(shared, components[a]);
+            diag[b] = Math.CopySign(shared, components[b]);
+            var remainder = new List<RoutePoint> { new(diag[0], diag[1], diag[2]) };
+
+            var leftoverA = Math.Abs(components[a]) - shared;
+            if (leftoverA > Tol) remainder.Add(AxisVector(a, Math.CopySign(leftoverA, components[a])));
+            var leftoverB = Math.Abs(components[b]) - shared;
+            if (leftoverB > Tol) remainder.Add(AxisVector(b, Math.CopySign(leftoverB, components[b])));
+            if (Math.Abs(components[c]) > Tol) remainder.Add(AxisVector(c, components[c]));
+
+            if (remainder.Count >= 1) yield return remainder;
         }
     }
+
+    private static RoutePoint AxisVector(int index, double value) => index switch
+    {
+        0 => new RoutePoint(value, 0, 0),
+        1 => new RoutePoint(0, value, 0),
+        _ => new RoutePoint(0, 0, value)
+    };
 
     private static IEnumerable<IReadOnlyList<RoutePoint>> Permutations(IReadOnlyList<RoutePoint> moves)
     {
@@ -264,7 +444,9 @@ public static class SuggestionRouting
         return merged.Count >= 2 ? merged : null;
     }
 
-    private static bool Valid(IReadOnlyList<RoutePoint> points, RoutePoint startOutward, RoutePoint endOutward, double minimumSegmentMm)
+    private static bool Valid(IReadOnlyList<RoutePoint> points, RouteTerminal start, RouteTerminal end,
+        RoutePoint startOutward, RoutePoint endOutward, SuggestionStyle style,
+        double minimumSegmentMm, double requiredStartMm, double requiredEndMm)
     {
         var directions = new List<RoutePoint>(points.Count);
         for (var i = 1; i < points.Count; i++)
@@ -272,51 +454,105 @@ public static class SuggestionRouting
             var length = RouteGeometry.Distance(points[i - 1], points[i]);
             if (length < minimumSegmentMm * 0.5 - Tol) return false;    // too short for a fitting
             if (Direction(points[i - 1], points[i]) is not { } direction) return false;
+            if (!IsStandardDirection(direction, style)) return false;
             directions.Add(direction);
         }
         if (directions.Count == 0) return false;
-        if (ViewportGeometry.Dot(directions[0], startOutward) < 1 - 1e-9) return false;
-        if (ViewportGeometry.Dot(directions[^1], ViewportGeometry.Scale(endOutward, -1)) < 1 - 1e-9) return false;
+
+        var inwardEnd = ViewportGeometry.Scale(endOutward, -1);
+        var startDot = ViewportGeometry.Dot(directions[0], startOutward);
+        var endDot = ViewportGeometry.Dot(directions[^1], inwardEnd);
+        if (!ValidTerminalAngle(startDot, start.AllowTurnAtTerminal, style)) return false;
+        if (!ValidTerminalAngle(endDot, end.AllowTurnAtTerminal, style)) return false;
+
+        var firstLength = RouteGeometry.Distance(points[0], points[1]);
+        var lastLength = RouteGeometry.Distance(points[^2], points[^1]);
+        var hasBend = directions.Count > 1 || startDot < 1 - 1e-6 || endDot < 1 - 1e-6;
+        var minFirst = hasBend && startDot >= 1 - 1e-6 ? requiredStartMm : minimumSegmentMm;
+        var minLast = hasBend && endDot >= 1 - 1e-6 ? requiredEndMm : minimumSegmentMm;
+        if (firstLength < minFirst - Tol || lastLength < minLast - Tol) return false;
+
         // Only two fittings exist: 90° and 45°. Anything sharper than 45° (the 135° "V" bend, a
         // 30° kink or a 180° hairpin) cannot be built and is never offered.
         for (var i = 1; i < directions.Count; i++)
         {
             var dot = ViewportGeometry.Dot(directions[i - 1], directions[i]);
-            if (Math.Abs(dot) <= 1e-6) continue;                    // 90° elbow
-            if (Math.Abs(dot - DiagonalDot) <= 1e-6) continue;      // 45° elbow
+            if (Math.Abs(dot) <= 1e-6) continue;                                                // 90° elbow
+            if (style == SuggestionStyle.Allow45 && Math.Abs(dot - DiagonalDot) <= 1e-6) continue; // 45° elbow
             return false;
         }
         return true;
     }
 
-    // The two axes a route can step sideways on before it turns around.
-    private static IEnumerable<RoutePoint> PerpendicularAxes(RoutePoint outward) => outward.X != 0
-        ? new[] { new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1) }
-        : outward.Y != 0
-            ? new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1) }
-            : new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0) };
+    private static bool ValidTerminalAngle(double dot, bool allowTurn, SuggestionStyle style)
+    {
+        if (dot >= 1 - 1e-6) return true; // straight continuation (0°)
+        if (!allowTurn) return false;
+        if (Math.Abs(dot) <= 1e-6) return true; // 90° elbow right at the open end
+        return style == SuggestionStyle.Allow45 && Math.Abs(dot - DiagonalDot) <= 1e-6; // 45° elbow at the open end
+    }
 
-    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points, bool detour)
+    // Axis-aligned (1 component) or planar 45° diagonal (2 equal-magnitude components). Rejects
+    // 3-component compound-angle skew segments that twist rectangular ducts.
+    private static bool IsStandardDirection(RoutePoint unit, SuggestionStyle style)
+    {
+        var ax = Math.Abs(unit.X); var ay = Math.Abs(unit.Y); var az = Math.Abs(unit.Z);
+        var count = (ax > 1e-5 ? 1 : 0) + (ay > 1e-5 ? 1 : 0) + (az > 1e-5 ? 1 : 0);
+        if (count == 1) return true;
+        if (count != 2 || style != SuggestionStyle.Allow45) return false;
+        var pair = new[] { ax, ay, az }.Where(v => v > 1e-5).ToArray();
+        return pair.Length == 2 && Math.Abs(pair[0] - pair[1]) <= 1e-5;
+    }
+
+    // Two orthogonal unit axes perpendicular to `outward` (works for both axis-aligned and
+    // planar 45° directions).
+    private static IEnumerable<RoutePoint> PerpendicularAxes(RoutePoint outward)
+    {
+        if (Math.Abs(outward.X) > 1e-5 && Math.Abs(outward.Y) <= 1e-5 && Math.Abs(outward.Z) <= 1e-5)
+            return new[] { new RoutePoint(0, 1, 0), new RoutePoint(0, 0, 1) };
+        if (Math.Abs(outward.Y) > 1e-5 && Math.Abs(outward.X) <= 1e-5 && Math.Abs(outward.Z) <= 1e-5)
+            return new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 0, 1) };
+        if (Math.Abs(outward.Z) > 1e-5 && Math.Abs(outward.X) <= 1e-5 && Math.Abs(outward.Y) <= 1e-5)
+            return new[] { new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0) };
+        // Planar 45° direction: one in-plane 90° diagonal and one normal world axis.
+        if (Math.Abs(outward.Z) <= 1e-5)
+            return new[] { new RoutePoint(-outward.Y, outward.X, 0), new RoutePoint(0, 0, 1) };
+        if (Math.Abs(outward.Y) <= 1e-5)
+            return new[] { new RoutePoint(-outward.Z, 0, outward.X), new RoutePoint(0, 1, 0) };
+        return new[] { new RoutePoint(0, -outward.Z, outward.Y), new RoutePoint(1, 0, 0) };
+    }
+
+    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points, RoutePoint startOutward, RoutePoint endOutward, bool detour)
     {
         var length = 0d; var diagonals = 0; var fortyFives = 0; var nineties = 0;
+        var directions = new List<RoutePoint>(points.Count - 1);
         for (var i = 1; i < points.Count; i++)
         {
             length += RouteGeometry.Distance(points[i - 1], points[i]);
-            if (Direction(points[i - 1], points[i]) is { } direction &&
-                ((Math.Abs(direction.X) > 1e-9 ? 1 : 0) + (Math.Abs(direction.Y) > 1e-9 ? 1 : 0) + (Math.Abs(direction.Z) > 1e-9 ? 1 : 0)) > 1)
-                diagonals++;
+            if (Direction(points[i - 1], points[i]) is { } direction)
+            {
+                directions.Add(direction);
+                if (((Math.Abs(direction.X) > 1e-9 ? 1 : 0) +
+                     (Math.Abs(direction.Y) > 1e-9 ? 1 : 0) +
+                     (Math.Abs(direction.Z) > 1e-9 ? 1 : 0)) > 1)
+                    diagonals++;
+            }
         }
-        // Count the bends by angle, so "45° only" can be enforced exactly.
-        for (var i = 2; i < points.Count; i++)
+        void CountBend(RoutePoint before, RoutePoint after)
         {
-            var incoming = Direction(points[i - 2], points[i - 1]);
-            var outgoing = Direction(points[i - 1], points[i]);
-            if (incoming is not { } before || outgoing is not { } after) continue;
             var dot = ViewportGeometry.Dot(before, after);
+            if (dot >= 1 - 1e-6) return;
             if (Math.Abs(dot) <= 1e-6) nineties++;
-            else if (dot > 0) fortyFives++;
+            else if (Math.Abs(dot - DiagonalDot) <= 1e-6) fortyFives++;
         }
-        return new RouteSuggestion(points.ToArray(), points.Count - 2, diagonals, length, detour, fortyFives, nineties);
+        if (directions.Count > 0)
+        {
+            CountBend(startOutward, directions[0]);
+            for (var i = 1; i < directions.Count; i++) CountBend(directions[i - 1], directions[i]);
+            CountBend(directions[^1], ViewportGeometry.Scale(endOutward, -1));
+        }
+        var elbows = fortyFives + nineties;
+        return new RouteSuggestion(points.ToArray(), elbows, diagonals, length, detour, fortyFives, nineties);
     }
 
     private static RoutePoint? Direction(RoutePoint from, RoutePoint to)
@@ -325,20 +561,36 @@ public static class SuggestionRouting
         return length <= Tol ? null : ViewportGeometry.Scale(ViewportGeometry.Subtract(to, from), 1 / length);
     }
 
-    private static RoutePoint Axis(RoutePoint direction, string name)
+    private static RoutePoint TerminalDirection(RoutePoint direction, string name, SuggestionStyle style, SuggestionBends bends)
     {
         if (!Finite(direction)) throw new ArgumentException($"The {name} connection direction must be finite.");
         var length = Math.Sqrt(direction.X * direction.X + direction.Y * direction.Y + direction.Z * direction.Z);
         if (!double.IsFinite(length) || length <= Tol)
             throw new ArgumentException($"The {name} connection direction must be nonzero.");
         var unit = ViewportGeometry.Scale(direction, 1 / length);
-        var components = (Math.Abs(unit.X) > 1e-6 ? 1 : 0) + (Math.Abs(unit.Y) > 1e-6 ? 1 : 0) + (Math.Abs(unit.Z) > 1e-6 ? 1 : 0);
-        if (components != 1)
-            throw new ArgumentException($"The {name} connector is not axis-aligned. Suggestion routing currently handles straight connectors only; route this pair manually.");
-        return new RoutePoint(
-            Math.Abs(unit.X) > 1e-6 ? Math.Sign(unit.X) : 0,
-            Math.Abs(unit.Y) > 1e-6 ? Math.Sign(unit.Y) : 0,
-            Math.Abs(unit.Z) > 1e-6 ? Math.Sign(unit.Z) : 0);
+        var ax = Math.Abs(unit.X); var ay = Math.Abs(unit.Y); var az = Math.Abs(unit.Z);
+        var components = (ax > 1e-6 ? 1 : 0) + (ay > 1e-6 ? 1 : 0) + (az > 1e-6 ? 1 : 0);
+        if (components == 1)
+        {
+            return new RoutePoint(
+                ax > 1e-6 ? Math.Sign(unit.X) : 0,
+                ay > 1e-6 ? Math.Sign(unit.Y) : 0,
+                az > 1e-6 ? Math.Sign(unit.Z) : 0);
+        }
+        if (components == 2)
+        {
+            var nonZero = new[] { ax, ay, az }.Where(v => v > 1e-6).ToArray();
+            if (nonZero.Length == 2 && Math.Abs(nonZero[0] - nonZero[1]) <= 1e-5)
+            {
+                if (style != SuggestionStyle.Allow45 || bends == SuggestionBends.Only90)
+                    throw new ArgumentException($"The {name} connector is at 45°, which cannot be routed when using 90° elbows only.");
+                return new RoutePoint(
+                    ax > 1e-6 ? Math.CopySign(DiagonalDot, unit.X) : 0,
+                    ay > 1e-6 ? Math.CopySign(DiagonalDot, unit.Y) : 0,
+                    az > 1e-6 ? Math.CopySign(DiagonalDot, unit.Z) : 0);
+            }
+        }
+        throw new ArgumentException($"The {name} connector is not axis-aligned or at 45°. Suggestion routing currently handles straight 0°/45°/90° connectors only; route this pair manually.");
     }
 
     private static bool Finite(RoutePoint point) => double.IsFinite(point.X) && double.IsFinite(point.Y) && double.IsFinite(point.Z);

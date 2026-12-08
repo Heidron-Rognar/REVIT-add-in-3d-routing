@@ -821,7 +821,7 @@ Check("same-facing ends get a dogleg instead of nothing", () =>
     Assert(options[0].Route.Elbows == 4 && Math.Abs(options[0].Route.LengthMm - 5800) < 1e-6);
     Assert(options[0].Route.Detour && options[0].Label.Contains("detour"));
 });
-Check("a requested fitting count filters the proposals and falls back honestly", () =>
+Check("a requested fitting count strictly filters the proposals and exposes reachable counts", () =>
 {
     var start = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0));
     var end = new RouteTerminal(new RoutePoint(2000, 0, 3000), new RoutePoint(1, 0, 0));
@@ -831,10 +831,14 @@ Check("a requested fitting count filters the proposals and falls back honestly",
     var three = SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 3);
     Assert(three.Exact && three.Options.Count > 0);
     Assert(three.Options.All(option => option.Route.Elbows == 3 && option.Route.Diagonals == 1));
-    // Nothing here needs zero fittings, so the nearest counts are shown and said to be nearest.
+    // Nothing here can use zero or one fitting, so Options is strictly empty and ReachableElbows
+    // tells the UI which counts to enable versus grey out.
     var straight = SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 0);
-    Assert(!straight.Exact && straight.Options.Count > 0 && straight.Note.Contains("closest"));
-    Assert(SuggestionSet.Build(new[] { start }, new[] { end }).Count >= straight.Options.Count);
+    Assert(!straight.Exact && straight.Options.Count == 0 && straight.Note.Contains("no route can use exactly 0"));
+    Assert(straight.ReachableElbows.Contains(2) && straight.ReachableElbows.Contains(3));
+    Assert(!straight.ReachableElbows.Contains(0) && !straight.ReachableElbows.Contains(1));
+    var one = SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 1);
+    Assert(!one.Exact && one.Options.Count == 0 && !one.ReachableElbows.Contains(1));
     Reject(() => SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: -1));
     Reject(() => SuggestionSet.Plan(new[] { start }, new[] { end }, targetElbows: 13));
 });
@@ -946,26 +950,64 @@ Check("the bend mode keeps 45, 90 or both and nothing else", () =>
     Assert(only45.Options.All(option => option.Route.Nineties == 0 && option.Route.FortyFives == option.Route.Elbows));
     Assert(only45.Options.All(option => option.Style == SuggestionStyle.Allow45));
     Assert(only45.Options[0].Route.Elbows == 2 && Math.Abs(only45.Options[0].Route.LengthMm - 5828.427) < 1);
-    // A right-angle pair is reachable with 45° elbows only: the corner is cut with two 45°
-    // elbows and a short diagonal, so "45° only" changes the geometry instead of doing nothing.
+    // A right-angle pair is reachable with 45° elbows only via both an XY 45° diagonal and a
+    // chamfered corner (two 45° elbows and a short diagonal), so "45° only" uses strictly 45° bends.
     var tee = new RouteTerminal(new RoutePoint(3000, -4000, 0), new RoutePoint(0, 1, 0));
     var cut45 = SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only45);
-    Assert(cut45.Options.Count > 0);
+    Assert(cut45.Options.Count >= 2);
     Assert(cut45.Options.All(option => option.Route.Nineties == 0 && option.Route.FortyFives == option.Route.Elbows));
     Assert(cut45.Options.All(option => option.Route.Diagonals >= 1));
-    Assert(cut45.Options[0].Route.Elbows == 2 && Math.Abs(cut45.Options[0].Route.LengthMm - 6941.421) < 1);
-    // Cut corner: back off 100 mm, 45° diagonal of 100√2, then 45° back onto the run.
-    var cutPoints = cut45.Options[0].Route.Points;
-    Assert(cutPoints.Count == 4);
+    Assert(cut45.Options[0].Route.Elbows == 2 && Math.Abs(cut45.Options[0].Route.LengthMm - 5301.219) < 1);
+    var chamfered = cut45.Options.First(option => Math.Abs(option.Route.LengthMm - 6941.421) < 1);
+    var cutPoints = chamfered.Route.Points;
+    Assert(cutPoints.Count == 4 && chamfered.Route.Elbows == 2);
     Assert(Math.Abs(cutPoints[1].X - 2900) < 1e-6 && Math.Abs(cutPoints[1].Y) < 1e-6);
     Assert(Math.Abs(cutPoints[2].X - 3000) < 1e-6 && Math.Abs(cutPoints[2].Y + 100) < 1e-6);
     var rightAngles = SuggestionSet.Plan(new[] { start }, new[] { tee }, bends: SuggestionBends.Only90);
     Assert(rightAngles.Options.Count > 0);
-    // Fewer fittings, but genuinely different geometry: 45° only needs two elbows to turn one corner.
+    // Fewer fittings, and strictly 90°: 45° only needs two 45° elbows to turn one 90° corner.
     Assert(rightAngles.Options[0].Route.Elbows == 1 && cut45.Options[0].Route.Elbows == 2);
-    Assert(rightAngles.Options.All(option => option.Route.Nineties == option.Route.Elbows));
+    Assert(rightAngles.Options.All(option => option.Route.FortyFives == 0 && option.Route.Nineties == option.Route.Elbows));
     Assert(SuggestionRouting.BendsLabel(SuggestionBends.Only45) == "45° only");
     Assert(SuggestionRouting.BendsLabel(SuggestionBends.Both) != SuggestionRouting.BendsLabel(SuggestionBends.Only90));
+});
+Check("1-elbow and 45-degree-only routes are found across diagonal runs, wyes and open ends", () =>
+{
+    // 1) A 45° run meeting an axis-aligned run needs exactly one 45° elbow.
+    var diagStart = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 1, 0));
+    var northEnd = new RouteTerminal(new RoutePoint(1000, 3000, 0), new RoutePoint(0, -1, 0));
+    var one45 = SuggestionSet.Plan(new[] { diagStart }, new[] { northEnd }, targetElbows: 1, bends: SuggestionBends.Only45);
+    Assert(one45.Exact && one45.Options.Count > 0 && one45.ReachableElbows.Contains(1));
+    Assert(one45.Options[0].Route.Elbows == 1 && one45.Options[0].Route.FortyFives == 1 && one45.Options[0].Route.Nineties == 0);
+    Assert(Math.Abs(one45.Options[0].Route.Points[1].X - 1000) < 1e-6 && Math.Abs(one45.Options[0].Route.Points[1].Y - 1000) < 1e-6);
+    var rejected90 = SuggestionSet.Plan(new[] { diagStart }, new[] { northEnd }, bends: SuggestionBends.Only90);
+    Assert(rejected90.Options.Count == 0 && rejected90.ReachableElbows.Count == 0);
+
+    // 2) A pipe middle branch with 45° wye candidates reaches a parallel offset end using 1 × 45° elbow.
+    var mainAxis = new RoutePoint(1, 0, 0);
+    var branchOrigin = new RoutePoint(0, 0, 0);
+    var middleStarts = BranchGeometry.PerpendicularDirections(mainAxis)
+        .Select(d => new RouteTerminal(branchOrigin, d))
+        .Concat(BranchGeometry.WyeDirections(mainAxis).Select(d => new RouteTerminal(branchOrigin, d, Is45Branch: true)))
+        .ToList();
+    var parallelEnd = new RouteTerminal(new RoutePoint(2000, 1000, 0), new RoutePoint(-1, 0, 0));
+    var wyeOne = SuggestionSet.Plan(middleStarts, new[] { parallelEnd }, targetElbows: 1, bends: SuggestionBends.Only45);
+    Assert(wyeOne.Exact && wyeOne.Options.Count > 0 && wyeOne.ReachableElbows.Contains(1));
+    Assert(wyeOne.Options.All(o => middleStarts[o.StartIndex].Is45Branch && o.Route.Elbows == 1 && o.Route.FortyFives == 1 && o.Route.Nineties == 0));
+    // In 90°-only mode, every 45° wye terminal and every 45° elbow is strictly excluded.
+    var middleOnly90 = SuggestionSet.Plan(middleStarts, new[] { parallelEnd }, bends: SuggestionBends.Only90);
+    Assert(middleOnly90.Options.Count > 0);
+    Assert(middleOnly90.Options.All(o => !middleStarts[o.StartIndex].Is45Branch && o.Route.FortyFives == 0 && o.Route.Nineties == o.Route.Elbows));
+    Assert(!middleOnly90.ReachableElbows.Contains(0));
+
+    // 3) An open end that can seat an elbow directly (`AllowTurnAtTerminal`) unlocks 1-elbow turns,
+    //    counted honestly in Elbows/FortyFives/Nineties and strictly filtered by bend mode.
+    var openStart = new RouteTerminal(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), AllowTurnAtTerminal: true);
+    var inlineSideEnd = new RouteTerminal(new RoutePoint(0, 1500, 0), new RoutePoint(0, -1, 0));
+    var open90 = SuggestionSet.Plan(new[] { openStart }, new[] { inlineSideEnd }, targetElbows: 1, bends: SuggestionBends.Only90);
+    Assert(open90.Exact && open90.Options.Count == 1 && open90.Options[0].Route.Nineties == 1 && open90.Options[0].Route.FortyFives == 0);
+    var open45 = SuggestionSet.Plan(new[] { openStart }, new[] { inlineSideEnd }, targetElbows: 1, bends: SuggestionBends.Only45);
+    Assert(!open45.Exact && open45.Options.Count == 0 && !open45.ReachableElbows.Contains(1));
 });
 Check("the leads leave room for the fitting the route joins", () =>
 {

@@ -11,11 +11,13 @@ namespace SmoothRoute;
 // position decide. The proposal maths is Revit-free (SuggestionRouting/SuggestionSet); this file
 // only reads the model.
 //
-//   end terminals   -> one per free connector, outward along that connector
-//   middle terminals-> four on the centreline foot, one per perpendicular direction
-//                      (both sides, up, down) so the engine can try each
+//   end terminals       -> one per free connector, outward along that connector (with direct
+//                          45°/90° elbow turn enabled when the run is long enough to seat one)
+//   middle terminals    -> four on the centreline foot, one per 90° perpendicular direction
+//   middle wye terminals-> those four plus the eight 45° wye/lateral directions on a pipe main
 internal sealed record SuggestedRun(ElementId RunId, IReadOnlyList<RouteTerminal> EndTerminals,
-    IReadOnlyList<RouteTerminal> MiddleTerminals, bool PreferEnd, bool Takeoff, string Label)
+    IReadOnlyList<RouteTerminal> MiddleTerminals, IReadOnlyList<RouteTerminal> MiddleWyeTerminals,
+    bool PreferEnd, bool Takeoff, string Label)
 {
     public bool CanEnd => EndTerminals.Count > 0;
     public bool CanMiddle => MiddleTerminals.Count > 0;
@@ -42,6 +44,8 @@ internal static class SuggestionPicks
         var category = run is Pipe ? "PIPE" : run is Conduit ? "CONDUIT" : "DUCT";
         var view = uiDocument.ActiveView;
         var pick = reference.GlobalPoint;
+        var clearance = Clearance(document, run);
+        var canTurnAtEnd = line.Length * 304.8 >= 2 * clearance;
 
         // Every free connector is a candidate end. A connected connector cannot be one.
         var endTerminals = new List<RouteTerminal>(2);
@@ -49,19 +53,27 @@ internal static class SuggestionPicks
         foreach (var end in ends.Where(c => !c.IsConnected))
         {
             var origin = Mm(end.Origin);
-            endTerminals.Add(new RouteTerminal(origin, Direction(end.CoordinateSystem.BasisZ)));
+            endTerminals.Add(new RouteTerminal(origin, Direction(end.CoordinateSystem.BasisZ),
+                AllowTurnAtTerminal: canTurnAtEnd));
             nearestFreeEndMm = Math.Min(nearestFreeEndMm, RouteGeometry.Distance(origin, Mm(pick)));
         }
 
         // The middle needs the same view-plane projection and clearance the branch pickers use,
-        // so a suggestion never starts where the real tee/tap would be refused.
+        // so a suggestion never starts where the tee/tap would be refused.
         var middleTerminals = new List<RouteTerminal>(4);
+        var middleWyeTerminals = new List<RouteTerminal>(12);
         var middleIssue = "";
         try
         {
             var interior = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(pick),
-                Direction(view.RightDirection), Direction(view.UpDirection), Clearance(document, run));
-            middleTerminals.AddRange(Perpendiculars(line.Direction).Select(direction => new RouteTerminal(interior, direction)));
+                Direction(view.RightDirection), Direction(view.UpDirection), clearance);
+            var axis = Direction(line.Direction);
+            middleTerminals.AddRange(BranchGeometry.PerpendicularDirections(axis)
+                .Select(direction => new RouteTerminal(interior, direction)));
+            middleWyeTerminals.AddRange(middleTerminals);
+            if (run is Pipe)
+                middleWyeTerminals.AddRange(BranchGeometry.WyeDirections(axis)
+                    .Select(direction => new RouteTerminal(interior, direction, Is45Branch: true)));
         }
         catch (ArgumentException ex) { middleIssue = ex.Message; }
 
@@ -71,29 +83,8 @@ internal static class SuggestionPicks
             : middleTerminals.Count == 0 ? "FREE END ONLY"
             : $"END or BRANCH ({middleTerminals.Count} sides)";
         var label = $"{category} {run.Id} · {modes}";
-        return new SuggestedRun(run.Id, endTerminals, middleTerminals,
+        return new SuggestedRun(run.Id, endTerminals, middleTerminals, middleWyeTerminals,
             PreferEnd: endTerminals.Count > 0 && nearestFreeEndMm <= EndPickMm, takeoff, label);
-    }
-
-    // Both sides plus up/down for a horizontal main; four world directions for a vertical
-    // one, where "up" is along the run and therefore not a valid branch direction.
-    private static List<RoutePoint> Perpendiculars(XYZ axis)
-    {
-        var z = XYZ.BasisZ;
-        var perpendiculars = new List<RoutePoint>(4);
-        if (Math.Abs(axis.DotProduct(z)) > 0.99)
-        {
-            perpendiculars.Add(new RoutePoint(1, 0, 0)); perpendiculars.Add(new RoutePoint(-1, 0, 0));
-            perpendiculars.Add(new RoutePoint(0, 1, 0)); perpendiculars.Add(new RoutePoint(0, -1, 0));
-            return perpendiculars;
-        }
-        var side = axis.CrossProduct(z).Normalize();
-        var sidePoint = Direction(side);
-        perpendiculars.Add(sidePoint);
-        perpendiculars.Add(new RoutePoint(-sidePoint.X, -sidePoint.Y, -sidePoint.Z));
-        perpendiculars.Add(new RoutePoint(0, 0, 1));
-        perpendiculars.Add(new RoutePoint(0, 0, -1));
-        return perpendiculars;
     }
 
     private static double Clearance(Document document, MEPCurve run)

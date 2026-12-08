@@ -97,4 +97,54 @@ public static class BranchGeometry
         var scale = Math.Abs(axial) / perpendicularLength;
         return ViewportGeometry.Add(ViewportGeometry.Add(anchor, ViewportGeometry.Scale(axis, axial)), ViewportGeometry.Scale(perpendicular, scale));
     }
+
+    // All four perpendicular unit directions around `runAxis`, used by 90° tee/tap branches.
+    public static IReadOnlyList<RoutePoint> PerpendicularDirections(RoutePoint runAxis)
+    {
+        var length = RouteGeometry.Distance(new RoutePoint(0, 0, 0), runAxis);
+        if (!double.IsFinite(length) || length <= 1e-12)
+            throw new ArgumentException("The main run direction must be finite and nonzero.");
+        var axis = ViewportGeometry.Scale(runAxis, 1 / length);
+        if (Math.Abs(axis.Z) > 0.99)
+        {
+            return new[]
+            {
+                new RoutePoint(1, 0, 0), new RoutePoint(-1, 0, 0),
+                new RoutePoint(0, 1, 0), new RoutePoint(0, -1, 0)
+            };
+        }
+        // axis × +Z gives a horizontal side vector; normalise it and pair with ±Z.
+        var rawSide = new RoutePoint(axis.Y, -axis.X, 0);
+        var sideLength = RouteGeometry.Distance(new RoutePoint(0, 0, 0), rawSide);
+        var side = ViewportGeometry.Scale(rawSide, 1 / sideLength);
+        var up = new RoutePoint(0, 0, 1);
+        // Project `up` orthogonal to `axis` so sloped mains still get true 90° directions.
+        var orthoUp = ViewportGeometry.Subtract(up, ViewportGeometry.Scale(axis, ViewportGeometry.Dot(up, axis)));
+        var orthoUpLength = RouteGeometry.Distance(new RoutePoint(0, 0, 0), orthoUp);
+        orthoUp = ViewportGeometry.Scale(orthoUp, 1 / orthoUpLength);
+        return new[]
+        {
+            side, ViewportGeometry.Scale(side, -1),
+            orthoUp, ViewportGeometry.Scale(orthoUp, -1)
+        };
+    }
+
+    // Eight 45° wye/lateral unit directions around `runAxis`: forward and backward along the
+    // main paired with each of the four perpendicular directions. Enables 1-elbow 45°-only
+    // suggestions from a pipe interior branch.
+    public static IReadOnlyList<RoutePoint> WyeDirections(RoutePoint runAxis)
+    {
+        var length = RouteGeometry.Distance(new RoutePoint(0, 0, 0), runAxis);
+        if (!double.IsFinite(length) || length <= 1e-12)
+            throw new ArgumentException("The main run direction must be finite and nonzero.");
+        var axis = ViewportGeometry.Scale(runAxis, 1 / length);
+        var perpendiculars = PerpendicularDirections(axis);
+        var invSqrt2 = Math.Sqrt(0.5);
+        var wyes = new List<RoutePoint>(perpendiculars.Count * 2);
+        foreach (var sign in new[] { 1d, -1d })
+            foreach (var perp in perpendiculars)
+                wyes.Add(ViewportGeometry.Scale(
+                    ViewportGeometry.Add(ViewportGeometry.Scale(axis, sign), perp), invSqrt2));
+        return wyes;
+    }
 }
