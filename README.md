@@ -1,5 +1,15 @@
 # SmoothRoute — Revit 2026 routing prototype
 
+[![CI](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/actions/workflows/ci.yml)
+
+**Testing without Revit:** every push runs a headless sandbox on GitHub — 142 geometry/decision
+checks, a C# parse + import check, and the browser routing lab. Open
+**[Actions → CI](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/actions/workflows/ci.yml)**
+to read a run (each one now carries a per-job summary), press **Run workflow** to test a branch on
+demand without pushing anything, or reproduce it locally with the .NET 8 SDK only —
+`dotnet run --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj`. No Revit, no
+Revit licence and no Autodesk DLLs are involved. [What it does and does not prove](docs/testing.md).
+
 **New branch preview: dialog-free smart start + equipment connector + family finish + Tab → Q.** Clicking **3D Routing** opens no start dialog at all — the next viewport click is **Smart start**: one pick on a pipe/duct/conduit free end connects (union/elbow or coupling), an interior pick on a straight run makes a branch with the existing Tee/Tap rules — a **45° wye/lateral or 90° tee** for pipes (the drawn first segment sets the angle), 90° for ducts/conduits, and an equipment pick (for example an AHU) starts at its exact free port with category/system/size inherited and the first segment straight along the port. During a draft, **Snap finish · FAMILY CONNECTOR** connects the far end the same way. This is piping/HVAC/physical-conduit only, not electrical circuit wiring. **Tab then Q (within 1.2 s)** toggles a 45° diagonal lock **in the same current plane** — that is also how you draw a 45° pipe wye first segment — and Tab then Space still changes plane presets. [Usage, limits and mandatory native tests](docs/revit-family-connectors.md). **Development branch only; native compilation/host testing remain required.**
 
 **Branch preview: simple line cutter — Split With Gap (experimental).** In a project copy, open a vertical elevation/section, click the start of a cutting line with native snaps, extend the live red **horizontal segment**, and click its end to cut. Only **active-view visible straight native pipes, ducts and conduits whose centerlines cross that finite segment** qualify. Both pieces stay, separated by **1 mm along the run**. Hidden, cropped, beyond-depth and out-of-span crossings are excluded; no whole-project cutting plane, source-choice dialog or pre-cut review. Successful cuts return directly to the model with both pieces selected; skipped runs report reasons. Fittings/accessories and original outer connections stay; no recoloring or floor-side deletion. One Undo reverses the stroke. [Workflow, scope and native tests](docs/revit-floor-bom-trim.md). **This redo is branch-only, not merged to main; native compilation and in-host behavior remain unverified here.**
