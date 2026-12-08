@@ -17,7 +17,7 @@ internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> O
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
     IRouteSource? StartEndSource, IRouteSource? StartMiddleSource,
     bool StartIsEnd, bool EndIsEnd, int? Fittings, SuggestionBends Bends, double MinimumSegmentMm, string Note,
-    RouteClearanceField? Clearance);
+    RouteClearanceField? Clearance, IReadOnlyList<int>? AvailableElbows = null);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -122,7 +122,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _overlay = new ViewportRouteOverlay(Enqueue, application.MainWindowHandle, source is not null, options.IsPipe, options.IsConduit,
             suggestions: _suggestions.Count > 0
                 ? new ViewportSuggestionModes(_suggestionStartEndSource is not null, _suggestionStartMiddleSource is not null,
-                    _suggestionEndEnds.Count > 0, _suggestionEndMiddles.Count > 0, _suggestionStartIsEnd, _suggestionEndIsEnd)
+                    _suggestionEndEnds.Count > 0, _suggestionEndMiddles.Count > 0, _suggestionStartIsEnd, _suggestionEndIsEnd,
+                    suggestions?.AvailableElbows)
                 : null); _overlay.PointerChanged += PointerChanged;
         _recoveryWindow = new ViewportRecoveryWindow(Enqueue);
         _ = new WindowInteropHelper(_overlay) { Owner = application.MainWindowHandle };
@@ -220,19 +221,36 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     }
     public string GetName() => "SmoothRoute 3D viewport route preview and commit";
 
+    private bool CanConnectSuggestion(SuggestionOption option)
+    {
+        if (_source is not { } source || _suggestionTargetId is not { } targetId) return false;
+        try
+        {
+            if (RouteGeometry.Distance(option.Route.Points[0], Mm(source.Origin)) > 1e-3) return false;
+            source.ValidateDirection(Feet(option.Route.Points[1]));
+            _ = RouteDestination.Capture(_application.ActiveUIDocument, _options,
+                Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
+                source.SourceId, endpoint: _suggestionTargetIsEnd);
+            return true;
+        }
+        catch { return false; }
+    }
+
     // Adopt one generated proposal: run it through the same validation as clicked points,
-    // capture the real destination so Create still verifies it, and keep the previous draft
-    // when a proposal is refused. Failed proposals fall through to the next candidate.
+    // capture the real destination so Create still verifies it, and clear any stale draft
+    // if every candidate is rejected.
     private void AdoptSuggestion(int index)
     {
         if (_suggestions.Count == 0 || _suggestionTargetId is not { } targetId) return;
         var start = Math.Clamp(index, 1, _suggestions.Count);
+        var lastError = "";
         for (var attempt = 0; attempt < _suggestions.Count; attempt++)
         {
             var position = (start - 1 + attempt) % _suggestions.Count + 1;
             var option = _suggestions[position - 1];
             try
             {
+                _source?.ValidateDirection(Feet(option.Route.Points[1]));
                 var destination = RouteDestination.Capture(_application.ActiveUIDocument, _options,
                     Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
                     _source?.SourceId, endpoint: _suggestionTargetIsEnd);
@@ -251,13 +269,23 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             }
             catch (Exception ex)
             {
+                lastError = ex.Message;
                 _message = $"Suggestion {position} cannot be connected: {ex.Message} Trying the next one.";
             }
         }
+        _suggestions = Array.Empty<SuggestionOption>();
+        _suggestionIndex = 0;
+        _destination = null;
+        _lastCandidate = null; _lastCandidateValid = false;
+        ResetDraft();
+        _suggestionNotice = $"No candidate route could be connected ({lastError}). The draft was cleared.";
+        _message = _suggestionNotice;
+        _dirty = true;
     }
 
-    // The panel's fitting count re-plans from the terminals the picks produced, so changing it
-    // never asks for another pick. A count nothing can satisfy keeps the current draft.
+    // The panel's fitting count and bend mode re-plan strictly from the terminals the picks
+    // produced, updating which elbow counts are enabled vs greyed out and clearing the draft
+    // whenever the active settings cannot be satisfied.
     private void ReplanSuggestions(int? fittings, SuggestionBends bends, bool force = false)
     {
         var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
@@ -271,24 +299,27 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         var startLead = 2 * _suggestionMinimumMm;
         var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, _suggestionMinimumMm,
             maxResults: 8, targetElbows: fittings, clearance: _suggestionClearance, bends: bends,
-            startLeadMm: startLead, endLeadMm: 2 * _suggestionMinimumMm);
+            startLeadMm: startLead, endLeadMm: 2 * _suggestionMinimumMm, accept: CanConnectSuggestion);
         _suggestionFittings = fittings;
         _suggestionBends = bends;
         _suggestionContentNote = SuggestionContent.Describe(_document, _options.TypeId, _options.CategoryName, bends);
+        _overlay.UpdateSuggestionFittings(plan.ReachableElbows, fittings);
         if (plan.Options.Count == 0)
         {
             // Drop the previous proposal instead of leaving a route on screen that contradicts
-            // the settings: otherwise "45° only" silently stayed a 90° route that Create built.
+            // the settings: neither bend angle nor elbow count falls back silently.
             _suggestions = Array.Empty<SuggestionOption>();
             _suggestionIndex = 0;
             _destination = null;
             _lastCandidate = null; _lastCandidateValid = false;
             ResetDraft();
-            _suggestionNotice = bends == SuggestionBends.Only45
-                ? "No route here uses 45° bends only, and a 90° route is not offered while Bends is 45° only. The draft was cleared — set Bends back to 45° + 90°, or pick another connection."
-                : plan.Note.Length > 0
-                    ? $"No route matches these settings · {plan.Note}. The draft was cleared, so nothing stale can be created. Change the settings or the connection."
-                    : "No clash-free route matches the current connection type, fittings or bends. The draft was cleared, so nothing stale can be created.";
+            _suggestionNotice = plan.ReachableElbows.Count == 0 && bends == SuggestionBends.Only45
+                ? "No route here uses 45° bends only, and 90° bends are strictly excluded while Bends is 45° only. The draft was cleared — change Bends or the connection mode."
+                : plan.ReachableElbows.Count == 0 && bends == SuggestionBends.Only90
+                    ? "No route here uses 90° bends only, and 45° bends are strictly excluded while Bends is 90° only. The draft was cleared — change Bends or the connection mode."
+                    : plan.Note.Length > 0
+                        ? $"No route matches these settings · {plan.Note}. The draft was cleared — pick an enabled elbow count or change the connection/bend settings."
+                        : "No clash-free route matches the current connection type, fittings or bends. The draft was cleared, so nothing stale can be created.";
             _message = _suggestionNotice;
             _dirty = true;
             return;

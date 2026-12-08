@@ -9,7 +9,8 @@ internal enum ViewportOperation { Pick, NextSuggestion, PreviousSuggestion, SetF
 // Which connection type each side supports, and which one is active. A side with only one
 // option gets no combo, so the panel never offers something the geometry cannot do.
 internal sealed record ViewportSuggestionModes(bool StartCanEnd, bool StartCanMiddle,
-    bool EndCanEnd, bool EndCanMiddle, bool StartIsEnd, bool EndIsEnd);
+    bool EndCanEnd, bool EndCanMiddle, bool StartIsEnd, bool EndIsEnd,
+    IReadOnlyCollection<int>? AvailableElbows = null);
 
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
     bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY, AnnotationTextColor TextColor = AnnotationTextColor.Default);
@@ -36,9 +37,12 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly Button _familyFinish;
     private readonly Button _takeoff;
     private readonly ComboBox _planes;
+    private readonly ComboBox? _fittings;
+    private readonly List<ComboBoxItem> _fittingItems = new();
     private readonly List<FrameworkElement> _anchorRequiredControls = new();
     private readonly NavigationInputLease _navigation;
     private bool _updatingPlanes;
+    private bool _updatingFittings;
     private bool _updatingLabelVisibility;
     private bool _updatingTextColor;
     private readonly ComboBox _labelTextColor;
@@ -143,18 +147,33 @@ internal sealed class ViewportRouteOverlay : Window
             panel.Children.Add(suggestionRow);
             panel.Children.Add(new TextBlock { Text = "Fittings the auto route must use", Foreground = Brushes.LightCyan,
                 Margin = new Thickness(0, 8, 0, 2) });
-            var fittings = new ComboBox { Width = 130, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
-            fittings.ItemsSource = new[] { "Any number", "0 · straight", "1", "2", "3", "4", "5", "6", "7", "8" };
+            var fittings = new ComboBox { Width = 200, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
+            _fittings = fittings;
+            var anyItem = new ComboBoxItem { Content = "Any number", Tag = -1, Foreground = Brushes.Black };
+            fittings.Items.Add(anyItem);
+            _fittingItems.Add(anyItem);
+            for (var count = 0; count <= 8; count++)
+            {
+                var item = new ComboBoxItem
+                {
+                    Content = count == 0 ? "0 · straight" : $"{count}",
+                    Tag = count,
+                    Foreground = Brushes.Black
+                };
+                fittings.Items.Add(item);
+                _fittingItems.Add(item);
+            }
             fittings.SelectedIndex = 0;
+            UpdateSuggestionFittings(suggestions.AvailableElbows ?? Array.Empty<int>(), null);
             fittings.SelectionChanged += (_, _) =>
             {
-                if (fittings.SelectedIndex < 0) return;
-                Send(new(ViewportOperation.SetFittings, Value: fittings.SelectedIndex - 1));
+                if (_updatingFittings || fittings.SelectedItem is not ComboBoxItem { Tag: int value, IsEnabled: true }) return;
+                Send(new(ViewportOperation.SetFittings, Value: value));
             };
             panel.Children.Add(fittings);
             panel.Children.Add(new TextBlock { Text = "Bends the auto route may use", Foreground = Brushes.LightCyan,
                 Margin = new Thickness(0, 8, 0, 2) });
-            var bends = new ComboBox { Width = 130, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
+            var bends = new ComboBox { Width = 200, Foreground = Brushes.Black, Margin = new Thickness(0, 0, 0, 4) };
             bends.ItemsSource = new[] { "45° and 90°", "45° only", "90° only" };
             bends.SelectedIndex = 0;
             bends.SelectionChanged += (_, _) =>
@@ -167,7 +186,7 @@ internal sealed class ViewportRouteOverlay : Window
             {
                 panel.Children.Add(new TextBlock { Text = "First run: connect at", Foreground = Brushes.LightCyan,
                     Margin = new Thickness(0, 8, 0, 2) });
-                var startMode = new ComboBox { Foreground = Brushes.Black, Width = 130, Margin = new Thickness(0, 0, 0, 4) };
+                var startMode = new ComboBox { Foreground = Brushes.Black, Width = 200, Margin = new Thickness(0, 0, 0, 4) };
                 startMode.ItemsSource = new[] { "End", "Middle" };
                 startMode.SelectedIndex = suggestions.StartIsEnd ? 0 : 1;
                 startMode.SelectionChanged += (_, _) =>
@@ -181,7 +200,7 @@ internal sealed class ViewportRouteOverlay : Window
             {
                 panel.Children.Add(new TextBlock { Text = "Second run: connect at", Foreground = Brushes.LightCyan,
                     Margin = new Thickness(0, 8, 0, 2) });
-                var endMode = new ComboBox { Foreground = Brushes.Black, Width = 130, Margin = new Thickness(0, 0, 0, 4) };
+                var endMode = new ComboBox { Foreground = Brushes.Black, Width = 200, Margin = new Thickness(0, 0, 0, 4) };
                 endMode.ItemsSource = new[] { "End", "Middle" };
                 endMode.SelectedIndex = suggestions.EndIsEnd ? 0 : 1;
                 endMode.SelectionChanged += (_, _) =>
@@ -191,7 +210,7 @@ internal sealed class ViewportRouteOverlay : Window
                 };
                 panel.Children.Add(endMode);
             }
-            panel.Children.Add(new TextBlock { Text = "Pick a count and the proposals are filtered to routes using exactly that many elbows. If nothing needs that many, the closest counts are shown and the status line says so. Only 45° and 90° bends are ever proposed: a sharper \"V\" bend is not a real fitting. 45° only cuts every corner with two 45° elbows and a short diagonal (a 90° corner cannot be built from 45s alone), so it uses more fittings than 90° only on the same pair. If the settings cannot be satisfied the proposal is cleared instead of staying on screen.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+            panel.Children.Add(new TextBlock { Text = "Elbow counts that cannot be built for the active connection and bend settings are greyed out until changing the connection or bend rule makes them possible. Picking an enabled count strictly filters to routes using that exact number of elbows. 45° only strictly requires every bend to be 45° (90° elbows excluded); 90° only strictly requires every bend to be 90° (45° elbows and wyes excluded). If the active settings cannot be satisfied, the proposal is cleared instead of falling back.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         }
         panel.Children.Add(new TextBlock { Text = (isPipe ? "Pipe branches use the main type’s Tee/Tap preference; the first segment may leave at 45° (wye/lateral, needs matching content) or 90°. " : "Duct/conduit branches stay 90°. ") + "Pick a run or use FAMILY CONNECTOR for an exact free equipment/fitting port. Family finishes require a straight outward approach. Finish snap overrides grid/plane; inspect the final segment. Backspace removes the finish connection. Nothing connects until Create.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var snapRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
@@ -326,6 +345,31 @@ internal sealed class ViewportRouteOverlay : Window
         _updatingTextColor = true;
         try { _labelTextColor.SelectedValue = color; }
         finally { _updatingTextColor = false; }
+    }
+    public void UpdateSuggestionFittings(IReadOnlyCollection<int> availableElbows, int? selectedElbows)
+    {
+        if (_fittings is null || _fittingItems.Count == 0) return;
+        _updatingFittings = true;
+        try
+        {
+            var available = availableElbows.ToHashSet();
+            _fittingItems[0].IsEnabled = true;
+            _fittingItems[0].Foreground = Brushes.Black;
+            for (var count = 0; count <= 8; count++)
+            {
+                var item = _fittingItems[count + 1];
+                var possible = available.Contains(count);
+                var baseLabel = count == 0 ? "0 · straight" : $"{count}";
+                item.IsEnabled = possible;
+                item.Content = possible ? baseLabel : $"{baseLabel} (unavailable)";
+                item.Foreground = possible ? Brushes.Black : Brushes.Gray;
+            }
+            var targetIndex = selectedElbows is { } target and >= 0 and <= 8 ? target + 1 : 0;
+            if (_fittings.SelectedIndex != targetIndex)
+                _fittings.SelectedIndex = targetIndex;
+            _fittings.IsEnabled = available.Count > 0 || selectedElbows is not null;
+        }
+        finally { _updatingFittings = false; }
     }
     public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false, string? commitError = null)
     {

@@ -6,19 +6,32 @@ namespace SmoothRoute;
 // which proposals survive and in what order lives here and is covered by the core checks.
 public sealed record SuggestionOption(RouteSuggestion Route, SuggestionStyle Style, int StartIndex, int EndIndex)
 {
-    public string Label => $"{SuggestionRouting.StyleLabel(Style)} · {Route.Summary}";
+    public string Label =>
+        (Route.Elbows > 0 && Route.FortyFives == Route.Elbows
+            ? "45° elbows only"
+            : Route.Elbows > 0 && Route.Nineties == Route.Elbows
+                ? "90° elbows only"
+                : SuggestionRouting.StyleLabel(Style)) +
+        $" · {Route.Summary}";
 }
 
-// The outcome of asking for a set, including whether the requested fitting count was honoured.
-// `TargetElbows` null means "any number"; `Exact` false means the request could not be met and
-// the closest counts are shown instead (the panel says so rather than pretending).
-public sealed record SuggestionPlan(IReadOnlyList<SuggestionOption> Options, int? TargetElbows, bool Exact)
+// The outcome of asking for a set, including which elbow counts are geometrically reachable
+// under the active bend mode and whether the requested elbow count was satisfied strictly.
+// `TargetElbows` null means "any number"; when a specific count cannot be met, `Exact` is
+// false, `Options` is empty (never a silent fallback to a different elbow count), and
+// `ReachableElbows` tells the UI which counts to enable vs grey out.
+public sealed record SuggestionPlan(IReadOnlyList<SuggestionOption> Options, int? TargetElbows, bool Exact,
+    IReadOnlyList<int>? AvailableElbows = null)
 {
+    public IReadOnlyList<int> ReachableElbows => AvailableElbows ?? Array.Empty<int>();
+
     public string Note => TargetElbows is not { } target
         ? ""
         : Exact
-            ? $"exactly {target} fitting(s) as asked"
-            : $"no route needs exactly {target} fitting(s) · closest counts shown";
+            ? $"exactly {target} elbow(s) as asked"
+            : ReachableElbows.Count > 0
+                ? $"no route can use exactly {target} elbow(s) here · possible: {string.Join(", ", ReachableElbows)}"
+                : $"no route can use exactly {target} elbow(s) here";
 }
 
 public static class SuggestionSet
@@ -29,13 +42,15 @@ public static class SuggestionSet
         SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 6) =>
         Plan(starts, ends, ranking, minimumSegmentMm, maxResults).Options;
 
-    // `targetElbows` guides the search: when the user names a fitting count, only routes with
-    // exactly that many elbows are offered. If none exist the nearest counts are shown and
-    // `Exact` is false, so the panel can say that instead of silently ignoring the request.
+    // `targetElbows` is strictly enforced: when the user names an elbow count, only routes with
+    // that exact number of elbows are returned; if none exist `Options` is empty (`Exact = false`)
+    // and `ReachableElbows` lists the counts that ARE possible for the UI to enable.
+    // `Only45` and `Only90` are likewise strictly enforced across every bend in every option.
     public static SuggestionPlan Plan(IReadOnlyList<RouteTerminal> starts, IReadOnlyList<RouteTerminal> ends,
         SuggestionRanking ranking = SuggestionRanking.FewestElbows, double minimumSegmentMm = 100, int maxResults = 6,
         int? targetElbows = null, double detourMm = 300, RouteClearanceField? clearance = null,
-        SuggestionBends bends = SuggestionBends.Both, double startLeadMm = 0, double endLeadMm = 0)
+        SuggestionBends bends = SuggestionBends.Both, double startLeadMm = 0, double endLeadMm = 0,
+        Func<SuggestionOption, bool>? accept = null)
     {
         if (starts is null || ends is null || starts.Count == 0 || ends.Count == 0)
             throw new ArgumentException("Suggestion routing needs at least one connection terminal on each side.");
@@ -60,33 +75,43 @@ public static class SuggestionSet
                     IReadOnlyList<RouteSuggestion> routes;
                     try
                     {
-                        // A deeper per-pair pool: filtering by a fitting count needs the routes
-                        // that a "first three" cut would throw away.
-                        routes = SuggestionRouting.Suggest(starts[start], ends[end], style, ranking, minimumSegmentMm,
-                            maxResults: 9, detourMm: detourMm, clearance: clearance, bends: bends,
+                        routes = SuggestionRouting.SuggestPool(starts[start], ends[end], style, ranking, minimumSegmentMm,
+                            detourMm: detourMm, clearance: clearance, bends: bends,
                             startLeadMm: startLeadMm, endLeadMm: endLeadMm);
                     }
                     catch (ArgumentException)
                     {
                         continue;   // this pair cannot be connected in this style; other pairs may still work
                     }
-                    foreach (var route in routes) options.Add(new SuggestionOption(route, style, start, end));
+                    foreach (var route in routes)
+                    {
+                        if (!SuggestionRouting.MatchesBends(route, bends, starts[start], ends[end])) continue;
+                        var option = new SuggestionOption(route, style, start, end);
+                        if (accept is not null && !accept(option)) continue;
+                        options.Add(option);
+                    }
                 }
         var unique = options
             .GroupBy(option => Key(option.Route.Points))
-            .Select(group => group.OrderBy(option => option.Route.Elbows).ThenBy(option => option.Route.LengthMm).First());
-        var ranked = ranking == SuggestionRanking.Shortest
-            ? unique.OrderBy(option => option.Route.LengthMm).ThenBy(option => option.Route.Elbows)
-            : unique.OrderBy(option => option.Route.Elbows).ThenBy(option => option.Route.LengthMm);
-        if (target is not { } wanted) return new SuggestionPlan(ranked.Take(maxResults).ToList(), null, true);
-        var exact = ranked.Where(option => option.Route.Elbows == wanted).ToList();
-        if (exact.Count > 0) return new SuggestionPlan(exact.Take(maxResults).ToList(), wanted, true);
-        var nearest = ranked
-            .OrderBy(option => Math.Abs(option.Route.Elbows - wanted))
-            .ThenBy(option => option.Route.Elbows)
-            .ThenBy(option => option.Route.LengthMm)
+            .Select(group => group
+                .OrderBy(option => starts[option.StartIndex].Is45Branch ? 1 : 0)
+                .ThenBy(option => option.Route.Elbows)
+                .ThenBy(option => option.Route.LengthMm)
+                .First());
+        var ranked = (ranking == SuggestionRanking.Shortest
+            ? unique.OrderBy(option => Math.Round(option.Route.LengthMm, 3))
+                    .ThenBy(option => option.Route.Elbows)
+                    .ThenBy(option => starts[option.StartIndex].Is45Branch ? 1 : 0)
+            : unique.OrderBy(option => option.Route.Elbows)
+                    .ThenBy(option => Math.Round(option.Route.LengthMm, 1))
+                    .ThenBy(option => starts[option.StartIndex].Is45Branch ? 1 : 0)
+                    .ThenBy(option => option.Route.LengthMm))
             .ToList();
-        return new SuggestionPlan(nearest.Take(maxResults).ToList(), wanted, false);
+        var availableElbows = ranked.Select(option => option.Route.Elbows).Distinct().OrderBy(count => count).ToArray();
+        if (target is not { } wanted) return new SuggestionPlan(ranked.Take(maxResults).ToList(), null, true, availableElbows);
+        var exact = ranked.Where(option => option.Route.Elbows == wanted).ToList();
+        if (exact.Count > 0) return new SuggestionPlan(exact.Take(maxResults).ToList(), wanted, true, availableElbows);
+        return new SuggestionPlan(Array.Empty<SuggestionOption>(), wanted, false, availableElbows);
     }
 
     public static string Describe(IReadOnlyList<SuggestionOption> options, int index) => options.Count == 0
