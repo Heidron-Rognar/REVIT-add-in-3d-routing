@@ -6,7 +6,7 @@ namespace SmoothRoute;
 
 // Round/rectangular duct connection snapshot. Only Join/PrepareSegment mutate anything,
 // and both are called inside the shared RouteBuilder transaction, never by preview.
-internal sealed class DuctConnection : IRouteSource
+internal sealed class DuctConnection : IRouteSource, IExtendableRun
 {
     private sealed record Peer(ElementId OwnerId, int ConnectorId);
     private sealed record EndState(int Id, XYZ Origin, XYZ WidthAxis, IReadOnlyList<Peer> Peers);
@@ -37,7 +37,7 @@ internal sealed class DuctConnection : IRouteSource
         (_shape == ConnectorProfileType.Round ? $"Ø{DiameterMm:0.##} mm" : $"{WidthMm:0.##} × {HeightMm:0.##} mm");
     public string CommitDescription => IsBranch
         ? $"Split duct {SourceId} and join both runs and the same-size 90° branch with a tee; preserve both original outer connections."
-        : $"Connect to duct {SourceId} using a same-profile union or 45°/90° elbow. Preserve the opposite end and its connections.";
+        : $"Connect to duct {SourceId}: a first segment that continues straight on lengthens this duct itself (no fitting), a turn uses a same-profile elbow. Preserve the opposite end and its connections.";
 
     private DuctConnection(Duct duct, XYZ origin, ElementId systemId, Level level, List<Connector> ends, Connector? selected)
     {
@@ -161,6 +161,49 @@ internal sealed class DuctConnection : IRouteSource
         {
             CheckConnectedProfile(end, peer);
         }
+    }
+
+    // A first segment that continues along the duct is a lengthening, not a connection.
+    public bool ContinuesStraight(XYZ nextPoint) =>
+        !IsBranch && DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin)) == StartFittingKind.Union;
+
+    // Lengthen this duct to `newEnd` along its own axis: no union, elbow, extra segment or new
+    // connection. Rectangular width-axis roll and the opposite end's neighbours are verified.
+    public void ExtendTo(Document document, XYZ newEnd, double minimumMm)
+    {
+        if (IsBranch) throw new InvalidOperationException("A mid-run duct tee is a junction, not a run to lengthen.");
+        Validate(document);
+        var duct = Resolve(document, SourceId);
+        var line = (Line)((LocationCurve)duct.Location).Curve;
+        var farEnd = Near(line.GetEndPoint(0), Origin) ? line.GetEndPoint(1) : line.GetEndPoint(0);
+        RunExtension.Validate(Mm(farEnd), Mm(Origin), Mm(newEnd), minimumMm);
+        var p0 = line.GetEndPoint(0);
+        var p1 = line.GetEndPoint(1);
+        var openIsP0 = Near(p0, Origin);
+        if (openIsP0 == Near(p1, Origin))
+            throw new InvalidOperationException("The picked duct end moved. Cancel and select it again.");
+        ((LocationCurve)duct.Location).Curve = Line.CreateBound(openIsP0 ? newEnd : p0, openIsP0 ? p1 : newEnd);
+        document.Regenerate();
+        VerifyExtended(document, newEnd);
+    }
+
+    private void VerifyExtended(Document document, XYZ newEnd)
+    {
+        var duct = Resolve(document, SourceId);
+        CheckProperties(duct);
+        var line = (Line)((LocationCurve)duct.Location).Curve;
+        if (Math.Abs(line.Direction.DotProduct(_axis)) < 1 - 1e-8)
+            throw new InvalidOperationException("The duct axis changed, so this is no longer the same run. The lengthening was rolled back.");
+        var ends = Ends(duct);
+        CheckSavedEnd(ends, _ends.Single(e => e.Id != _selectedId));   // far end: position, neighbours, roll
+        var moved = ends.SingleOrDefault(c => Near(c.Origin, newEnd))
+            ?? throw new InvalidOperationException("The duct did not end where the route asked. The lengthening was rolled back.");
+        if (moved.IsConnected)
+            throw new InvalidOperationException("The new duct end landed on another connector and was joined. The lengthening was rolled back.");
+        if (_shape == ConnectorProfileType.Rectangular &&
+            Math.Abs(moved.CoordinateSystem.BasisX.DotProduct(_ends.Single(e => e.Id == _selectedId).WidthAxis)) < 1 - 1e-8)
+            throw new InvalidOperationException("The rectangular duct's width axis rotated while it was lengthened. The lengthening was rolled back.");
+        CheckProfile(moved);
     }
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
