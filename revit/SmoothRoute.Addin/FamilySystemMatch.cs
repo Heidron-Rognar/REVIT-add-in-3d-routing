@@ -13,23 +13,44 @@ namespace SmoothRoute;
 // because joining the two would put a Return run on a Supply port.
 internal static class FamilySystemMatch
 {
-    // Classifications that mean "this port has not chosen one", in normalized form.
-    private static readonly string[] Unassigned = { "undefinedsystemtype", "undefined", "global", "fitting" };
+    // Classifications that mean "this port has not chosen one", in key form (see Key).
+    private static readonly string[] Unassigned = { "undefined", "systemtypeundefined", "global", "fitting" };
 
-    // Revit exposes the same classification through more than one enum, spelled differently
-    // ("Return.Hydronic" from a system type, "HydronicReturn" from a connector), so compare the
-    // words and ignore punctuation, case and spacing.
-    internal static string Normalize(string value)
+    // Revit exposes one classification through more than one enum and spelling: a system type
+    // reports "Return.Hydronic" while a connector reports "HydronicReturn". So compare the words
+    // in any order, ignoring punctuation, spacing and case; "Return.Hydronic" and "HydronicReturn"
+    // both become "hydronicreturn", while "HydronicSupply" stays "hydronicsupply" and is still a
+    // different classification.
+    internal static string Key(string value) =>
+        string.Join(string.Empty, Words(value).OrderBy(w => w, StringComparer.Ordinal));
+
+    private static IEnumerable<string> Words(string value)
     {
-        var kept = new List<char>(value.Length);
+        var words = new List<string>();
+        var current = new System.Text.StringBuilder();
+        void Flush()
+        {
+            if (current.Length == 0) return;
+            words.Add(current.ToString());
+            current.Clear();
+        }
+        char? previous = null;
         foreach (var c in value)
-            if (char.IsLetterOrDigit(c)) kept.Add(char.ToLowerInvariant(c));
-        return new string(kept.ToArray());
+        {
+            if (!char.IsLetterOrDigit(c)) { Flush(); previous = null; continue; }
+            // Camel case is a word break too: "HydronicReturn" is two words, not one. An all-caps
+            // run is not, so only break when the previous letter was lower case.
+            if (current.Length > 0 && char.IsUpper(c) && previous is { } p && !char.IsUpper(p)) Flush();
+            current.Append(char.ToLowerInvariant(c));
+            previous = c;
+        }
+        Flush();
+        return words;
     }
 
-    private static bool Same(string expected, string actual) => Normalize(expected) == Normalize(actual);
+    private static bool Same(string expected, string actual) => Key(expected) == Key(actual);
 
-    public static bool IsUnassigned(string actual) => Unassigned.Contains(Normalize(actual));
+    public static bool IsUnassigned(string actual) => Unassigned.Contains(Key(actual));
 
     public static bool Accepts(string? expected, string actual) =>
         !string.IsNullOrWhiteSpace(expected) && (Same(expected, actual) || IsUnassigned(actual));
