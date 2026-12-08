@@ -78,19 +78,30 @@ internal static class BomTrimStateReader
                 }
             }
             using (geometry) Read(geometry, Transform.Identity, 0);
-            // Include material-takeoff state, not just the tessellated envelope.
+            // Material-takeoff state is hashed apart from the envelope so a material-only change is
+            // reported as such instead of as "geometry changed".
+            var materialTokens = new List<string>();
+            void AddMaterial(string token)
+            {
+                if (--budget < 0) throw new InvalidOperationException("Retained-element snapshot exceeds its geometry budget.");
+                materialTokens.Add(token);
+            }
             foreach (var material in element.GetMaterialIds(false))
-                Add($"material:{material.Value}:{Number(element.GetMaterialVolume(material))}:{Number(element.GetMaterialArea(material, false))}");
+                AddMaterial($"material:{material.Value}:{Number(element.GetMaterialVolume(material))}:{Number(element.GetMaterialArea(material, false))}");
             foreach (var material in element.GetMaterialIds(true))
-                Add($"paint:{material.Value}:{Number(element.GetMaterialArea(material, true))}");
+                AddMaterial($"paint:{material.Value}:{Number(element.GetMaterialArea(material, true))}");
             var links = new List<BomTrimLink>();
+            var ports = new List<BomTrimPort>();
             var manager = (element is MEPCurve mepCurve ? mepCurve.ConnectorManager : (element as FamilyInstance)?.MEPModel?.ConnectorManager) ?? throw new InvalidOperationException("No connector manager.");
             var connectors = manager.Connectors.Cast<Connector>().ToArray();
             if (connectors.Length == 0 || connectors.Length > 1024) throw new InvalidOperationException("Missing or over-budget family connectors.");
             foreach (var connector in connectors)
             {
                 if (connector.ConnectorType == ConnectorType.Logical) continue;
-                var own = Port(connector, allowElectricalPorts); Add("port:" + own);
+                var own = Port(connector, allowElectricalPorts);
+                // Ports are state of their own: an attached run may flip the flow axis without
+                // moving the opening, and that must not read as moved geometry.
+                ports.Add(new BomTrimPort(PortPlane(connector, allowElectricalPorts), PortDirection(connector)));
                 foreach (Connector other in connector.AllRefs)
                 {
                     if (other.Owner.Id == element.Id || other.ConnectorType == ConnectorType.Logical) continue;
@@ -113,7 +124,8 @@ internal static class BomTrimStateReader
                 };
                 parameters.Add($"{parameter.Id.Value}:{parameter.StorageType}:{parameter.HasValue}:{value}");
             }
-            state = new(element.GetType().FullName!, element.GetTypeId().Value, Hash(tokens), Hash(parameters), links.ToArray());
+            state = new(element.GetType().FullName!, element.GetTypeId().Value, Hash(tokens), Hash(materialTokens),
+                Hash(parameters), links.ToArray(), ports.ToArray());
             reason = "Complete retained-family snapshot."; return true;
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
@@ -128,7 +140,10 @@ internal static class BomTrimStateReader
     }
     private static string Point(XYZ point) => $"({Number(point.X)},{Number(point.Y)},{Number(point.Z)})";
     internal static string LinkPorts(Connector owner, Connector other) => Port(owner) + "->" + Port(other);
-    internal static string Port(Connector connector, bool allowElectricalPorts = false)
+    internal static string Port(Connector connector, bool allowElectricalPorts = false) =>
+        PortPlane(connector, allowElectricalPorts) + ":" + PortDirection(connector);
+    internal static string PortDirection(Connector connector) => Point(connector.CoordinateSystem.BasisZ);
+    internal static string PortPlane(Connector connector, bool allowElectricalPorts = false)
     {
         var frame = connector.CoordinateSystem;
         // Equipment may have physical electrical ports alongside piping/HVAC.
@@ -136,7 +151,7 @@ internal static class BomTrimStateReader
         // requesting inapplicable pipe/duct Shape/Radius properties. Never use
         // these ports as route targets. Existing floor-cut snapshots stay strict.
         if (allowElectricalPorts && connector.Domain == Domain.DomainElectrical)
-            return $"{connector.Domain}:{connector.ConnectorType}:electrical:{connector.ElectricalSystemType}:{Point(connector.Origin)}:{Point(frame.BasisX)}:{Point(frame.BasisY)}:{Point(frame.BasisZ)}";
+            return $"{connector.Domain}:{connector.ConnectorType}:electrical:{connector.ElectricalSystemType}:{Point(connector.Origin)}:{Point(frame.BasisX)}:{Point(frame.BasisY)}";
         var shape = connector.Shape;
         var profile = shape switch
         {
@@ -144,7 +159,7 @@ internal static class BomTrimStateReader
             ConnectorProfileType.Rectangular or ConnectorProfileType.Oval => Number(connector.Width) + ":" + Number(connector.Height),
             _ => throw new InvalidOperationException("Unsupported connector profile in snapshot.")
         };
-        return $"{connector.Domain}:{connector.ConnectorType}:{shape}:{profile}:{Point(connector.Origin)}:{Point(frame.BasisX)}:{Point(frame.BasisY)}:{Point(frame.BasisZ)}";
+        return $"{connector.Domain}:{connector.ConnectorType}:{shape}:{profile}:{Point(connector.Origin)}:{Point(frame.BasisX)}:{Point(frame.BasisY)}";
     }
     private static string Hash(IEnumerable<string> tokens)
     {

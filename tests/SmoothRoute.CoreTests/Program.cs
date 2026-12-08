@@ -1572,7 +1572,11 @@ Check("family connector ledger permits only the explicit new port link and no ge
 {
     var previous = new BomTrimLink(10, "other family port->old pipe");
     var added = new BomTrimLink(20, "selected family port->new route end");
-    var before = new BomTrimState("FamilyInstance", 1, "geometry/materials/placement/port frames", "writable parameters", new[] { previous });
+    // A real equipment port: identity, shape, size, position, its own plane, and a flow axis.
+    var port = new BomTrimPort("DomainPiping:End:Round:0.8:(10,20,30):(1,0,0):(0,1,0)", "(0,0,-1)");
+    var other = new BomTrimPort("DomainPiping:End:Round:0.8:(10,20,40):(1,0,0):(0,1,0)", "(0,0,-1)");
+    var before = new BomTrimState("FamilyInstance", 1, "geometry+placement", "material takeoff", "writable parameters",
+        new[] { previous }, new[] { port, other });
     var expected = before with { Connections = new[] { previous, added } };
     var empty = new Dictionary<BomTrimLink, BomTrimLink>();
     Assert(BomTrimStateCheck.Unchanged(expected, expected, empty, out _));
@@ -1580,7 +1584,17 @@ Check("family connector ledger permits only the explicit new port link and no ge
     Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Connections = new[] { added } }, empty, out _));
     Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Connections = new[] { previous, added with { Ports = "wrong family port" } } }, empty, out _));
     Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Geometry = "family moved" }, empty, out _));
+    Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Materials = "material changed" }, empty, out _));
     Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Parameters = "metadata changed" }, empty, out _));
+    // Attaching the run flips the port's flow axis: nothing moved, so this must be accepted, and
+    // the reason must not accuse the geometry.
+    var flipped = new BomTrimPort(port.Profile, "(0,0,1)");
+    var flippedState = expected with { Ports = new[] { other, flipped } };   // order must not matter
+    Assert(BomTrimStateCheck.Unchanged(expected, flippedState, empty, out var flipReason));
+    Assert(flipReason.Contains("ports"));
+    // A moved, resized or retyped opening is still refused, and the message names both sides.
+    Assert(!BomTrimStateCheck.Unchanged(expected, expected with { Ports = new[] { other, port with { Profile = port.Profile.Replace(":0.8:", ":0.5:") } } }, empty, out var portReason));
+    Assert(portReason.Contains("connector port changed"));
 });
 Check("pipe tap seating keeps the new branch collinear and its far endpoint usable", () =>
 {
@@ -1779,7 +1793,9 @@ Check("BOM line endpoint stays exactly horizontal at first snapped height in rot
 });
 Check("BOM notification does not reject a completely unchanged tracked fitting", () =>
 {
-    var before = new BomTrimState("FamilyInstance", 10, "mesh/placement/ports", "all parameters", new[] { new BomTrimLink(20, "portA->endA"), new BomTrimLink(30, "portB->endB") });
+    var before = new BomTrimState("FamilyInstance", 10, "mesh/placement", "mesh materials", "all parameters",
+        new[] { new BomTrimLink(20, "portA->endA"), new BomTrimLink(30, "portB->endB") },
+        new[] { new BomTrimPort("portA", "(0,0,1)"), new BomTrimPort("portB", "(0,0,-1)") });
     var after = before with { Connections = before.Connections.Reverse().ToArray() };
     Assert(BomTrimStateCheck.Unchanged(before, after, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
 });
@@ -1788,7 +1804,8 @@ Check("BOM gap handoff replaces only the exact far port when both ends meet one 
     var near = new BomTrimLink(20, "near fittingPort->originalA");
     var far = new BomTrimLink(20, "far fittingPort->originalB");
     var replacement = far with { OwnerId = 99 };
-    var before = new BomTrimState("FamilyInstance", 10, "unchanged geometry", "unchanged parameters", new[] { near, far });
+    var before = new BomTrimState("FamilyInstance", 10, "unchanged geometry", "unchanged materials", "unchanged parameters",
+        new[] { near, far }, new[] { new BomTrimPort("fittingPort", "(0,0,1)") });
     var after = before with { Connections = new[] { near, replacement } };
     var remap = new Dictionary<BomTrimLink, BomTrimLink> { [far] = replacement };
     Assert(BomTrimStateCheck.Unchanged(before, after, remap, out _));
@@ -1798,19 +1815,20 @@ Check("BOM gap handoff replaces only the exact far port when both ends meet one 
 });
 Check("BOM snapshot guard rejects moved or reshaped fittings and changed native types", () =>
 {
-    var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", Array.Empty<BomTrimLink>());
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "materials", "parameters", Array.Empty<BomTrimLink>(), Array.Empty<BomTrimPort>());
     foreach (var changed in new[] { before with { Geometry = "moved" }, before with { TypeId = 11 }, before with { RuntimeType = "DirectShape" } })
         Assert(!BomTrimStateCheck.Unchanged(before, changed, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
 });
 Check("BOM snapshot guard preserves parameter and schedule data", () =>
 {
-    var before = new BomTrimState("FamilyInstance", 10, "geometry", "Mark=1;size=50", Array.Empty<BomTrimLink>());
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "materials", "Mark=1;size=50", Array.Empty<BomTrimLink>(), Array.Empty<BomTrimPort>());
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Parameters = "Mark=1;size=25" }, new Dictionary<BomTrimLink, BomTrimLink>(), out var reason));
     Assert(reason.Contains("Parameter/schedule"));
 });
 Check("BOM snapshot guard rejects disconnections, extra links and unverified state", () =>
 {
-    var before = new BomTrimState("FamilyInstance", 10, "geometry", "parameters", new[] { new BomTrimLink(20, "same port") });
+    var before = new BomTrimState("FamilyInstance", 10, "geometry", "materials", "parameters",
+        new[] { new BomTrimLink(20, "same port") }, new[] { new BomTrimPort("same port", "(0,0,1)") });
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = Array.Empty<BomTrimLink>() }, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = before.Connections.Concat(before.Connections).ToArray() }, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
     Assert(!BomTrimStateCheck.Unchanged(null, before, new Dictionary<BomTrimLink, BomTrimLink>(), out _));
@@ -1819,7 +1837,8 @@ Check("BOM snapshot guard rejects disconnections, extra links and unverified sta
 Check("BOM gap never permits dropping an original outer connection", () =>
 {
     var near = new BomTrimLink(20, "near port"); var far = new BomTrimLink(20, "far port");
-    var before = new BomTrimState("FamilyInstance", 10, "fixed geometry", "fixed parameters", new[] { near, far });
+    var before = new BomTrimState("FamilyInstance", 10, "fixed geometry", "fixed materials", "fixed parameters",
+        new[] { near, far }, new[] { new BomTrimPort("near port", "(0,0,1)"), new BomTrimPort("far port", "(0,0,-1)") });
     var remap = new Dictionary<BomTrimLink, BomTrimLink> { [far] = far with { OwnerId = 99 } };
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { near } }, remap, out _));
     Assert(!BomTrimStateCheck.Unchanged(before, before with { Connections = new[] { far with { OwnerId = 99 } } }, remap, out _));
