@@ -1,7 +1,10 @@
 [CmdletBinding()]
 param(
     [string]$RevitInstallDir = '',
-    [switch]$Yes
+    [switch]$Yes,
+    # Build and test the latest commit while Revit keeps running. Installation happens on the
+    # next run, after Revit is closed, and takes seconds because nothing is downloaded or built.
+    [switch]$Stage
 )
 $ErrorActionPreference = 'Stop'
 
@@ -19,7 +22,9 @@ try {
     try { $locked = $mutex.WaitOne(0) }
     catch [Threading.AbandonedMutexException] { $locked = $true }
     if (-not $locked) { throw 'Another SmoothRoute updater is already running. Close it before retrying.' }
-    if (Get-Process -Name Revit -ErrorAction SilentlyContinue) { throw 'Close ALL Revit sessions, then run the updater again.' }
+    if ((Get-Process -Name Revit -ErrorAction SilentlyContinue) -and -not $Stage) {
+        throw 'Close ALL Revit sessions, then run the updater again. Revit cannot reload an add-in while it runs: use -Stage to download, build and test the update while Revit stays open, then run the updater once more after closing Revit to install it in seconds.'
+    }
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'Install the .NET 8 SDK (x64), then reopen this updater. The runtime alone is not enough.' }
     $settings = $null
     if (Test-Path -LiteralPath $configPath) { $settings = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json }
@@ -52,18 +57,50 @@ try {
         Write-Host 'This commit was already installed by the updater. No update is needed.'
         return
     }
+    $stagingRoot = Join-Path $env:LOCALAPPDATA 'SmoothRoute\Updater\staged'
+    if (-not $Stage -and $settings -and $settings.StagedCommit -eq $sha -and $settings.StagedRoot) {
+        $stagedRoot = [string]$settings.StagedRoot
+        $stagedInstaller = Join-Path $stagedRoot 'scripts\Install-Revit.ps1'
+        if (Test-Path -LiteralPath $stagedInstaller) {
+            Write-Host "Installing the build that was staged earlier for $sha. No download, no build."
+            & $stagedInstaller -RevitInstallDir $RevitInstallDir -SkipBuild
+            Write-Host "Update installed successfully: $sha"
+            Write-Host 'Restart Revit and smoke-test on a disposable project copy before using real work.'
+            try { Remove-Item -LiteralPath (Split-Path -Parent $stagedRoot) -Recurse -Force }
+            catch { Write-Warning "The update succeeded, but the staged source could not be removed: $stagedRoot" }
+            $work = $null
+            return
+        }
+    }
     Write-Host 'This downloads, builds and runs source scripts from the repository above. Only proceed if you trust it.'
     Write-Host 'The installer runs the core tests/build before replacing the DLL and backs up the previous install.'
     if (-not $Yes) {
         $answer = Read-Host 'Download and install this commit? [y/N]'
         if ($answer -notmatch '^(?i:y|yes)$') { Write-Host 'Cancelled. No install changes.'; return }
     }
-    $work = Join-Path ([IO.Path]::GetTempPath()) ('SmoothRoute-update-' + [Guid]::NewGuid().ToString('N'))
+    if ($Stage) {
+        # Only one staged build is kept: the newest. A stale stage must never be installed by accident.
+        if (Test-Path -LiteralPath $stagingRoot) {
+            try {
+                Get-ChildItem -LiteralPath $stagingRoot -Directory |
+                    Where-Object { $_.Name -ne $sha } |
+                    Remove-Item -Recurse -Force -ErrorAction Stop
+            }
+            catch { Write-Warning "An older staged build could not be removed: $($_.Exception.Message)" }
+        }
+        $work = Join-Path (Join-Path $stagingRoot $sha) 'download'
+        if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
+        Write-Host "Staging into: $work"
+    }
+    else {
+        $work = Join-Path ([IO.Path]::GetTempPath()) ('SmoothRoute-update-' + [Guid]::NewGuid().ToString('N'))
+    }
     New-Item -ItemType Directory -Path $work | Out-Null
     $archive = Join-Path $work 'source.zip'
     Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/$repository/archive/$sha.zip" -Headers $headers -OutFile $archive
     $extract = Join-Path $work 'source'
     Expand-Archive -LiteralPath $archive -DestinationPath $extract
+    if ($Stage) { try { Remove-Item -LiteralPath $archive -Force } catch { } }
     $roots = @(Get-ChildItem -LiteralPath $extract -Directory)
     if ($roots.Count -ne 1) { throw 'The downloaded archive has an unexpected folder layout.' }
     $root = $roots[0].FullName
@@ -73,7 +110,27 @@ try {
     }
     # Installation records this exact commit only after a successful build and copy.
     @{ Commit = $sha } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root '.smoothroute-update.json') -Encoding UTF8
+    if ($Stage) {
+        Write-Host 'Building and testing while Revit stays open...'
+        & (Join-Path $root 'scripts\Build-Revit.ps1') -RevitInstallDir $RevitInstallDir
+        $stagedDll = Join-Path $root 'revit\SmoothRoute.Addin\bin\Release\net8.0-windows\SmoothRoute.Addin.dll'
+        if (-not (Test-Path -LiteralPath $stagedDll)) { throw 'The staged build produced no add-in DLL.' }
+        $updaterConfig = Split-Path -Parent $configPath
+        New-Item -ItemType Directory -Force -Path $updaterConfig | Out-Null
+        $record = if ($settings) { $settings } else { [pscustomobject]@{} }
+        $record | Add-Member -NotePropertyName StagedCommit -NotePropertyValue $sha -Force
+        $record | Add-Member -NotePropertyName StagedRoot -NotePropertyValue $root -Force
+        $record | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+        Write-Host ''
+        Write-Host "Staged and tested: $sha"
+        Write-Host 'Nothing was installed yet, and Revit did not need to close. Revit loads an add-in once per session and cannot reload it.'
+        Write-Host 'When you are ready: close Revit, then run this same updater again. It installs the staged build in seconds.'
+        $work = $null
+        return
+    }
     & $installer -RevitInstallDir $RevitInstallDir
+    try { if (Test-Path -LiteralPath $stagingRoot) { Remove-Item -LiteralPath $stagingRoot -Recurse -Force } }
+    catch { Write-Warning "The update succeeded, but an older staged build could not be removed: $stagingRoot" }
     Write-Host "Update installed successfully: $sha"
     Write-Host 'Restart Revit and smoke-test on a disposable project copy before using real work.'
     try { Remove-Item -LiteralPath $work -Recurse -Force }
