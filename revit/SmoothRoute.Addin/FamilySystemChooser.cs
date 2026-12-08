@@ -62,7 +62,7 @@ internal static class FamilySystemChooser
         };
         // Type-ahead on the visible label, so "CHWR" then Enter picks it without the mouse.
         TextSearch.SetTextPath(list, nameof(Choice.Label));
-        var root = new DockPanel();
+        var root = new DockPanel { LastChildFill = true };
         var instruction = new TextBlock
         {
             Text = "This equipment port does not fix a system classification by itself, so choose the " +
@@ -74,20 +74,32 @@ internal static class FamilySystemChooser
         };
         DockPanel.SetDock(instruction, Dock.Top);
         root.Children.Add(instruction);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8) };
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8)
+        };
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(buttons);
+        // The list must be the LAST child: a DockPanel gives the rest of the window to its last
+        // child. Without this the window shows only the text and two stretched buttons - the list
+        // is there but has no room, which is exactly how this shipped once.
+        root.Children.Add(list);
         var window = new Window
         {
             Title = "SmoothRoute — choose the route system type",
-            Width = 640, Height = 320, MinWidth = 480, MinHeight = 240,
+            Width = 640, Height = 380, MinWidth = 480, MinHeight = 300,
             Content = root, WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
         _ = new WindowInteropHelper(window) { Owner = owner };
-        var accept = new Button { Content = "Use this system type", IsDefault = true, MinWidth = 160, Margin = new Thickness(4) };
-        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 80, Margin = new Thickness(4) };
+        var accept = new Button { Content = "Use this system type", IsDefault = true, MinWidth = 160, Padding = new Thickness(16, 4, 16, 4), Margin = new Thickness(4) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 80, Padding = new Thickness(16, 4, 16, 4), Margin = new Thickness(4) };
         accept.Click += (_, _) => window.DialogResult = true;
         list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is Choice) window.DialogResult = true; };
+        // Typing must land on the list for the type-ahead to work at all.
+        window.Loaded += (_, _) => list.Focus();
         buttons.Children.Add(accept);
         buttons.Children.Add(cancel);
         if (window.ShowDialog() != true) return false;
