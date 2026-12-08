@@ -14,6 +14,26 @@ accepts what validation rejects, a browser-lab type error.
 
 All three are dependency-free of Autodesk: no secrets, no activation, no Revit install.
 
+## See the results without installing anything
+
+Nothing here needs Revit — not the runner, not your PC.
+
+1. **In GitHub (no local install at all):** open
+   [Actions → CI](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/actions/workflows/ci.yml).
+   Each row is a commit. Click one, and the run page shows a **summary per job** — result, how
+   many checks passed, and what each job does and does not prove — with the full log one click
+   further down.
+2. **On demand, without pushing a commit:** on that page press **Run workflow** (branch `main`,
+   or your own branch). That is the `workflow_dispatch` trigger; it tests the branch as it stands
+   right now.
+3. **On your PC, no Revit needed:** the .NET 8 SDK is enough for the core checks, Node 22 for the
+   browser lab. See *Reproduce locally* below. The browser lab also has an interactive mode
+   (`npm ci` then `npm run dev`) where you can click through the routing geometry in a browser.
+4. The README shows a **CI badge** for `main`; green means the headless half is happy.
+
+CI still cannot compile the add-in itself (no Autodesk DLL on a hosted runner), so a green run is
+a necessary but not sufficient signal — see the next section.
+
 ## What it can **not** prove
 
 `RevitAPI.dll` / `RevitAPIUI.dll` are licensed and cannot be installed on a hosted

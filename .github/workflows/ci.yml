@@ -51,7 +51,23 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input payload.json > /dev/null
       - name: Summarize
         if: always()
-        run: echo "Core checks cover geometry, plane snapping, branch angles, wye pre-flight and BOM state; see docs/testing.md."
+        run: |
+          checks=$(grep -c '^PASS ' core-checks.log 2>/dev/null || true)
+          checks=${checks:-0}
+          summary=$(grep -E 'geometry tests passed' core-checks.log 2>/dev/null | tail -n 1 || true)
+          {
+            echo "### Core checks (Revit-free)"
+            echo ""
+            echo "- Result: **${{ job.status }}**"
+            echo "- Checks passing: **${checks}**"
+            echo "- Verdict line: ${summary:-none (the run stopped before the summary)}"
+            echo ""
+            echo "Covers route normalisation, plane/Ortho/diagonal snapping, branch and wye angles,"
+            echo "45 and 90 degree bend modes, the suggestion scoring engine, clash clearance,"
+            echo "source/finish pre-flight wording, pipe lengthening and BOM state."
+            echo "Cannot cover anything needing RevitAPI.dll, real fitting content or a transaction —"
+            echo "those are the in-host smoke tests in docs/testing.md."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   csharp-syntax:
     name: C# syntax
@@ -64,6 +80,18 @@ jobs:
       - run: python -m pip install --disable-pip-version-check tree_sitter tree_sitter_c_sharp
       - run: python scripts/check-csharp-syntax.py
       - run: python scripts/check-revit-usings.py
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "### C# syntax"
+            echo ""
+            echo "- Result: **${{ job.status }}**"
+            echo ""
+            echo "Every add-in and test C# file parses (tree-sitter), no interpolated conditional is"
+            echo "missing its parentheses, and files using Pipe/Duct/Conduit in type position import"
+            echo "their Revit namespace. Signatures and members still need the host build."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   browser-lab:
     name: Browser lab
@@ -77,3 +105,15 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Summarize
+        if: always()
+        run: |
+          {
+            echo "### Browser lab"
+            echo ""
+            echo "- Result: **${{ job.status }}**"
+            echo ""
+            echo "The Revit-free routing lab typechecks and its routing tests pass. To click through the"
+            echo "same logic on your own PC without Revit: npm ci, then npm run dev, and open the printed"
+            echo "localhost URL."
+          } >> "$GITHUB_STEP_SUMMARY"
