@@ -1,11 +1,11 @@
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 
 namespace SmoothRoute;
 
-// Pre-flight for suggestion routing: does the picked type have the elbow content a proposal will
-// need? It reads the type's own routing preferences, so it answers exactly the same way for
-// pipe, duct and conduit instead of assuming one category's content.
+// Pre-flight for suggestion routing: does the picked type have the elbow and junction content a
+// proposal will need? Reads the type's own routing preferences for pipe, duct and conduit.
 internal static class SuggestionContent
 {
     public static string Describe(Document document, ElementId typeId, string category, SuggestionBends bends)
@@ -38,6 +38,28 @@ internal static class SuggestionContent
             return PipeJunctionPreference.ReadJunctionContent(main).HasJunctionRules
                 ? string.Empty
                 : "no junction/takeoff rule on this pipe type · a tap cannot be created; set the type's Preferred Junction Type to Tee, add tap content, or connect to an end instead";
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
+
+    // A middle connection on a duct splits the main and inserts a 3-port Tee. Warn when the duct
+    // type has no Junctions rule or is set to Tap without naming a Tee family.
+    public static string DescribeDuctMiddle(Document document, ElementId runId)
+    {
+        try
+        {
+            if (document.GetElement(runId) is not Duct duct) return string.Empty;
+            if (document.GetElement(duct.GetTypeId()) is not DuctType ductType) return string.Empty;
+            var junctions = FittingContentReader.Read(document, duct.GetTypeId(), RoutingPreferenceRuleGroupType.Junctions);
+            if (!junctions.HasRules)
+                return "no junction rule on this duct type · Middle splits with a Tee, so add a Tee rule or connect at End";
+            if (ductType.RoutingPreferenceManager.PreferredJunctionType == PreferredJunctionType.Tap &&
+                !junctions.Names.Any(n => n.Contains("tee", StringComparison.OrdinalIgnoreCase)))
+                return "duct type Preferred Junction Type is Tap with no Tee family named in Junctions · Middle uses a split Tee, so set the duct type to Tee or connect at End";
+            return string.Empty;
         }
         catch (Exception)
         {

@@ -50,18 +50,20 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                 : (IReadOnlyList<RouteTerminal>)start.EndTerminals
                     .Where(t => RouteGeometry.Distance(t.Point, SuggestionPicks.Mm(endSource.Origin)) < 1.0)
                     .ToList();
-            var startMiddleTerminals = middleSource is MidPipeConnection { Allows45Branch: true, WyeSupport: not WyeAvailability.Unavailable }
-                ? start.MiddleWyeTerminals
-                : start.MiddleTerminals;
+            var includeWye = middleSource is MidPipeConnection { Allows45Branch: true, WyeSupport: not WyeAvailability.Unavailable };
+            var startMiddleTerminals = middleSource is null
+                ? Array.Empty<RouteTerminal>()
+                : start.ReanchorMiddle(SuggestionPicks.Mm(middleSource.Origin), includeWye);
             var starts = startIsEnd ? startEndTerminals : startMiddleTerminals;
-            var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminals;
+            var allStarts = startEndTerminals.Concat(startMiddleTerminals).ToList();
+            var ends = targetIsEnd ? target.EndTerminals : target.MiddleTerminalsWithAligned(starts);
             var radius = source.IsPipe || source.IsConduit
                 ? source.DiameterMm / 2
                 : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
             var clearance = SuggestionObstacles.Collect(uiDocument.Document,
                 new[] { first.ElementId, second.ElementId },
-                start.EndTerminals.Concat(startMiddleTerminals).ToList(),
-                target.EndTerminals.Concat(target.MiddleTerminals).ToList(), radius);
+                allStarts,
+                target.EndTerminals.Concat(target.MiddleTerminalsWithAligned(allStarts)).ToList(), radius);
             var routeOptions = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
                 source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
             bool CanConnect(SuggestionOption option)
@@ -69,6 +71,11 @@ public sealed class ViewportSuggestCommand : IExternalCommand
                 try
                 {
                     if (RouteGeometry.Distance(option.Route.Points[0], SuggestionPicks.Mm(source.Origin)) > 1e-3) return false;
+                    if (!DuctRouteFrame.IsCompatible(
+                            start.ResolveDuctFrame(option.Route.Points[0], startIsEnd),
+                            target.ResolveDuctFrame(option.Route.Points[^1], targetIsEnd),
+                            option.Route.Points))
+                        return false;
                     source.ValidateDirection(Feet(option.Route.Points[1]));
                     _ = RouteDestination.Capture(uiDocument, routeOptions, Feet(option.Route.Points[^2]),
                         target.RunId, Feet(option.Route.Points[^1]), target.Takeoff, source.SourceId, endpoint: targetIsEnd);
@@ -91,17 +98,25 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             {
                 var unfiltered = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumLeg,
                     maxResults: 8, startLeadMm: startLead, endLeadMm: 2 * minimumLeg, accept: CanConnect);
+                var isRectDuct = !source.IsPipe && !source.IsConduit && (start.HasRectangularDuct || target.HasRectangularDuct);
                 throw new ArgumentException(unfiltered.Options.Count > 0
                     ? $"Every candidate route hits one of the {clearance.Count} nearby runs, fittings or equipment bodies. Choose another end or side, or route it manually."
-                    : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
+                    : isRectDuct
+                        ? "No twist-free rectangular duct route: these two ducts cannot be joined with 45° or 90° elbows without rolling the width×height cross-section or skewing a bend plane. Match cross-section orientation, try End ↔ Middle, or route manually."
+                        : "No buildable route: these two connectors cannot be joined with 45° or 90° fittings. Try the other end of each run, or route it manually.");
             }
-            var tapNote = startIsEnd ? "" : SuggestionContent.DescribeTapStart(uiDocument.Document, first.ElementId);
+            var startMiddleNote = startIsEnd ? "" : string.Join(" · ", new[]
+            {
+                SuggestionContent.DescribeTapStart(uiDocument.Document, first.ElementId),
+                SuggestionContent.DescribeDuctMiddle(uiDocument.Document, first.ElementId)
+            }.Where(note => note.Length > 0));
+            var endMiddleNote = targetIsEnd ? "" : SuggestionContent.DescribeDuctMiddle(uiDocument.Document, second.ElementId);
             ViewportRouteSession.StartSuggestions(application, source, target,
                 new ViewportSuggestionSetup(plan.Options,
                     startEndTerminals, startMiddleTerminals, target.EndTerminals, target.MiddleTerminals,
                     endSource, middleSource, startIsEnd, targetIsEnd, plan.TargetElbows, SuggestionBends.Both, minimumLeg,
-                    string.Join(" · ", new[] { plan.Note, tapNote }.Where(note => note.Length > 0)),
-                    clearance, plan.ReachableElbows));
+                    string.Join(" · ", new[] { plan.Note, startMiddleNote, endMiddleNote }.Where(note => note.Length > 0)),
+                    clearance, plan.ReachableElbows, start, target));
             return Result.Succeeded;
         }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }

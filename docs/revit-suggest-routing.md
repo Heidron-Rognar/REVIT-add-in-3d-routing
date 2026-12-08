@@ -38,16 +38,19 @@ No model change happens before Create, and the chosen proposal still goes throug
 
 ## Ducts and conduits
 
-The proposal maths, the bend rules, the detour, the fitting count and the clearance field are
-category agnostic — they only see points, radii and angles. What differs is **content and size**,
-which lives in Revit:
+Round ducts, rectangular ducts, pipes and conduits share the same suggestion engine, bend rules,
+obstacle clearance field and fitting-count controls, with duct-specific physics enforced before any
+proposal is shown:
 
-| Step | Pipe | Duct | Conduit |
+| Step | Pipe | Rectangular / Round Duct | Conduit |
 | --- | --- | --- | --- |
-| Size used for legs and clash | round diameter | widest side of the rectangular section, or the diameter | round diameter (trade size) |
-| Elbow content | from the type's routing preferences | same | same |
-| 45° availability | usually present | usually present | often 90° only |
-| Insulation | read from the pipe insulation | read from the duct insulation | none normally |
+| Size used for legs and clash | round diameter | widest side of the rectangular section (`max(W, H)`), or round diameter | round diameter (trade size) |
+| Rectangular cross-section & bend planes (`DuctRouteFrame`) | unrestricted (round) | **twist-free**: every elbow plane must align with the duct's hard or easy bend axis, and `DuctGeometry.TransportWidth` must arrive matching the target end or tee cross-section (`W × H` without a 90° roll) | unrestricted (round) |
+| Over / under obstacle bridges | signed `±` perpendicular detours (`[1×, 2×, 3×]` clearance) + 45° trapezoidal ramp bridges | same — goes cleanly **under** (`-Z`) or **over** (`+Z`) overhead ducts/beams in `90° only`, `45° + 90°` and `45° only` | same |
+| Middle branch side & tee spacing | prefers horizontal side branches over top/bottom dives on ties; offers aligned perpendicular stations on parallel targets | same, plus extra `3.5 × size` collar clearance from ends already connected to an existing tee/elbow when run length permits | same |
+| Rotated XY building grids | routes in local grid coordinates when connectors share a rotated XY frame | same | same |
+| Elbow & junction content | from the type's routing preferences | same (warns if Middle is used without a Tee rule) | same |
+| Insulation | read from `PipeInsulation` | read from `DuctInsulation` | none normally |
 
 **Verified in CI (no Revit):** the geometry, the 45/90-only rules, the detour family, the
 fitting-count filter and the clearance maths for both round and rectangular obstacles. Every

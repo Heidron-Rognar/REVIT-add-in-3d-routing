@@ -8,19 +8,72 @@ namespace SmoothRoute;
 
 // Turns one pick into every connection terminal that pick could offer, so the user can choose
 // "end → end", "end → middle", "middle → end" or "middle → middle" instead of letting the click
-// position decide. The proposal maths is Revit-free (SuggestionRouting/SuggestionSet); this file
-// only reads the model.
-//
-//   end terminals       -> one per free connector, outward along that connector (with direct
-//                          45°/90° elbow turn enabled when the run is long enough to seat one)
-//   middle terminals    -> four on the centreline foot, one per 90° perpendicular direction
-//   middle wye terminals-> those four plus the eight 45° wye/lateral directions on a pipe main
-internal sealed record SuggestedRun(ElementId RunId, IReadOnlyList<RouteTerminal> EndTerminals,
-    IReadOnlyList<RouteTerminal> MiddleTerminals, IReadOnlyList<RouteTerminal> MiddleWyeTerminals,
-    bool PreferEnd, bool Takeoff, string Label)
+// position decide. The proposal maths is Revit-free (SuggestionRouting/SuggestionSet/DuctRouteFrame);
+// this file only reads the model.
+internal sealed record SuggestedRun(
+    ElementId RunId,
+    IReadOnlyList<RouteTerminal> EndTerminals,
+    IReadOnlyList<RouteTerminal> MiddleTerminals,
+    IReadOnlyList<RouteTerminal> MiddleWyeTerminals,
+    bool PreferEnd,
+    bool Takeoff,
+    string Label,
+    IReadOnlyList<(RoutePoint Point, DuctTerminalFrame Frame)> EndDuctFrames,
+    DuctTerminalFrame? MiddleDuctFrame,
+    RoutePoint LineStartMm,
+    RoutePoint LineEndMm,
+    double SafeStartClearanceMm,
+    double SafeEndClearanceMm)
 {
     public bool CanEnd => EndTerminals.Count > 0;
     public bool CanMiddle => MiddleTerminals.Count > 0;
+    public bool HasRectangularDuct => MiddleDuctFrame?.IsRectangular == true || EndDuctFrames.Count > 0;
+
+    public DuctTerminalFrame? ResolveDuctFrame(RoutePoint terminalPoint, bool isEnd)
+    {
+        if (!isEnd) return MiddleDuctFrame;
+        for (var i = 0; i < EndDuctFrames.Count; i++)
+            if (RouteGeometry.Distance(EndDuctFrames[i].Point, terminalPoint) < 1.0)
+                return EndDuctFrames[i].Frame;
+        return null;
+    }
+
+    // Re-anchors middle terminals to an exact source origin (e.g. `middleSource.Origin`) so
+    // `ViewportRouteDraft.Replace` always sees an exact zero-gap start point.
+    public IReadOnlyList<RouteTerminal> ReanchorMiddle(RoutePoint originMm, bool includeWye)
+    {
+        var template = includeWye ? MiddleWyeTerminals : MiddleTerminals;
+        return template.Select(t => t with { Point = originMm }).ToList();
+    }
+
+    // For a destination connected at its middle, also offer the perpendicular foot directly
+    // across from each start terminal when that foot falls inside the safe tee zone. On two
+    // parallel ducts or pipes this unlocks 0-elbow straight joins and single-plane 4-elbow
+    // bridges over obstacles without losing the user's clicked station as an alternative.
+    public IReadOnlyList<RouteTerminal> MiddleTerminalsWithAligned(IReadOnlyList<RouteTerminal> starts)
+    {
+        if (MiddleTerminals.Count == 0 || starts.Count == 0) return MiddleTerminals;
+        var runVec = ViewportGeometry.Subtract(LineEndMm, LineStartMm);
+        var runLen = RouteGeometry.Distance(LineStartMm, LineEndMm);
+        if (runLen <= SafeStartClearanceMm + SafeEndClearanceMm + 1.0) return MiddleTerminals;
+        var axis = ViewportGeometry.Scale(runVec, 1 / runLen);
+        var perps = BranchGeometry.PerpendicularDirections(axis);
+
+        var combined = new List<RouteTerminal>(MiddleTerminals.Count + 8);
+        foreach (var anchor in starts.Select(s => s.Point))
+        {
+            var t = ViewportGeometry.Dot(ViewportGeometry.Subtract(anchor, LineStartMm), axis);
+            if (t < SafeStartClearanceMm || t > runLen - SafeEndClearanceMm) continue;
+            var aligned = ViewportGeometry.Add(LineStartMm, ViewportGeometry.Scale(axis, t));
+            if (MiddleTerminals.Any(m => RouteGeometry.Distance(m.Point, aligned) < 50) ||
+                combined.Any(m => RouteGeometry.Distance(m.Point, aligned) < 50))
+                continue;
+            foreach (var dir in perps)
+                combined.Add(new RouteTerminal(aligned, dir));
+        }
+        combined.AddRange(MiddleTerminals);
+        return combined;
+    }
 }
 
 internal static class SuggestionPicks
@@ -44,30 +97,68 @@ internal static class SuggestionPicks
         var category = run is Pipe ? "PIPE" : run is Conduit ? "CONDUIT" : "DUCT";
         var view = uiDocument.ActiveView;
         var pick = reference.GlobalPoint;
-        var clearance = Clearance(document, run);
-        var canTurnAtEnd = line.Length * 304.8 >= 2 * clearance;
+        var size = MaxSizeMm(ends);
+        var clearance = Math.Max(100, Math.Max(2 * size, document.Application.ShortCurveTolerance * 304.8 * 1.01));
+        var lineStartMm = Mm(line.GetEndPoint(0));
+        var lineEndMm = Mm(line.GetEndPoint(1));
+        var runLengthMm = RouteGeometry.Distance(lineStartMm, lineEndMm);
+        var canTurnAtEnd = runLengthMm >= 2 * clearance;
 
         // Every free connector is a candidate end. A connected connector cannot be one.
         var endTerminals = new List<RouteTerminal>(2);
+        var endDuctFrames = new List<(RoutePoint Point, DuctTerminalFrame Frame)>(2);
         var nearestFreeEndMm = double.MaxValue;
         foreach (var end in ends.Where(c => !c.IsConnected))
         {
             var origin = Mm(end.Origin);
-            endTerminals.Add(new RouteTerminal(origin, Direction(end.CoordinateSystem.BasisZ),
-                AllowTurnAtTerminal: canTurnAtEnd));
+            var outward = Direction(end.CoordinateSystem.BasisZ);
+            endTerminals.Add(new RouteTerminal(origin, outward, AllowTurnAtTerminal: canTurnAtEnd));
+            if (run is Duct && end.Shape == ConnectorProfileType.Rectangular)
+            {
+                endDuctFrames.Add((origin, new DuctTerminalFrame(
+                    IsRectangular: true, IsBranch: false,
+                    WidthMm: end.Width * 304.8, HeightMm: end.Height * 304.8,
+                    TangentOrAxis: outward, WidthAxis: Direction(end.CoordinateSystem.BasisX))));
+            }
             nearestFreeEndMm = Math.Min(nearestFreeEndMm, RouteGeometry.Distance(origin, Mm(pick)));
         }
 
-        // The middle needs the same view-plane projection and clearance the branch pickers use,
-        // so a suggestion never starts where the tee/tap would be refused.
+        DuctTerminalFrame? middleDuctFrame = null;
+        if (run is Duct)
+        {
+            var profile = ends.OrderBy(c => c.Origin.DistanceTo(line.GetEndPoint(1))).First();
+            if (profile.Shape == ConnectorProfileType.Rectangular)
+            {
+                middleDuctFrame = new DuctTerminalFrame(
+                    IsRectangular: true, IsBranch: true,
+                    WidthMm: profile.Width * 304.8, HeightMm: profile.Height * 304.8,
+                    TangentOrAxis: Direction(line.Direction),
+                    WidthAxis: Direction(profile.CoordinateSystem.BasisX));
+            }
+        }
+
+        // Compute safe end clearances for splitting a tee: a duct end that is already connected
+        // to an existing tee/elbow needs extra collar room (`3.5 * size` when length permits) so
+        // two rectangular tees never collide and leave a split stub unconnected.
+        var startConnector = ends.OrderBy(c => RouteGeometry.Distance(Mm(c.Origin), lineStartMm)).First();
+        var endConnector = ends.First(c => c.Id != startConnector.Id);
+        var (safeStartMm, safeEndMm) = SafeMiddleClearances(
+            run is Duct, size, clearance, runLengthMm, startConnector.IsConnected, endConnector.IsConnected);
+
         var middleTerminals = new List<RouteTerminal>(4);
         var middleWyeTerminals = new List<RouteTerminal>(12);
         var middleIssue = "";
         try
         {
-            var interior = BranchGeometry.ProjectPick(Mm(line.GetEndPoint(0)), Mm(line.GetEndPoint(1)), Mm(pick),
+            var interior = BranchGeometry.ProjectPick(lineStartMm, lineEndMm, Mm(pick),
                 Direction(view.RightDirection), Direction(view.UpDirection), clearance);
             var axis = Direction(line.Direction);
+            if (runLengthMm > safeStartMm + safeEndMm)
+            {
+                var t = ViewportGeometry.Dot(ViewportGeometry.Subtract(interior, lineStartMm), axis);
+                var clampedT = Math.Clamp(t, safeStartMm, runLengthMm - safeEndMm);
+                interior = ViewportGeometry.Add(lineStartMm, ViewportGeometry.Scale(axis, clampedT));
+            }
             middleTerminals.AddRange(BranchGeometry.PerpendicularDirections(axis)
                 .Select(direction => new RouteTerminal(interior, direction)));
             middleWyeTerminals.AddRange(middleTerminals);
@@ -84,17 +175,34 @@ internal static class SuggestionPicks
             : $"END or BRANCH ({middleTerminals.Count} sides)";
         var label = $"{category} {run.Id} · {modes}";
         return new SuggestedRun(run.Id, endTerminals, middleTerminals, middleWyeTerminals,
-            PreferEnd: endTerminals.Count > 0 && nearestFreeEndMm <= EndPickMm, takeoff, label);
+            PreferEnd: endTerminals.Count > 0 && nearestFreeEndMm <= EndPickMm, takeoff, label,
+            endDuctFrames, middleDuctFrame, lineStartMm, lineEndMm, safeStartMm, safeEndMm);
     }
 
-    private static double Clearance(Document document, MEPCurve run)
+    private static (double StartMm, double EndMm) SafeMiddleClearances(
+        bool isDuct, double sizeMm, double baseClearanceMm, double runLengthMm,
+        bool startConnected, bool endConnected)
     {
-        var size = run.ConnectorManager.Connectors.Cast<Connector>()
-            .Where(c => c.ConnectorType == ConnectorType.End)
-            .Select(c => c.Shape == ConnectorProfileType.Round ? c.Radius * 2 * 304.8 : Math.Max(c.Width, c.Height) * 304.8)
-            .DefaultIfEmpty(0).Max();
-        return Math.Max(100, Math.Max(2 * size, document.Application.ShortCurveTolerance * 304.8 * 1.01));
+        if (!isDuct || (!startConnected && !endConnected) || runLengthMm <= 2 * baseClearanceMm)
+            return (baseClearanceMm, baseClearanceMm);
+        var preferred = Math.Max(baseClearanceMm, 3.5 * sizeMm);
+        var wantStart = startConnected ? preferred : baseClearanceMm;
+        var wantEnd = endConnected ? preferred : baseClearanceMm;
+        if (wantStart + wantEnd <= runLengthMm) return (wantStart, wantEnd);
+        if (startConnected && endConnected)
+        {
+            var half = Math.Max(baseClearanceMm, runLengthMm * 0.5);
+            return (half, half);
+        }
+        var extra = Math.Max(0, runLengthMm - 2 * baseClearanceMm);
+        return startConnected
+            ? (baseClearanceMm + extra, baseClearanceMm)
+            : (baseClearanceMm, baseClearanceMm + extra);
     }
+
+    private static double MaxSizeMm(IEnumerable<Connector> ends) =>
+        ends.Select(c => c.Shape == ConnectorProfileType.Round ? c.Radius * 2 * 304.8 : Math.Max(c.Width, c.Height) * 304.8)
+            .DefaultIfEmpty(0).Max();
 
     internal static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);
     internal static RoutePoint Direction(XYZ p) => new(p.X, p.Y, p.Z);

@@ -101,8 +101,10 @@ public static class SuggestionSet
         var ranked = (ranking == SuggestionRanking.Shortest
             ? unique.OrderBy(option => Math.Round(option.Route.LengthMm, 3))
                     .ThenBy(option => option.Route.Elbows)
+                    .ThenBy(option => VerticalTerminals(starts[option.StartIndex], ends[option.EndIndex]))
                     .ThenBy(option => starts[option.StartIndex].Is45Branch ? 1 : 0)
             : unique.OrderBy(option => option.Route.Elbows)
+                    .ThenBy(option => VerticalTerminals(starts[option.StartIndex], ends[option.EndIndex]))
                     .ThenBy(option => Math.Round(option.Route.LengthMm, 1))
                     .ThenBy(option => starts[option.StartIndex].Is45Branch ? 1 : 0)
                     .ThenBy(option => option.Route.LengthMm))
@@ -117,6 +119,15 @@ public static class SuggestionSet
     public static string Describe(IReadOnlyList<SuggestionOption> options, int index) => options.Count == 0
         ? "No suggestion fits these two connections. Draw the route manually."
         : $"Suggestion {Math.Clamp(index, 1, options.Count)}/{options.Count} · {options[Math.Clamp(index - 1, 0, options.Count - 1)].Label}";
+
+    private static int VerticalTerminals(RouteTerminal start, RouteTerminal end) =>
+        (IsVertical(start.Outward) ? 1 : 0) + (IsVertical(end.Outward) ? 1 : 0);
+
+    private static bool IsVertical(RoutePoint v)
+    {
+        var len = Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);
+        return len > 1e-9 && Math.Abs(v.Z) / len >= 0.99;
+    }
 
     private static string Key(IReadOnlyList<RoutePoint> points) =>
         string.Join(";", points.Select(p => $"{Math.Round(p.X, 1)},{Math.Round(p.Y, 1)},{Math.Round(p.Z, 1)}"));

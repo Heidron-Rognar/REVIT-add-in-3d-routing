@@ -87,82 +87,116 @@ public static class SuggestionRouting
         if (bends == SuggestionBends.Only90 && style == SuggestionStyle.Allow45)
             style = SuggestionStyle.Orthogonal;
 
-        var u0 = TerminalDirection(start.Outward, "start", style, bends);
-        var u1 = TerminalDirection(end.Outward, "end", style, bends);
         var separation = RouteGeometry.Distance(start.Point, end.Point);
         if (separation <= minimumSegmentMm)
             throw new ArgumentException($"The two connection points are only {separation:0} mm apart and this size needs {minimumSegmentMm:0} mm either side of a bend. Route this pair manually.");
 
+        var (frame, localStart, localEnd, u0, u1) = ResolveFrame(start, end, style, bends);
         var lead0 = startLeadMm > 0 ? startLeadMm : minimumSegmentMm;
         var lead1 = endLeadMm > 0 ? endLeadMm : minimumSegmentMm;
         // When an open-end source lengthens straight along its own axis, no fitting is placed at
         // `start.Point` itself, so one `minimumSegmentMm` is already clean straight pipe before
         // the first elbow when a wider lead would overshoot a tight offset.
-        var requiredStart = start.AllowTurnAtTerminal ? minimumSegmentMm : lead0;
+        var requiredStart = localStart.AllowTurnAtTerminal ? minimumSegmentMm : lead0;
         var requiredEnd = lead1;
 
         var found = new List<(RouteSuggestion Suggestion, int TerminalTurns)>();
-        void Accept(IReadOnlyList<RoutePoint> raw, bool detour)
+        void Accept(IReadOnlyList<RoutePoint> rawLocal, bool detour)
         {
-            if (Simplify(raw) is not { } simplified) return;
-            foreach (var candidate in Candidates(simplified, start, end, u0, u1, style, bends,
+            if (Simplify(rawLocal) is not { } simplifiedLocal) return;
+            foreach (var localCandidate in Candidates(simplifiedLocal, localStart, localEnd, u0, u1, style, bends,
                          minimumSegmentMm, requiredStart, requiredEnd))
             {
-                if (clearance is not null && !clearance.IsClear(candidate)) continue;
-                var measured = Measure(candidate, u0, u1, detour);
+                var worldCandidate = frame.IsIdentity
+                    ? localCandidate
+                    : localCandidate.Select(frame.ToWorldPoint).ToArray();
+                if (clearance is not null && !clearance.IsClear(worldCandidate)) continue;
+                var measured = Measure(worldCandidate, localCandidate, u0, u1, detour);
                 if (!MatchesBends(measured, bends, start, end)) continue;
-                found.Add((measured, CountTerminalTurns(candidate, u0, u1)));
+                found.Add((measured, CountTerminalTurns(localCandidate, u0, u1)));
             }
         }
 
         // 1) Exact 0-, 1- and 2-elbow direct/intersection solutions (collinear, 1-elbow 45° or 90°
         //    ray intersections, and open-end elbow turns).
-        foreach (var direct in DirectCandidates(start, end, u0, u1, style, bends, minimumSegmentMm))
+        foreach (var direct in DirectCandidates(localStart, localEnd, u0, u1, style, bends, minimumSegmentMm))
             Accept(direct, detour: false);
 
         // 2) Multi-segment staircase and planar 45° families across lead sets.
         var leadPairs = new List<(double Start, double End)> { (lead0, lead1) };
+        // Chamfer45 backs off by at most one `minimumSegmentMm` per cut corner, so adding one
+        // `minimumSegmentMm` preserves the requested lead without doubling a large duct lead to 4×.
         if (bends == SuggestionBends.Only45)
-            leadPairs.Add((2 * lead0, 2 * lead1));
-        if (start.AllowTurnAtTerminal && lead0 > minimumSegmentMm + Tol)
+            leadPairs.Add((lead0 + minimumSegmentMm, lead1 + minimumSegmentMm));
+        if (localStart.AllowTurnAtTerminal && lead0 > minimumSegmentMm + Tol)
             leadPairs.Add((minimumSegmentMm, lead1));
 
         var detourWidths = new List<double>();
         if (detourMm > 0)
         {
-            var baseDetour = Math.Max(detourMm, minimumSegmentMm);
-            detourWidths.Add(baseDetour);
-            // Cutting two back-to-back 90° corners on a sideways detour needs straight left in the
-            // middle leg; 3 × minimumSegmentMm leaves a full minimum leg after two cuts.
-            if (bends == SuggestionBends.Only45 && 3 * minimumSegmentMm > baseDetour + Tol)
-                detourWidths.Add(3 * minimumSegmentMm);
+            foreach (var step in new[] { Math.Max(detourMm, minimumSegmentMm), 2 * minimumSegmentMm, 3 * minimumSegmentMm })
+                if (detourWidths.All(existing => Math.Abs(existing - step) > Tol))
+                    detourWidths.Add(step);
         }
 
         foreach (var (leadStart, leadEnd) in leadPairs)
         {
-            var s0 = ViewportGeometry.Add(start.Point, ViewportGeometry.Scale(u0, leadStart));
-            var e0 = ViewportGeometry.Add(end.Point, ViewportGeometry.Scale(u1, leadEnd));
+            var s0 = ViewportGeometry.Add(localStart.Point, ViewportGeometry.Scale(u0, leadStart));
+            var e0 = ViewportGeometry.Add(localEnd.Point, ViewportGeometry.Scale(u1, leadEnd));
             var delta = ViewportGeometry.Subtract(e0, s0);
             void Consider(IReadOnlyList<RoutePoint> moves, bool detour)
             {
-                var points = new List<RoutePoint>(moves.Count + 3) { start.Point, s0 };
+                var points = new List<RoutePoint>(moves.Count + 3) { localStart.Point, s0 };
                 var cursor = s0;
                 foreach (var move in moves) { cursor = ViewportGeometry.Add(cursor, move); points.Add(cursor); }
-                points.Add(end.Point);
+                points.Add(localEnd.Point);
                 Accept(points, detour);
             }
             foreach (var moves in MoveFamilies(delta, style))
             {
-                foreach (var order in Permutations(moves)) Consider(order, detour: false);
-                foreach (var detour in detourWidths)
-                    foreach (var axis in PerpendicularAxes(u0))
-                        foreach (var order in Permutations(moves))
+                foreach (var order in Permutations(moves))
+                {
+                    Consider(order, detour: false);
+                    foreach (var detour in detourWidths)
+                    {
+                        foreach (var axis in PerpendicularAxes(u0))
+                            foreach (var sign in new[] { 1d, -1d })
+                            {
+                                var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, sign * detour) };
+                                loop.AddRange(order);
+                                loop.Add(ViewportGeometry.Scale(axis, -sign * detour));
+                                Consider(loop, detour: true);
+                            }
+
+                        if (style == SuggestionStyle.Allow45)
                         {
-                            var loop = new List<RoutePoint>(order.Count + 2) { ViewportGeometry.Scale(axis, detour) };
-                            loop.AddRange(order);
-                            loop.Add(ViewportGeometry.Scale(axis, -detour));
-                            Consider(loop, detour: true);
+                            for (var k = 0; k < order.Count; k++)
+                            {
+                                var move = order[k];
+                                var nonZeroAxes = (Math.Abs(move.X) > Tol ? 1 : 0) +
+                                                  (Math.Abs(move.Y) > Tol ? 1 : 0) +
+                                                  (Math.Abs(move.Z) > Tol ? 1 : 0);
+                                if (nonZeroAxes != 1) continue;
+                                var moveLen = RouteGeometry.Distance(new RoutePoint(0, 0, 0), move);
+                                if (moveLen < 2 * detour + minimumSegmentMm * 0.5 + Tol) continue;
+                                var dirM = ViewportGeometry.Scale(move, 1 / moveLen);
+                                foreach (var perp in PerpendicularAxes(dirM))
+                                    foreach (var sign in new[] { 1d, -1d })
+                                    {
+                                        var side = ViewportGeometry.Scale(perp, sign * detour);
+                                        var ramp = ViewportGeometry.Scale(dirM, detour);
+                                        var bridged = new List<RoutePoint>(order.Count + 2);
+                                        for (var m = 0; m < k; m++) bridged.Add(order[m]);
+                                        bridged.Add(ViewportGeometry.Add(ramp, side));
+                                        bridged.Add(ViewportGeometry.Scale(dirM, moveLen - 2 * detour));
+                                        bridged.Add(ViewportGeometry.Subtract(ramp, side));
+                                        for (var m = k + 1; m < order.Count; m++) bridged.Add(order[m]);
+                                        Consider(bridged, detour: true);
+                                    }
+                            }
                         }
+                    }
+                }
             }
         }
 
@@ -522,14 +556,76 @@ public static class SuggestionRouting
         return new[] { new RoutePoint(0, -outward.Z, outward.Y), new RoutePoint(1, 0, 0) };
     }
 
-    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> points, RoutePoint startOutward, RoutePoint endOutward, bool detour)
+    private readonly record struct PlanarFrame(RoutePoint Origin, RoutePoint H1, RoutePoint H2, bool IsIdentity)
+    {
+        public static PlanarFrame Identity => new(new RoutePoint(0, 0, 0), new RoutePoint(1, 0, 0), new RoutePoint(0, 1, 0), true);
+
+        public RoutePoint ToLocalPoint(RoutePoint world)
+        {
+            if (IsIdentity) return world;
+            var dx = world.X - Origin.X; var dy = world.Y - Origin.Y;
+            return new RoutePoint(dx * H1.X + dy * H1.Y, dx * H2.X + dy * H2.Y, world.Z - Origin.Z);
+        }
+
+        public RoutePoint ToLocalVector(RoutePoint world) => IsIdentity
+            ? world
+            : new RoutePoint(world.X * H1.X + world.Y * H1.Y, world.X * H2.X + world.Y * H2.Y, world.Z);
+
+        public RoutePoint ToWorldPoint(RoutePoint local) => IsIdentity
+            ? local
+            : new RoutePoint(
+                Origin.X + local.X * H1.X + local.Y * H2.X,
+                Origin.Y + local.X * H1.Y + local.Y * H2.Y,
+                Origin.Z + local.Z);
+    }
+
+    private static (PlanarFrame Frame, RouteTerminal LocalStart, RouteTerminal LocalEnd, RoutePoint U0, RoutePoint U1)
+        ResolveFrame(RouteTerminal start, RouteTerminal end, SuggestionStyle style, SuggestionBends bends)
+    {
+        if (!Finite(start.Outward)) throw new ArgumentException("The start connection direction must be finite.");
+        if (!Finite(end.Outward)) throw new ArgumentException("The end connection direction must be finite.");
+
+        var candidates = new List<PlanarFrame> { PlanarFrame.Identity };
+        foreach (var dir in new[] { start.Outward, end.Outward })
+        {
+            var hLen = Math.Sqrt(dir.X * dir.X + dir.Y * dir.Y);
+            if (hLen <= Tol) continue;
+            var h1 = new RoutePoint(dir.X / hLen, dir.Y / hLen, 0);
+            var h2 = new RoutePoint(-h1.Y, h1.X, 0);
+            candidates.Add(new PlanarFrame(start.Point, h1, h2, false));
+        }
+
+        Exception? firstError = null;
+        foreach (var frame in candidates)
+        {
+            try
+            {
+                var localStart = new RouteTerminal(frame.ToLocalPoint(start.Point), frame.ToLocalVector(start.Outward),
+                    start.AllowTurnAtTerminal, start.Is45Branch);
+                var localEnd = new RouteTerminal(frame.ToLocalPoint(end.Point), frame.ToLocalVector(end.Outward),
+                    end.AllowTurnAtTerminal, end.Is45Branch);
+                var u0 = TerminalDirection(localStart.Outward, "start", style, bends);
+                var u1 = TerminalDirection(localEnd.Outward, "end", style, bends);
+                return (frame, localStart, localEnd, u0, u1);
+            }
+            catch (ArgumentException ex)
+            {
+                firstError ??= ex;
+            }
+        }
+
+        throw firstError ?? new ArgumentException("These two connectors cannot be joined with 45° or 90° fittings.");
+    }
+
+    private static RouteSuggestion Measure(IReadOnlyList<RoutePoint> worldPoints, IReadOnlyList<RoutePoint> localPoints,
+        RoutePoint startOutward, RoutePoint endOutward, bool detour)
     {
         var length = 0d; var diagonals = 0; var fortyFives = 0; var nineties = 0;
-        var directions = new List<RoutePoint>(points.Count - 1);
-        for (var i = 1; i < points.Count; i++)
+        var directions = new List<RoutePoint>(localPoints.Count - 1);
+        for (var i = 1; i < localPoints.Count; i++)
         {
-            length += RouteGeometry.Distance(points[i - 1], points[i]);
-            if (Direction(points[i - 1], points[i]) is { } direction)
+            length += RouteGeometry.Distance(worldPoints[i - 1], worldPoints[i]);
+            if (Direction(localPoints[i - 1], localPoints[i]) is { } direction)
             {
                 directions.Add(direction);
                 if (((Math.Abs(direction.X) > 1e-9 ? 1 : 0) +
@@ -552,7 +648,7 @@ public static class SuggestionRouting
             CountBend(directions[^1], ViewportGeometry.Scale(endOutward, -1));
         }
         var elbows = fortyFives + nineties;
-        return new RouteSuggestion(points.ToArray(), elbows, diagonals, length, detour, fortyFives, nineties);
+        return new RouteSuggestion(worldPoints.ToArray(), elbows, diagonals, length, detour, fortyFives, nineties);
     }
 
     private static RoutePoint? Direction(RoutePoint from, RoutePoint to)

@@ -1925,4 +1925,134 @@ Check("BOM opaque auxiliary permits only a verified newly owned clone of origina
         verified with { DependentOfNewRun = false }, verified with { DependentOfOtherRetainedRoot = true }
     }) Assert(!BomTrimAuxiliaryCheck.Allows(bad, out _));
 });
+Check("DuctRouteFrame validates rectangular width transport and rejects rolled or skewed 3D bends", () =>
+{
+    // Two parallel X-axis 400x200 rectangular ducts with horizontal width (Y) and vertical height (Z).
+    var startMid = new DuctTerminalFrame(true, IsBranch: true, 400, 200, new(1, 0, 0), new(0, 1, 0));
+    var endMid = new DuctTerminalFrame(true, IsBranch: true, 400, 200, new(1, 0, 0), new(0, 1, 0));
+
+    // Horizontal 2-elbow 45° S-offset stays flat (width=400 horizontal, height=200 vertical).
+    var flat45 = new RoutePoint[]
+    {
+        new(12441.563, 6046.529, 1000),
+        new(12441.563, 2414.218, 1000),
+        new(9998.438, -28.907, 1000),
+        new(9998.438, -1567.689, 1000)
+    };
+    Assert(DuctRouteFrame.IsCompatible(startMid, endMid, flat45));
+
+    // Vertical under-bridge (Side -Y -> Down -Z -> Across -> Up +Z -> Side -Y) keeps X width axis unrolled.
+    var underBridge = new RoutePoint[]
+    {
+        new(10000, 6000, 1000),
+        new(10000, 4400, 1000),
+        new(10000, 4400, -600),
+        new(10000, 0, -600),
+        new(10000, 0, 1000),
+        new(10000, -1600, 1000)
+    };
+    Assert(DuctRouteFrame.IsCompatible(startMid, endMid, underBridge));
+
+    // Bottom takeoff (-Z) pitching straight into Side (-Y) rolls the 400x200 cross-section 90° onto its edge!
+    var rolled = new RoutePoint[]
+    {
+        new(10000, 6000, 1000),
+        new(10000, 6000, -1000),
+        new(10000, -1600, -1000)
+    };
+    Assert(!DuctRouteFrame.IsCompatible(startMid, endMid, rolled));
+
+    // Open-end rectangular duct rejects diagonal bend whose plane normal is skewed 45° to width & height.
+    var startEnd = new DuctTerminalFrame(true, IsBranch: false, 400, 200, new(1, 0, 0), new(0, 1, 0));
+    var skewed45 = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1600, 0, 0),
+        new(2600, 1000, 1000) // bend plane normal proportional to (0, -1, 1): neither width nor height!
+    };
+    Assert(!DuctRouteFrame.IsCompatible(startEnd, null, skewed45));
+
+    // Null frames (pipes, conduits, round ducts) are always unrestricted.
+    Assert(DuctRouteFrame.IsCompatible(null, null, rolled));
+});
+Check("400x200 parallel ducts find flat 2-elbow Only45 S-offset and signed -Z trapezoidal detours", () =>
+{
+    var startMid = new DuctTerminalFrame(true, IsBranch: true, 400, 200, new(1, 0, 0), new(0, 1, 0));
+    var endMid = new DuctTerminalFrame(true, IsBranch: true, 400, 200, new(1, 0, 0), new(0, 1, 0));
+    var pStart = new RoutePoint(12441.563, 6046.529, 1000);
+    var pEnd = new RoutePoint(9998.438, -1567.689, 1000);
+    var axis = new RoutePoint(1, 0, 0);
+    var starts = BranchGeometry.PerpendicularDirections(axis).Select(d => new RouteTerminal(pStart, d)).ToList();
+    var ends = BranchGeometry.PerpendicularDirections(axis).Select(d => new RouteTerminal(pEnd, d)).ToList();
+    bool ValidRect(SuggestionOption o) => DuctRouteFrame.IsCompatible(startMid, endMid, o.Route.Points);
+
+    // Unobstructed: Only45 finds the flat 2-elbow horizontal 45° S-offset at Z = 1000 (not a Z = -2200 dive!).
+    var clear45 = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumSegmentMm: 800,
+        maxResults: 8, bends: SuggestionBends.Only45, startLeadMm: 1600, endLeadMm: 1600, accept: ValidRect);
+    Assert(clear45.Options.Count > 0);
+    Assert(clear45.Options[0].Route.Elbows == 2 && clear45.Options[0].Route.Nineties == 0);
+    Assert(clear45.Options[0].Route.Points.All(p => Math.Abs(p.Z - 1000) < 1e-6));
+
+    // Obstructed at Z = 1000 AND above (+Z up to 3200): engine dips UNDER (-Z) with twist-free rectangular routes!
+    var overheadBlock = new RouteClearanceField(
+        routeRadiusMm: Math.Sqrt(400 * 400 + 200 * 200) / 2,
+        obstacles: Array.Empty<RouteObstacle>(),
+        clearanceMm: 25,
+        boxes: new[] { new RouteObstacleBox(new(8000, 1500, 800), new(14000, 3500, 3200)) });
+
+    var under90 = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumSegmentMm: 800,
+        maxResults: 8, clearance: overheadBlock, bends: SuggestionBends.Only90,
+        startLeadMm: 1600, endLeadMm: 1600, accept: ValidRect);
+    Assert(under90.Options.Count > 0);
+    Assert(under90.Options.All(o => o.Route.FortyFives == 0 && ValidRect(o)));
+    Assert(under90.Options[0].Route.Points.Any(p => p.Z < 1000));
+
+    // Aligned perpendicular station across the obstacle: Only45 builds a 4-elbow -Z 45° trapezoidal under-bridge!
+    var pAlignedEnd = new RoutePoint(12441.563, -1567.689, 1000);
+    var alignedEnds = BranchGeometry.PerpendicularDirections(axis).Select(d => new RouteTerminal(pAlignedEnd, d)).Concat(ends).ToList();
+    var under45 = SuggestionSet.Plan(starts, alignedEnds, SuggestionRanking.FewestElbows, minimumSegmentMm: 800,
+        maxResults: 8, clearance: overheadBlock, bends: SuggestionBends.Only45,
+        startLeadMm: 1600, endLeadMm: 1600, accept: ValidRect);
+    Assert(under45.Options.Count > 0);
+    Assert(under45.Options.All(o => o.Route.Nineties == 0 && o.Route.Elbows == o.Route.FortyFives && ValidRect(o)));
+    Assert(under45.Options[0].Route.Elbows == 4 && under45.Options[0].Route.Points.Any(p => p.Z < 1000));
+});
+Check("SuggestionSet prefers horizontal side branches over vertical top/bottom dives when elbow counts tie", () =>
+{
+    var axis = new RoutePoint(1, 0, 0);
+    var starts = BranchGeometry.PerpendicularDirections(axis).Select(d => new RouteTerminal(new(0, 0, 1000), d)).ToList();
+    var ends = BranchGeometry.PerpendicularDirections(axis).Select(d => new RouteTerminal(new(1200, -3000, 1000), d)).ToList();
+    var plan = SuggestionSet.Plan(starts, ends, SuggestionRanking.FewestElbows, minimumSegmentMm: 200,
+        maxResults: 8, startLeadMm: 400, endLeadMm: 400);
+    Assert(plan.Options.Count > 0);
+    var bestStart = starts[plan.Options[0].StartIndex];
+    var bestEnd = ends[plan.Options[0].EndIndex];
+    Assert(Math.Abs(bestStart.Outward.Z) < 0.01 && Math.Abs(bestEnd.Outward.Z) < 0.01);
+});
+Check("SuggestionRouting handles rotated XY building grids while keeping axis validation strict", () =>
+{
+    var cos = Math.Cos(Math.PI / 6); var sin = Math.Sin(Math.PI / 6); // 30° rotated grid
+    var dir = new RoutePoint(cos, sin, 0);
+    var perp = new RoutePoint(-sin, cos, 0);
+    var start = new RouteTerminal(new(1000, 2000, 3000), dir);
+    var end = new RouteTerminal(
+        new(1000 + 4000 * cos + 1800 * (-sin), 2000 + 4000 * sin + 1800 * cos, 3000),
+        ViewportGeometry.Scale(dir, -1));
+
+    var ortho = SuggestionRouting.Suggest(start, end, SuggestionStyle.Orthogonal, minimumSegmentMm: 300,
+        bends: SuggestionBends.Only90, startLeadMm: 600, endLeadMm: 600);
+    Assert(ortho.Count > 0 && ortho[0].Elbows == 2 && ortho[0].FortyFives == 0);
+
+    var only45 = SuggestionRouting.Suggest(start, end, SuggestionStyle.Allow45, minimumSegmentMm: 300,
+        bends: SuggestionBends.Only45, startLeadMm: 600, endLeadMm: 600);
+    Assert(only45.Count > 0 && only45[0].Elbows == 2 && only45[0].Nineties == 0);
+
+    // Rotated perpendicular 1-elbow corner (30° vs 120°) also succeeds cleanly.
+    var cornerEnd = new RouteTerminal(
+        new(1000 + 2500 * cos - 2500 * (-sin), 2000 + 2500 * sin - 2500 * cos, 3000),
+        perp);
+    var oneElbow = SuggestionRouting.Suggest(start, cornerEnd, SuggestionStyle.Orthogonal, minimumSegmentMm: 300,
+        bends: SuggestionBends.Only90, startLeadMm: 600, endLeadMm: 600);
+    Assert(oneElbow.Any(r => r.Elbows == 1 && r.Nineties == 1));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

@@ -17,7 +17,8 @@ internal sealed record ViewportSuggestionSetup(IReadOnlyList<SuggestionOption> O
     IReadOnlyList<RouteTerminal> EndEnds, IReadOnlyList<RouteTerminal> EndMiddles,
     IRouteSource? StartEndSource, IRouteSource? StartMiddleSource,
     bool StartIsEnd, bool EndIsEnd, int? Fittings, SuggestionBends Bends, double MinimumSegmentMm, string Note,
-    RouteClearanceField? Clearance, IReadOnlyList<int>? AvailableElbows = null);
+    RouteClearanceField? Clearance, IReadOnlyList<int>? AvailableElbows = null,
+    SuggestedRun? StartRun = null, SuggestedRun? TargetRun = null);
 
 internal sealed class ViewportRouteSession : IExternalEventHandler
 {
@@ -46,6 +47,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private double _draftMinimumMm = 3;
     private IRouteSource? _suggestionStartEndSource;
     private IRouteSource? _suggestionStartMiddleSource;
+    private SuggestedRun? _suggestionStartRun;
+    private SuggestedRun? _suggestionTargetRun;
     private string _suggestionNotice = "";
     private string _suggestionNote = "";
     private string _suggestionContentNote = "";
@@ -95,6 +98,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _suggestionMinimumMm = suggestions?.MinimumSegmentMm ?? 100;
         _suggestionStartEndSource = suggestions?.StartEndSource;
         _suggestionStartMiddleSource = suggestions?.StartMiddleSource;
+        _suggestionStartRun = suggestions?.StartRun;
+        _suggestionTargetRun = suggestions?.TargetRun;
         _suggestionNote = suggestions?.Note ?? "";
         _suggestionContentNote = suggestions is null
             ? ""
@@ -229,6 +234,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         try
         {
             if (RouteGeometry.Distance(option.Route.Points[0], Mm(source.Origin)) > 1e-3) return false;
+            if (!DuctRouteFrame.IsCompatible(
+                    _suggestionStartRun?.ResolveDuctFrame(option.Route.Points[0], _suggestionStartIsEnd),
+                    _suggestionTargetRun?.ResolveDuctFrame(option.Route.Points[^1], _suggestionTargetIsEnd),
+                    option.Route.Points))
+                return false;
             source.ValidateDirection(Feet(option.Route.Points[1]));
             _ = RouteDestination.Capture(uiDocument, _options,
                 Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
@@ -252,6 +262,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             var option = _suggestions[position - 1];
             try
             {
+                if (!DuctRouteFrame.IsCompatible(
+                        _suggestionStartRun?.ResolveDuctFrame(option.Route.Points[0], _suggestionStartIsEnd),
+                        _suggestionTargetRun?.ResolveDuctFrame(option.Route.Points[^1], _suggestionTargetIsEnd),
+                        option.Route.Points))
+                    throw new ArgumentException("Rectangular duct cross-section orientation or bend plane is incompatible.");
                 _source?.ValidateDirection(Feet(option.Route.Points[1]));
                 var destination = RouteDestination.Capture(_application.ActiveUIDocument, _options,
                     Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
@@ -291,7 +306,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private void ReplanSuggestions(int? fittings, SuggestionBends bends, bool force = false)
     {
         var starts = _suggestionStartIsEnd ? _suggestionStartEnds : _suggestionStartMiddles;
-        var ends = _suggestionEndIsEnd ? _suggestionEndEnds : _suggestionEndMiddles;
+        var ends = _suggestionEndIsEnd
+            ? _suggestionEndEnds
+            : (_suggestionTargetRun?.MiddleTerminalsWithAligned(starts) ?? _suggestionEndMiddles);
         if (starts.Count == 0 || ends.Count == 0) return;
         if (!force && fittings == _suggestionFittings && bends == _suggestionBends && _suggestions.Count > 0)
             return;   // same request, same draft
@@ -304,7 +321,20 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             startLeadMm: startLead, endLeadMm: 2 * _suggestionMinimumMm, accept: CanConnectSuggestion);
         _suggestionFittings = fittings;
         _suggestionBends = bends;
-        _suggestionContentNote = SuggestionContent.Describe(_document, _options.TypeId, _options.CategoryName, bends);
+        var startMiddleNote = _suggestionStartIsEnd || _suggestionStartRun is null ? "" : string.Join(" · ", new[]
+        {
+            SuggestionContent.DescribeTapStart(_document, _suggestionStartRun.RunId),
+            SuggestionContent.DescribeDuctMiddle(_document, _suggestionStartRun.RunId)
+        }.Where(note => note.Length > 0));
+        var endMiddleNote = _suggestionEndIsEnd || _suggestionTargetRun is null
+            ? ""
+            : SuggestionContent.DescribeDuctMiddle(_document, _suggestionTargetRun.RunId);
+        _suggestionContentNote = string.Join(" · ", new[]
+        {
+            SuggestionContent.Describe(_document, _options.TypeId, _options.CategoryName, bends),
+            startMiddleNote,
+            endMiddleNote
+        }.Where(note => note.Length > 0));
         _overlay.UpdateSuggestionFittings(plan.ReachableElbows, fittings);
         if (plan.Options.Count == 0)
         {
