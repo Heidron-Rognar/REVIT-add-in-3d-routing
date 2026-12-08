@@ -24,13 +24,18 @@ internal static class FamilySystemChooser
         if (pick.AssignedSystemTypeId is { } assigned && document.GetElement(assigned) is { } assignedElement)
             return new[] { new Choice(assigned, Describe(assignedElement)) };
         var all = SystemTypes(document, pick.IsPipe)
-            .Select(element => new Choice(element.Id, Describe(element)))
-            .ToArray();
+            .Select(element => new Choice(element.Id, Describe(element)));
+        // A project can hold several types with the same name (CHWR, CHWR 2). Only those get the
+        // element id appended, so a duplicate is still tellable apart in the list.
+        var allArray = all.ToArray();
+        var repeated = allArray.GroupBy(c => c.Label, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        all = allArray.Select(c => repeated.Contains(c.Label) ? c with { Label = c.Label + " · id " + c.Id.Value } : c);
         // A concrete classification narrows the list; an unclassified/Global/Fitting port accepts any.
         if (pick.Classification is "Global" or "Fitting" || FamilySystemMatch.IsUnassigned(pick.Classification)) return all;
         var matching = all.Where(choice => document.GetElement(choice.Id) is { } element &&
             FamilySystemMatch.PortAcceptsType(pick.Classification, ClassificationOf(element))).ToArray();
-        return matching.Length > 0 ? matching : all;
+        return matching.Length > 0 ? matching : all.ToArray();
     }
 
     // True with the system type the user settled on (or the only candidate), false when the user
@@ -52,12 +57,15 @@ internal static class FamilySystemChooser
             Margin = new Thickness(12),
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
+        // Type-ahead on the visible label, so "CHWR" then Enter picks it without the mouse.
+        TextSearch.SetTextPath(list, nameof(Choice.Label));
         var root = new DockPanel();
         var instruction = new TextBlock
         {
             Text = "This equipment port does not fix a system classification by itself, so choose the " +
                 (pick.IsPipe ? "piping" : "HVAC") +
-                " system type this route belongs to. The type, level and size stay inherited from the port; this only decides the system. The choice is remembered for the next equipment start.",
+                " system type this route belongs to (for example CHWR or CHWS). The size, level and category still come from the port; this only decides the system. " +
+                "Type the first letters of a name to jump to it, then press Enter. The choice is remembered for the next equipment start.",
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(12)
         };
@@ -76,6 +84,7 @@ internal static class FamilySystemChooser
         var accept = new Button { Content = "Use this system type", IsDefault = true, MinWidth = 160, Margin = new Thickness(4) };
         var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 80, Margin = new Thickness(4) };
         accept.Click += (_, _) => window.DialogResult = true;
+        list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is Choice) window.DialogResult = true; };
         buttons.Children.Add(accept);
         buttons.Children.Add(cancel);
         if (window.ShowDialog() != true) return false;
