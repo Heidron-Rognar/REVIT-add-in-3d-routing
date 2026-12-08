@@ -48,7 +48,13 @@ internal static class FamilySystemMatch
         return words;
     }
 
-    private static bool Same(string expected, string actual) => Key(expected) == Key(actual);
+    internal static bool Same(string expected, string actual) => Key(expected) == Key(actual);
+
+    // Would a port with this classification accept a route of that system type? An unclassified
+    // (or Global/Fitting) port takes whatever the user routes to it; a concrete one only its own.
+    public static bool PortAcceptsType(string portClassification, string typeClassification) =>
+        IsUnassigned(portClassification) || portClassification is "Global" or "Fitting" ||
+        Same(portClassification, typeClassification);
 
     public static bool IsUnassigned(string actual) => Unassigned.Contains(Key(actual));
 

@@ -1,0 +1,91 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Mechanical;
+using Autodesk.Revit.DB.Plumbing;
+
+namespace SmoothRoute;
+
+// Which piping/HVAC system type should this equipment route use?
+//
+// A family connector is usually left unclassified, so the *project* has to supply the system type.
+// Picking the first type in the collector would silently route a coil into CHWS when the user meant
+// CHWR, so when more than one type could fit, the user chooses - once per equipment start, and the
+// answer is remembered for the next one. When the port is concretely classified (or the project has
+// a single candidate) there is nothing to ask and no window appears.
+internal static class FamilySystemChooser
+{
+    internal sealed record Choice(ElementId Id, string Label);
+
+    public static IReadOnlyList<Choice> Candidates(Document document, FamilyConnectorPick pick)
+    {
+        if (pick.IsConduit) return Array.Empty<Choice>(); // conduits carry no piping/HVAC system type
+        if (pick.AssignedSystemTypeId is { } assigned && document.GetElement(assigned) is { } assignedElement)
+            return new[] { new Choice(assigned, Describe(assignedElement)) };
+        var all = SystemTypes(document, pick.IsPipe)
+            .Select(element => new Choice(element.Id, Describe(element)))
+            .ToArray();
+        // A concrete classification narrows the list; an unclassified/Global/Fitting port accepts any.
+        if (pick.Classification is "Global" or "Fitting" || FamilySystemMatch.IsUnassigned(pick.Classification)) return all;
+        var matching = all.Where(choice => document.GetElement(choice.Id) is { } element &&
+            FamilySystemMatch.PortAcceptsType(pick.Classification, ClassificationOf(element))).ToArray();
+        return matching.Length > 0 ? matching : all;
+    }
+
+    // Returns the system type the user settled on, or null when the route should keep the default
+    // (unambiguous case). Cancelling the window cancels the whole draft start: nothing is created.
+    public static ElementId? Ask(Document document, FamilyConnectorPick pick, ElementId? preferred, IntPtr owner)
+    {
+        var candidates = Candidates(document, pick);
+        if (candidates.Count == 0) return null;
+        var chosen = candidates.FirstOrDefault(c => c.Id == preferred) ?? candidates[0];
+        if (candidates.Count == 1) return chosen.Id;
+        var list = new ListBox
+        {
+            ItemsSource = candidates,
+            DisplayMemberPath = nameof(Choice.Label),
+            SelectedItem = chosen,
+            Margin = new Thickness(12),
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        var root = new DockPanel();
+        var instruction = new TextBlock
+        {
+            Text = "This equipment port does not fix a system classification by itself, so choose the " +
+                (pick.IsPipe ? "piping" : "HVAC") +
+                " system type this route belongs to. The type, level and size stay inherited from the port; this only decides the system. The choice is remembered for the next equipment start.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(12)
+        };
+        DockPanel.SetDock(instruction, Dock.Top);
+        root.Children.Add(instruction);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8) };
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        root.Children.Add(buttons);
+        var window = new Window
+        {
+            Title = "SmoothRoute — choose the route system type",
+            Width = 640, Height = 320, MinWidth = 480, MinHeight = 240,
+            Content = root, WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        _ = new WindowInteropHelper(window) { Owner = owner };
+        var accept = new Button { Content = "Use this system type", IsDefault = true, MinWidth = 160, Margin = new Thickness(4) };
+        var cancel = new Button { Content = "Cancel", IsCancel = true, MinWidth = 80, Margin = new Thickness(4) };
+        accept.Click += (_, _) => window.DialogResult = true;
+        buttons.Children.Add(accept);
+        buttons.Children.Add(cancel);
+        if (window.ShowDialog() != true) throw new Autodesk.Revit.Exceptions.OperationCanceledException();
+        return list.SelectedItem is Choice choice ? choice.Id : null;
+    }
+
+    private static IEnumerable<Element> SystemTypes(Document document, bool pipe) =>
+        new FilteredElementCollector(document).OfClass(pipe ? typeof(PipingSystemType) : typeof(MechanicalSystemType))
+            .Cast<Element>().OrderBy(element => element.Name, StringComparer.OrdinalIgnoreCase);
+
+    private static string ClassificationOf(Element element) =>
+        (element as PipingSystemType)?.SystemClassification.ToString()
+        ?? (element as MechanicalSystemType)?.SystemClassification.ToString() ?? "";
+
+    private static string Describe(Element element) => element.Name + " · " + ClassificationOf(element);
+}

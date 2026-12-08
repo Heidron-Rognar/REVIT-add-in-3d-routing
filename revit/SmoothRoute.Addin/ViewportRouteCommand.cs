@@ -66,7 +66,14 @@ public sealed class ViewportRouteCommand : IExternalCommand
             // Only if that cannot be derived (no matching type/system, odd family)
             // does the explicit properties window appear as a fallback.
             RouteOptions? familyOptions = null;
-            try { familyOptions = RouteDefaults.ForFamily(uiDocument.Document, familyPick); }
+            try
+            {
+                // The port rarely fixes a system type, and the project may hold several. Ask once
+                // when the answer is genuinely ambiguous; otherwise keep the dialog-free start.
+                var systemType = FamilySystemChooser.Ask(uiDocument.Document, familyPick,
+                    RouteDefaults.RememberedSystem(familyPick.IsPipe), commandData.Application.MainWindowHandle);
+                familyOptions = RouteDefaults.ForFamily(uiDocument.Document, familyPick, systemType);
+            }
             catch (ArgumentException) { /* fall back to the properties window below */ }
             if (familyOptions is null)
             {

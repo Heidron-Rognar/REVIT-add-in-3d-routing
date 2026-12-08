@@ -28,10 +28,14 @@ internal static class RouteDefaults
         _ductType = options.TypeId; _ductSystem = options.SystemTypeId;
     }
 
-    public static RouteOptions ForFamily(Document document, FamilyConnectorPick pick)
+    // The system type the user last routed with, so an equipment pick can offer it first.
+    public static ElementId RememberedSystem(bool pipe) => pipe ? _pipeSystem : _ductSystem;
+
+    public static RouteOptions ForFamily(Document document, FamilyConnectorPick pick, ElementId? preferredSystem = null)
     {
         var level = NearestLevel(document, pick.Origin.Z);
-        var options = new RouteOptions(pick.IsPipe, DefaultType(document, pick), DefaultSystem(document, pick), level.Id,
+        var system = PreferredSystem(document, pick, preferredSystem) ?? DefaultSystem(document, pick);
+        var options = new RouteOptions(pick.IsPipe, DefaultType(document, pick), system, level.Id,
             (pick.Origin.Z - level.ProjectElevation) * 304.8,
             pick.DiameterMm, pick.WidthMm, pick.HeightMm, null, IsConduit: pick.IsConduit);
         // Pre-flight through the same validators the session uses. Anything the
@@ -74,14 +78,24 @@ internal static class RouteDefaults
             ? "No duct type with this connector's profile is loaded. Load one, or start a New Route to choose properties explicitly."
             : "No native " + (kind == typeof(PipeType) ? "pipe" : "conduit") + " type is loaded. Load one, or start a New Route to choose properties explicitly.");
 
+    // A system type the user picked explicitly wins, but only when the port can actually accept it.
+    private static ElementId? PreferredSystem(Document document, FamilyConnectorPick pick, ElementId? preferred)
+    {
+        if (pick.IsConduit || preferred is not { } id || !UsableSystem(document, id, pick.IsPipe)) return null;
+        return document.GetElement(id) is { } element &&
+            FamilySystemMatch.PortAcceptsType(pick.Classification, ClassificationOf(element)) ? id : null;
+    }
+
     private static ElementId DefaultSystem(Document document, FamilyConnectorPick pick)
     {
         if (pick.IsConduit) return ElementId.InvalidElementId; // conduits have no piping/HVAC system type
         if (pick.AssignedSystemTypeId is { } assigned && UsableSystem(document, assigned, pick.IsPipe)) return assigned;
         var remembered = pick.IsPipe ? _pipeSystem : _ductSystem;
+        // An unclassified port accepts any system, so the remembered one is reused instead of
+        // falling back to "first type by name" - which is how a coil ends up in the wrong system.
         if (remembered != ElementId.InvalidElementId && UsableSystem(document, remembered, pick.IsPipe) &&
             document.GetElement(remembered) is { } rememberedElement &&
-            (pick.Classification is "Global" or "Fitting" || ClassificationOf(rememberedElement) == pick.Classification))
+            FamilySystemMatch.PortAcceptsType(pick.Classification, ClassificationOf(rememberedElement)))
             return remembered;
         var match = SystemTypes(document, pick.IsPipe).FirstOrDefault(element => ClassificationOf(element) == pick.Classification);
         if (match is not null) return match.Id;
