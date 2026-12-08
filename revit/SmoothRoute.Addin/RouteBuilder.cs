@@ -69,8 +69,14 @@ internal static class RouteBuilder
         transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions()
             .SetFailuresPreprocessor(failures).SetClearAfterRollback(true).SetForcedModalHandling(true));
 
+        // A first leg that continues straight out of an open pipe end is not a connection: the pipe
+        // itself is lengthened to that point and the route continues from its new end, so no union
+        // (or coupling) is inserted. Anything else is a turn and still gets an elbow.
+        var extendSource = source is ExistingPipeConnection pipeEnd &&
+            pipeEnd.FittingFor(normalized[1]) == StartFittingKind.Union &&
+            (destination is null || normalized.Count >= 3);
         var segments = new List<MEPCurve>();
-        for (var i = 0; i < normalized.Count - 1; i++)
+        for (var i = extendSource ? 1 : 0; i < normalized.Count - 1; i++)
         {
             MEPCurve curve = options.IsConduit
                 ? Conduit.Create(document, options.TypeId, normalized[i], normalized[i + 1], options.LevelId)
@@ -84,15 +90,36 @@ internal static class RouteBuilder
         }
         document.Regenerate();
         destination?.PrepareSegments(document, segments, source is not null);
-        // Connect the source first; subsequent bends must leave this connection intact.
-        var sourceFittingId = source?.Join(document, segments[0], normalized[1]);
-        for (var i = 0; i < segments.Count - 1; i++)
+        // Connect the source first; subsequent bends must leave this connection intact. A straight
+        // first leg lengthens the existing pipe instead of adding a segment and a union fitting.
+        ElementId? sourceFittingId = null;
+        if (extendSource && source is ExistingPipeConnection extendable)
+        {
+            extendable.ExtendTo(document, normalized[1], minimumMm);
+            document.Regenerate();
+        }
+        else
+        {
+            sourceFittingId = source?.Join(document, segments[0], normalized[1]);
+        }
+        // The chain the bends run along: the lengthened pipe takes the place of the first segment,
+        // so junction i+1 stays the same point in both cases.
+        var chain = new List<MEPCurve>(segments.Count + 1);
+        if (extendSource && source is ExistingPipeConnection lengthened)
+        {
+            // Never continue with a chain that silently lost its first element: the bends would be
+            // created at the wrong junctions.
+            chain.Add(document.GetElement(lengthened.PipeId) as MEPCurve
+                ?? throw new InvalidOperationException("The lengthened pipe is no longer available. The route was rolled back."));
+        }
+        chain.AddRange(segments);
+        for (var i = 0; i < chain.Count - 1; i++)
         {
             try
             {
                 var junction = normalized[i + 1];
-                var first = ClosestFreeEnd(segments[i], junction);
-                var second = ClosestFreeEnd(segments[i + 1], junction);
+                var first = ClosestFreeEnd(chain[i], junction);
+                var second = ClosestFreeEnd(chain[i + 1], junction);
                 document.Create.NewElbowFitting(first, second);
                 document.Regenerate();
                 if (!first.IsConnected || !second.IsConnected)
@@ -114,13 +141,16 @@ internal static class RouteBuilder
                 var wanted = SuggestionFitRoom.MinimumLegMm(!options.IsPipe && !options.IsConduit,
                     options.DiameterMm, options.WidthMm, options.HeightMm);
                 var sourceFitting = i == 0 && source is not null;
-                if (sourceFitting) wanted *= 2;   // the fitting that joins the source takes straight of its own
+                if (sourceFitting) wanted *= 2;   // what joins the source takes straight of its own
+                var joinDescription = extendSource
+                    ? "the pipe end this route was lengthened out of"
+                    : "the union, elbow or tee that joins the route";
                 throw new InvalidOperationException(
                     $"Could not place the elbow at route point {i + 2}: a {bend:0}° bend with {before:0} mm before it and {after:0} mm after it. " +
                     $"Revit needs an elbow family that supports that angle, and roughly {wanted:0} mm of straight on each side of it for this size. " +
                     (Math.Min(before, after) < wanted
                         ? (sourceFitting
-                            ? "This is the first bend after the source fitting (the union, elbow or tee that joins the route), and it sits too close to it to seat an elbow — take a suggestion with a wider first leg, or move the connection further out. "
+                            ? $"This is the first bend after {joinDescription}, and it sits too close to it to seat an elbow — take a suggestion with a wider first leg, or move the connection further out. "
                             : "This bend is too tight for the fitting — take a suggestion with wider legs, or move the connection further from the corner. ")
                         : "The legs are long enough, so the type most likely has no elbow for that angle — add the matching 45°/90° elbow to the type's routing preferences, or switch the panel's Bends control to 90° only. ") +
                     ex.Message, ex);
@@ -153,10 +183,15 @@ internal static class RouteBuilder
             if (familySafety.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize the verified family route.");
         }
 
-        if (showSuccessDialog) TaskDialog.Show("SmoothRoute", $"Created {segments.Count} segment(s) and {segments.Count - 1} route elbow(s)." +
-            (source is null ? "" : source is FamilyConnectorSource ? " Connected directly to the selected family connector." : " Connected to the existing source with one additional fitting.") +
-            (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
-            "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
+        if (showSuccessDialog) TaskDialog.Show("SmoothRoute", extendSource
+            ? $"Lengthened pipe {(source as ExistingPipeConnection)?.PipeId} and created {segments.Count} new segment(s) and {Math.Max(0, chain.Count - 1)} elbow(s)." +
+              (segments.Count == 0 ? " No fitting and no extra segment: the run itself is simply longer." : " The pipe was lengthened instead of being joined with a union.") +
+              (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
+              "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production."
+            : $"Created {segments.Count} segment(s) and {chain.Count - 1} route elbow(s)." +
+              (source is null ? "" : source is FamilyConnectorSource ? " Connected directly to the selected family connector." : " Connected to the existing source with one additional fitting.") +
+              (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
+              "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;
     }
 

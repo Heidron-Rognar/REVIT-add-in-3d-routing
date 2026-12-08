@@ -22,23 +22,13 @@ public sealed class App : IExternalApplication
         extend.ToolTip = "Extend the selected open end of an existing straight pipe.";
         extend.LongDescription = "Select a pipe near an open end, then define the extension route. " +
             "Use the focused Tab routing pad to cycle XY/XZ/YZ planes, or Tab then N/S/E/W/U/D to lock an internal-axis direction (not Revit model-view Tab). " +
-            "Inherits the source type, system and diameter. Uses a union for a straight extension or an elbow for a turn. " +
+            "Inherits the source type, system and diameter. A first segment that continues straight on lengthens that pipe itself (no fitting); a turn uses an elbow. " +
             "No mid-pipe tees, linked pipes, or connections to a second existing pipe.";
-        // Plain "make this pipe longer": one curve edit on the existing element, so it needs no
-        // union/elbow content at all. Kept next to Extend Pipe, which does create a fitting.
-        var lengthen = (PushButton)panel.AddItem(new PushButtonData(
-            "SmoothRoute.LengthenPipe", "Lengthen\npipe", typeof(App).Assembly.Location, typeof(LengthenPipeCommand).FullName!));
-        RibbonImages.Apply(lengthen, RibbonIcon.ExtendPipe);
-        lengthen.ToolTip = "Make an existing straight pipe longer (or shorter) along its own axis — no union, elbow or new segment.";
-        lengthen.LongDescription = "Pick a straight pipe near its FREE end, then enter how much to add (a negative value shortens). " +
-            "The same element gets a longer centreline: type, system, size, elevation and slope are unchanged, the opposite end and its " +
-            "connections stay exactly as they are, and nothing is connected at the new end. Use this when the pipe type has no union content " +
-            "or when you simply want the run to be longer. One Undo restores the original length.";
         // Main 3D Routing button = smart start with NO dialog: the next click in
         // the viewport decides end / branch / equipment. The split drop-down keeps
         // New route and the explicit end and branch overrides. The smart button
         // keeps the old command ID so existing shortcuts still work.
-        var routingDescription = "Smart start needs no dialog: the next viewport pick decides the source. A free pipe/duct/conduit end connects by union/elbow or coupling; an interior pick on a straight run makes a branch whose first segment is a 45° wye/lateral or a 90° tee (pipe Tee/Tap preference; ducts/conduits stay 90°); an equipment family starts at its exact free connector with inherited category/system/size. " +
+        var routingDescription = "Smart start needs no dialog: the next viewport pick decides the source. A free pipe end lengthens its run when the first segment continues straight on and uses an elbow when it turns (ducts/conduits connect by union/elbow or coupling); an interior pick on a straight run makes a branch whose first segment is a 45° wye/lateral or a 90° tee (pipe Tee/Tap preference; ducts/conduits stay 90°); an equipment family starts at its exact free connector with inherited category/system/size. " +
             "Use Snap finish · FAMILY CONNECTOR for a direct finish on an exact free matching family port. Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Q toggles a 45-degree lock in the same plane; Tab+Space cycles 45-degree planes. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
             "Pipe branches use the main Pipe Type’s Tee/Tap preference (tap = no main split); source taps can choose a smaller branch diameter. Round/rectangular ducts inherit profile/dimensions; conduits inherit type/level/diameter without a system type. Conduit tees are experimental and may be rejected by Revit/content. Nearby connection guides show dashed lines, target IDs and true 3D gaps; use the highlighted snap explicitly, or use native Snap finish to existing, to finish on a second run without restarting; true duct takeoffs have a separate action. No reducers, oval-duct connections or automatic proximity-based connection.";
@@ -57,7 +47,7 @@ public sealed class App : IExternalApplication
             var openEnd = routing.AddPushButton(new PushButtonData(
                 "SmoothRoute.ViewportOpenEnd", "Open\nEnd", typeof(App).Assembly.Location, typeof(ViewportOpenEndCommand).FullName!));
             openEnd.ToolTip = "Force open-end mode: pick a straight run near the free end to extend.";
-            openEnd.LongDescription = "Explicit open-end override for when automatic detection should not decide. Connects with a union/elbow (pipe/duct) or coupling (conduit). No occupied fitting replacement.";
+            openEnd.LongDescription = "Explicit open-end override for when automatic detection should not decide. A straight first segment lengthens the pipe itself (no fitting); a turn uses an elbow. Ducts and conduits still join with a union/elbow or coupling. No occupied fitting replacement.";
             var branch = routing.AddPushButton(new PushButtonData(
                 "SmoothRoute.ViewportBranch", "Branch\n45/90°", typeof(App).Assembly.Location, typeof(ViewportBranchCommand).FullName!));
             branch.ToolTip = "Force interior branch mode: pick an interior point on a straight run. Pipes accept a 45° wye/lateral or 90° tee first segment; ducts/conduits stay 90°.";

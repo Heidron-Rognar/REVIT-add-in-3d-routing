@@ -22,10 +22,11 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     public XYZ? PerpendicularAxis => null;
     public bool Allows45Branch => false;
     public string Label => $"Open end of pipe {PipeId}";
-    public string CommitDescription => $"Connect to pipe {PipeId} using a union or elbow. The source may be trimmed.";
+    public string CommitDescription => $"Connect to pipe {PipeId}: a first segment that continues straight on lengthens this pipe itself (no fitting), " +
+        "a first segment that turns uses an elbow. The source may be trimmed.";
     // Shown in the HUD before the first click: says which fitting this type cannot supply, so
     // the user knows before drawing instead of losing the transaction to "failed to insert union".
-    public string ContentHint => FinishContentAdvisor.DescribeSource(Unions, Elbows);
+    public string ContentHint => FinishContentAdvisor.DescribePipeSource(Elbows);
     public void Validate(Document document) => ResolveFreeEnd(document);
     public void ValidateDirection(XYZ nextPoint) => FittingFor(nextPoint);
     public static ExistingPipeConnection Pick(UIDocument uiDocument, Reference? picked = null)
@@ -96,10 +97,73 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
         new RoutePoint(OutwardDirection.X, OutwardDirection.Y, OutwardDirection.Z),
         new RoutePoint(nextPoint.X - Origin.X, nextPoint.Y - Origin.Y, nextPoint.Z - Origin.Z));
 
+    // Lengthen this pipe to `newEnd` along its own axis. No union, elbow, coupling, extra segment
+    // or new connection is created: the element itself simply becomes longer, which is what a
+    // straight route out of an open end actually means. `minimumMm` is Revit's short-curve floor.
+    public void ExtendTo(Document document, XYZ newEnd, double minimumMm)
+    {
+        Validate(document);
+        var pipe = ResolvePipe(document);
+        var line = (Line)((LocationCurve)pipe.Location).Curve;
+        var staysPut = line.GetEndPoint(0).DistanceTo(OtherEndOrigin) <= 1e-6 ? line.GetEndPoint(0) : line.GetEndPoint(1);
+        PipeExtension.Validate(Mm(staysPut), Mm(Origin), Mm(newEnd), minimumMm);
+        // Keep the curve's own endpoint order: some pipe content derives flow direction from it,
+        // and reversing the ends would flip the element for no reason.
+        var p0 = line.GetEndPoint(0);
+        var p1 = line.GetEndPoint(1);
+        var openIsP0 = p0.DistanceTo(Origin) <= 1e-6;
+        if (openIsP0 == (p1.DistanceTo(Origin) <= 1e-6))
+            throw new InvalidOperationException("The picked pipe end moved. Cancel and select it again.");
+        ((LocationCurve)pipe.Location).Curve = Line.CreateBound(openIsP0 ? newEnd : p0, openIsP0 ? p1 : newEnd);
+        document.Regenerate();
+        VerifyExtended(document, newEnd);
+    }
+
+    // The opposite end, its neighbours and the run's properties must survive the lengthening.
+    private void VerifyExtended(Document document, XYZ newEnd)
+    {
+        var pipe = ResolvePipe(document);
+        if (((LocationCurve)pipe.Location).Curve is not Line line)
+            throw new InvalidOperationException("The pipe is no longer straight after being lengthened.");
+        var p0 = line.GetEndPoint(0);
+        var p1 = line.GetEndPoint(1);
+        var p0Stays = p0.DistanceTo(OtherEndOrigin) <= 1e-6;
+        var staysPut = p0Stays ? p0 : p1;
+        var moved = p0Stays ? p1 : p0;
+        if (staysPut.DistanceTo(OtherEndOrigin) > 1e-6)
+            throw new InvalidOperationException("The opposite end of the pipe moved. The lengthening was rolled back.");
+        if (moved.DistanceTo(newEnd) > 1e-6)
+            throw new InvalidOperationException("The pipe did not end where the route asked. The lengthening was rolled back.");
+        if (!PipeExtension.SameAxis(Mm(OtherEndOrigin), Mm(Origin), Mm(staysPut), Mm(moved)))
+            throw new InvalidOperationException("The pipe axis changed, so this is no longer the same run. The lengthening was rolled back.");
+        var far = pipe.ConnectorManager.Lookup(OtherEndId)
+            ?? throw new InvalidOperationException("The opposite end connector was lost. The lengthening was rolled back.");
+        var peers = far.AllRefs.Cast<Connector>()
+            .Where(other => other.ConnectorType == ConnectorType.End && other.Owner.Id != far.Owner.Id && far.IsConnectedTo(other))
+            .Select(other => other.Owner.Id).Distinct().ToHashSet();
+        if (!peers.SetEquals(OtherEndNeighborIds))
+            throw new InvalidOperationException("Something connected to the opposite end changed. The lengthening was rolled back.");
+        var movedConnector = pipe.ConnectorManager.Connectors.Cast<Connector>()
+            .FirstOrDefault(c => c.ConnectorType == ConnectorType.End && c.Origin.DistanceTo(moved) <= 1e-6);
+        if (movedConnector is not null && movedConnector.IsConnected)
+            throw new InvalidOperationException("The new pipe end landed on another connector and was joined. The lengthening was rolled back.");
+    }
+
+    private Pipe ResolvePipe(Document document)
+    {
+        if (document.GetElement(PipeId) is not Pipe pipe || pipe.Location is not LocationCurve { Curve: Line })
+            throw new InvalidOperationException("The selected source pipe is missing or no longer straight.");
+        if (pipe.Pinned || pipe.GroupId != ElementId.InvalidElementId)
+            throw new InvalidOperationException("The source pipe is pinned or grouped. Unpin it and try again.");
+        return pipe;
+    }
+
+    private static RoutePoint Mm(XYZ point) => new(point.X * 304.8, point.Y * 304.8, point.Z * 304.8);
+
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
     {
-        // Ask the type first: Revit reports a missing union as "failed to insert union" with no
-        // mention of which setting is empty, so name the group before anything is created.
+        // Only a turn reaches this method (a straight first segment lengthens the pipe instead of
+        // adding a fitting), so only the elbow group can be missing. Name it before Revit is asked.
         var kind = FittingFor(nextPoint);
         if (FinishContentAdvisor.MissingSourceFitting(kind, "pipe", Unions, Elbows) is { } missing)
             throw new InvalidOperationException(missing);
