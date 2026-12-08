@@ -67,6 +67,23 @@ Check("rejects nonfinite coordinates and invalid tolerance", () =>
 });
 // "Union" in the classifier means "continues the run", which RouteBuilder now turns into a
 // lengthening of the run itself rather than a fitting — for pipes, ducts and conduits alike.
+// Equipment ports are frequently left unclassified in the family ("UndefinedSystemType") and adopt
+// the classification of whatever run is connected to them. That is the normal case for a fan coil
+// or a pump, so it must not refuse the connection; a concrete different classification must.
+Check("an unclassified equipment port accepts the route's system classification", () =>
+{
+    Assert(FamilySystemMatch.Accepts("Return.Hydronic", "UndefinedSystemType"));
+    Assert(FamilySystemMatch.Accepts("Return.Hydronic", "Global"));
+    Assert(FamilySystemMatch.Accepts("SupplyAir", "Fitting"));
+    Assert(FamilySystemMatch.Accepts("SupplyAir", "SupplyAir"));
+    Assert(!FamilySystemMatch.Accepts("Return.Hydronic", "Supply.Hydronic"));
+    Assert(!FamilySystemMatch.Accepts("SupplyAir", "ReturnAir"));
+    Assert(!FamilySystemMatch.Accepts(null, "UndefinedSystemType"));
+    Assert(FamilySystemMatch.Explain("Return.Hydronic", "UndefinedSystemType").Contains("adopts the route's"));
+    Assert(FamilySystemMatch.Explain("Return.Hydronic", "Supply.Hydronic").Contains("classified Supply.Hydronic"));
+    Assert(FamilySystemMatch.Explain(null, "Global").Contains("no usable classification"));
+    Assert(FamilySystemMatch.Explain("SupplyAir", "SupplyAir").Length == 0);
+});
 Check("a straight continuation is classified as a run extension, in either model direction", () =>
 {
     Assert(RouteGeometry.ClassifyStartConnection(new RoutePoint(1, 0, 0), new RoutePoint(3000, 0, 0)) == StartFittingKind.Union);
