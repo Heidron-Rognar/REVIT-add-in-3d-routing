@@ -65,6 +65,28 @@ With the model input area focused: **Space + middle-drag pans**, **Space + Shift
 
 To roll back, close Revit and copy the backed-up `SmoothRoute.Addin.*` files into `%LOCALAPPDATA%\SmoothRoute\2026\` and its `SmoothRoute.addin` into `%APPDATA%\Autodesk\Revit\Addins\2026\`. The uninstaller leaves backups alone. Revit loads the installed DLL, not either extracted source folder; the last successful installation wins.
 
+## Keyboard shortcuts (assign your own, e.g. `3D`)
+
+Revit assigns keyboard shortcuts to **any ribbon button**, add-in buttons included — no add-in code can register a text alias on its own, and nothing here needs to: the mapping lives in Revit's own shortcut file.
+
+**View → User Interface → Keyboard Shortcuts**, expand **SmoothRoute**, pick the command, type the keys, **Assign**, then save. Multi-key shortcuts are supported, so `3D` works: press `3`, then `D`.
+
+| Command (as listed) | Suggested | What it does |
+| --- | --- | --- |
+| 3D Routing | `3D` | Dialog-free smart start. Pressed again while a draft is live, it brings that draft back to the front (it never throws the draft away). |
+| New Route | `3NR` | Standalone route with the properties window. |
+| Open End | `3OE` | Force open-end mode. |
+| Branch 45/90° | `3BR` | Force interior branch mode. |
+| Suggest route | `3SR` | Two-run suggestion engine. |
+| 3D Labels | `3L` | Add/remove live and saved length labels. |
+
+Notes that matter in practice:
+
+- After **Create** the draft ends, so the next press of the shortcut starts a brand-new route. Create does not leave a session behind.
+- The smart start only runs in an **orthographic 3D view** of an editable project. From a floor plan or a perspective view the command explains itself in a dialog instead of failing silently — that dialog is your signal that the view, not the shortcut, is wrong.
+- If a shortcut does nothing, check for a clash in the same dialog: Revit silently prefers the built-in command when two share the keys. `3D`, `3L`, `3NR` are usually free; single letters are not.
+- Shortcuts are stored in `%APPDATA%\Autodesk\Revit\Autodesk Revit 2026\KeyboardShortcuts.txt`. Revit reads it at startup, so a change made outside the dialog needs a Revit restart; this add-in never edits that file.
+
 ## Working planes and diagonal routing
 
 The plane presets apply to every starting choice in **3D Routing**. Browser and original pad cycling are unchanged.
