@@ -40,7 +40,7 @@ public sealed class ViewportSuggestCommand : IExternalCommand
             var middleSource = start.CanMiddle ? TrySource(uiDocument, first, branch: true) : null;
             if (startIsEnd && endSource is null) startIsEnd = false;      // fall back to what exists
             if (!startIsEnd && middleSource is null) startIsEnd = true;
-            var source = startIsEnd ? endSource : middleSource
+            var source = (startIsEnd ? endSource : middleSource)
                 ?? throw new ArgumentException("The first run cannot be connected at its end or its middle. Use 3D Routing → New route instead.");
             // Each first-run mode starts from the connector its OWN source object will join.
             // ExistingPipeConnection takes the free end nearest the pick, so offering the other
