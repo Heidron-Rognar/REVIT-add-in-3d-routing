@@ -76,6 +76,16 @@ Check("an unclassified equipment port accepts the route's system classification"
     Assert(FamilySystemMatch.Accepts("Return.Hydronic", "Global"));
     Assert(FamilySystemMatch.Accepts("SupplyAir", "Fitting"));
     Assert(FamilySystemMatch.Accepts("SupplyAir", "SupplyAir"));
+    // A CHWR (chilled water return) run: the same classification reaching us through the two
+    // differently spelled Revit enums must not read as a mismatch.
+    Assert(FamilySystemMatch.Accepts("Return.Hydronic", "HydronicReturn"));
+    Assert(FamilySystemMatch.Accepts("HydronicReturn", "Return.Hydronic"));
+    Assert(FamilySystemMatch.Accepts("Return.Hydronic", "RETURN.HYDRONIC"));
+    Assert(FamilySystemMatch.Accepts("ReturnAir", "return.air"));
+    Assert(!FamilySystemMatch.Accepts("Return.Hydronic", "HydronicSupply"));
+    Assert(!FamilySystemMatch.Accepts("Return.Hydronic", "Supply.Hydronic"));
+    Assert(!FamilySystemMatch.Accepts("", "UndefinedSystemType"));
+    Assert(FamilySystemMatch.IsUnassigned("undefined.system.type") && !FamilySystemMatch.IsUnassigned("Return.Hydronic"));
     Assert(!FamilySystemMatch.Accepts("Return.Hydronic", "Supply.Hydronic"));
     Assert(!FamilySystemMatch.Accepts("SupplyAir", "ReturnAir"));
     Assert(!FamilySystemMatch.Accepts(null, "UndefinedSystemType"));
@@ -83,6 +93,7 @@ Check("an unclassified equipment port accepts the route's system classification"
     Assert(FamilySystemMatch.Explain("Return.Hydronic", "Supply.Hydronic").Contains("classified Supply.Hydronic"));
     Assert(FamilySystemMatch.Explain(null, "Global").Contains("no usable classification"));
     Assert(FamilySystemMatch.Explain("SupplyAir", "SupplyAir").Length == 0);
+    Assert(FamilySystemMatch.Explain("Hyphenated.Name", "hyphenatedname").Length == 0);
 });
 Check("a straight continuation is classified as a run extension, in either model direction", () =>
 {

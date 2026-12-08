@@ -128,7 +128,11 @@ internal sealed class FamilyConnectorDestination
         if (port.ConnectorType != ConnectorType.End || port.Domain != domain) throw new ArgumentException("The selected physical connector has the wrong route domain.");
         if (options.IsConduit) return; // physical conduit ports only, not electrical circuit connectors
         var assigned = port.MEPSystem;
-        if (assigned is not null && assigned.GetTypeId() != options.SystemTypeId) throw new ArgumentException("The family connector belongs to a different system type.");
+        if (assigned is not null && assigned.GetTypeId() != options.SystemTypeId)
+            throw new ArgumentException("The family connector already belongs to system \"" + (assigned.Name ?? "unnamed") +
+                "\" of type \"" + (document.GetElement(assigned.GetTypeId())?.Name ?? "unknown") +
+                "\", not to the route's type \"" + (document.GetElement(options.SystemTypeId)?.Name ?? "unknown") +
+                "\". Disconnect the equipment from that system first, or route with that system type. No system settings are rewritten.");
         var expected = options.IsPipe ? (document.GetElement(options.SystemTypeId) as PipingSystemType)?.SystemClassification.ToString()
             : (document.GetElement(options.SystemTypeId) as MechanicalSystemType)?.SystemClassification.ToString();
         var actual = options.IsPipe ? port.PipeSystemType.ToString() : port.DuctSystemType.ToString();
