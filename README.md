@@ -152,7 +152,7 @@ The original **Extend Pipe** command is open-end only. For experimental tee/wye 
 
 ## What is NOT implemented
 
-Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, existing oval/flex/fabrication/linked duct or equipment connections, reducers, a browser-to-Revit bridge, and fabrication routing are **not** implemented. This is not a Plant 3D replacement or a production-certified add-in.
+Automatic obstacle avoidance, clash detection, continuous native orbit while the viewport input overlay captures route clicks, freehand smooth curves, reducing/angled-wye branches or branches on fitting bodies, existing oval/flex/fabrication/linked duct or equipment connections, non-straight turn+reducer transitions, a browser-to-Revit bridge, and fabrication routing are **not** implemented. Straight open-end size mismatches can be suggested and (for straight approaches) created as reducer/transition fittings for pipes, ducts and conduits; verify loaded transition content in Revit. This is not a Plant 3D replacement or a production-certified add-in.
 
 The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior. CI (`.github/workflows/ci.yml`) cannot compile against `RevitAPI.dll` either — see [testing](docs/testing.md) for exactly which failures it catches and which still need Revit.
 

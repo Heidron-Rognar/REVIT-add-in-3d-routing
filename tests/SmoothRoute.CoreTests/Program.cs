@@ -2285,4 +2285,118 @@ Check("BuildPreview and RouteCommitFeedback highlight soft-warned legs and rolle
     feedback.Clear();
     Assert(feedback.FailedPointMm is null);
 });
+
+Check("SizeTransition plans pipe reducers for diameter changes (CHWP/piping)", () =>
+{
+    var route = RouteSizeSpec.Round(200);
+    var target = RouteSizeSpec.Round(150);
+    var plan = SizeTransition.Plan(isPipe: true, isConduit: false, route, target);
+    Assert(plan.Required && plan.Supported && plan.Kind == SizeTransitionKind.Reducer);
+    Assert(plan.Message.Contains("Reducer required"));
+    Assert(plan.Message.Contains("Ø200"));
+    Assert(plan.Message.Contains("Ø150"));
+    Assert(SizeTransition.Plan(true, false, route, RouteSizeSpec.Round(200)).Required == false);
+});
+Check("SizeTransition plans conduit reducers for diameter changes", () =>
+{
+    var plan = SizeTransition.Plan(isPipe: false, isConduit: true, RouteSizeSpec.Round(53), RouteSizeSpec.Round(35));
+    Assert(plan.Required && plan.Supported && plan.Kind == SizeTransitionKind.Reducer);
+    Assert(plan.Message.Contains("Conduit reducer required"));
+    Assert(SizeTransition.Describe(RouteSizeSpec.Round(53)) == "Ø53");
+});
+Check("SizeTransition plans duct transitions for round and rectangular size changes", () =>
+{
+    var round = SizeTransition.Plan(false, false, RouteSizeSpec.Round(400), RouteSizeSpec.Round(250));
+    Assert(round.Required && round.Supported && round.Kind == SizeTransitionKind.DuctTransition);
+    Assert(round.Message.Contains("Duct transition required"));
+    var rect = SizeTransition.Plan(false, false, RouteSizeSpec.Rectangular(400, 200), RouteSizeSpec.Rectangular(300, 200));
+    Assert(rect.Required && rect.Supported && rect.Kind == SizeTransitionKind.DuctTransition);
+    Assert(SizeTransition.Describe(RouteSizeSpec.Rectangular(400, 200)) == "400x200");
+    var sameRect = SizeTransition.Plan(false, false, RouteSizeSpec.Rectangular(400, 200), RouteSizeSpec.Rectangular(400, 200));
+    Assert(!sameRect.Required);
+});
+Check("SizeTransition flags round-to-rect duct profile changes as transitions", () =>
+{
+    var plan = SizeTransition.Plan(false, false, RouteSizeSpec.Round(250), RouteSizeSpec.Rectangular(400, 200));
+    Assert(plan.Required && plan.Supported && plan.Kind == SizeTransitionKind.DuctTransition);
+    Assert(plan.Message.Contains("Profile-changing transitions"));
+});
+Check("SizeTransition rejects invalid sizes and non-round pipe profiles", () =>
+{
+    Reject(() => SizeTransition.Plan(true, false, RouteSizeSpec.Round(0), RouteSizeSpec.Round(100)));
+    var bad = SizeTransition.Plan(true, false, RouteSizeSpec.Rectangular(100, 100), RouteSizeSpec.Round(100));
+    Assert(!bad.Supported && !bad.Required);
+});
+Check("SlopeGeometry applies percent slope to horizontal runs and preserves vertical runs", () =>
+{
+    var anchor = new RoutePoint(0, 0, 1000);
+    var candidate = new RoutePoint(5000, 0, 1000);
+    var sloped = SlopeGeometry.ApplySlope(anchor, candidate, 2.0);
+    Assert(Math.Abs(sloped.Z - 1100) < 0.001);
+    Assert(Math.Abs(sloped.X - 5000) < 0.001);
+    var down = SlopeGeometry.ApplySlope(anchor, new RoutePoint(3000, 4000, 9999), -1.0); // 5m horizontal
+    Assert(Math.Abs(down.Z - 950) < 0.001);
+    var vertical = SlopeGeometry.ApplySlope(anchor, new RoutePoint(0, 0, 2500), 5.0);
+    Assert(Math.Abs(vertical.Z - 2500) < 0.001); // no horizontal run => keep Z
+});
+Check("SlopeGeometry solves and formats slope percent", () =>
+{
+    Assert(Math.Abs(SlopeGeometry.SlopePercent(new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 10)) - 1.0) < 0.001);
+    Assert(Math.Abs(SlopeGeometry.SlopePercent(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 10))) < 0.001);
+    Assert(SlopeGeometry.Describe(2.5) == "+2.5%");
+    Assert(SlopeGeometry.Describe(-1) == "-1%");
+    Assert(Math.Abs(SlopeGeometry.SnapPercent(2.49, 0.5) - 2.5) < 0.001);
+    Reject(() => SlopeGeometry.NormalizePercent(double.NaN));
+});
+Check("ElevationSnap snaps to nearest target within tolerance", () =>
+{
+    var targets = new[]
+    {
+        new ElevationTarget("Level 1", 0),
+        new ElevationTarget("Level 2", 3000),
+        new ElevationTarget("MEP Offset", 2700),
+    };
+    var snapped = ElevationSnap.Apply(new RoutePoint(100, 200, 2985), targets, 30, out var target);
+    Assert(target?.Label == "Level 2");
+    Assert(Math.Abs(snapped.Z - 3000) < 0.001);
+    Assert(Math.Abs(snapped.X - 100) < 0.001);
+    var none = ElevationSnap.Apply(new RoutePoint(100, 200, 2500), targets, 30, out var noTarget);
+    Assert(noTarget is null && Math.Abs(none.Z - 2500) < 0.001);
+});
+Check("ElevationSnap ignores invalid targets and handles edge cases", () =>
+{
+    var targets = new[]
+    {
+        new ElevationTarget("", 100),
+        new ElevationTarget("Bad", double.NaN),
+        new ElevationTarget("OK", 100),
+    };
+    Assert(ElevationSnap.TrySnap(99.9, targets, 1, out var z, out var t));
+    Assert(t?.Label == "OK" && Math.Abs(z - 100) < 0.001);
+    Assert(!ElevationSnap.TrySnap(double.NaN, targets, 1, out _, out _));
+    Assert(!ElevationSnap.TrySnap(100, targets, -1, out _, out _));
+});
+
+Check("RouteFeasibility warns on straight reducer transitions and blocks turn+reducer end joins", () =>
+{
+    var straight = new RouteFeasibilityContext(
+        CategoryName: "pipe", IsPipe: true, IsConduit: false, IsRectangularDuct: false,
+        DiameterMm: 100, WidthMm: 0, HeightMm: 0, MinimumCurveMm: 3,
+        StartKind: RouteStartKind.Standalone, EndKind: RouteEndKind.OpenEnd,
+        EndOutward: new RoutePoint(-1, 0, 0), EndHasUnionRule: true, EndHasElbowRule: true,
+        EndSizeTransitionMessage: "Reducer required: Ø100 mm -> Ø150 mm.");
+    var straightResult = RouteFeasibility.Evaluate(new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0) }, straight);
+    Assert(straightResult.Severity == RoutePreviewSeverity.SoftWarning);
+    Assert(straightResult.Message.Contains("Reducer required"));
+
+    var turn = new RouteFeasibilityContext(
+        CategoryName: "pipe", IsPipe: true, IsConduit: false, IsRectangularDuct: false,
+        DiameterMm: 100, WidthMm: 0, HeightMm: 0, MinimumCurveMm: 3,
+        StartKind: RouteStartKind.Standalone, EndKind: RouteEndKind.OpenEnd,
+        EndOutward: new RoutePoint(0, -1, 0), EndHasUnionRule: true, EndHasElbowRule: true,
+        EndSizeTransitionMessage: "Reducer required: Ø100 mm -> Ø150 mm.");
+    var turnResult = RouteFeasibility.Evaluate(new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0) }, turn);
+    Assert(turnResult.Severity == RoutePreviewSeverity.HardBlock);
+    Assert(turnResult.Message.Contains("straight approach"));
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

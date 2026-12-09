@@ -30,6 +30,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RouteOptions _options;
     private RouteDestination? _destination;
     private readonly RouteCommitFeedback _commitFeedback = new();
+    private RerouteRun? _reroute;
     private bool _liveDimensions = true, _keepDimensions;
     private double _annotationRadiusMm;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
@@ -82,6 +83,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private bool _navigating;
     private bool _stopped;
     private bool _executing;
+    private bool _elevationSnapEnabled = true;
+    private bool _slopeEnabled;
+    private double _slopePercent;
     private long _lastCheck;
     private RoutePoint? _lastViewDirection;
     private bool _hasSyncedView;
@@ -172,6 +176,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         StartSession(application, routeOptions, source.Origin, source, target, setup);
     }
 
+    public static void StartReroute(UIApplication application, RerouteRun reroute)
+    {
+        if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
+        var options = reroute.ToOptions();
+        StartSession(application, options, reroute.StartPoint, initialPlane: ViewportPlane.XY, reroute: reroute);
+    }
+
     public static void StartNew(UIApplication application, RouteOptions options)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
@@ -201,12 +212,19 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     }
 
     private static void StartSession(UIApplication application, RouteOptions options, XYZ start, IRouteSource? source = null,
-        SuggestedRun? target = null, ViewportSuggestionSetup? suggestions = null, ViewportPlane initialPlane = ViewportPlane.XY)
+        SuggestedRun? target = null, ViewportSuggestionSetup? suggestions = null, ViewportPlane initialPlane = ViewportPlane.XY, RerouteRun? reroute = null)
     {
         if (Current is not null) throw new InvalidOperationException("A 3D routing session is already active.");
         RouteDefaults.Remember(options); // later dialog-free equipment picks reuse this type/system
         if (!XYZ.IsWithinLengthLimits(start)) throw new ArgumentException("The route start is outside Revit's model coordinate limits.");
         var session = new ViewportRouteSession(application, options, start, source, suggestions, initialPlane);
+        session._reroute = reroute;
+        if (reroute is not null)
+        {
+            if (session._draft.AwaitingAnchor)
+                session._draft.Accept(session._draft.Anchor);
+            session._message = $"Reroute mode: replacing run {reroute.ElementId}. Draw intermediate points, then Create — the end will snap to the original run end.";
+        }
         Current = session;
         if (target is not null && suggestions is { Options.Count: > 0 })
         {
@@ -531,7 +549,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 if (!ViewportGeometry.TryProject(screen, bounds, Mm(corners[0]), Mm(corners[1]), Direction(view.RightDirection),
                     Direction(view.UpDirection), Direction(view.ViewDirection), _draft.Anchor, _draft.Plane, out var hit, out reason))
                 { candidate = _draft.Anchor; return false; }
-                candidate = _draft.AwaitingAnchor ? hit : _draft.Constrain(hit); return true;
+                candidate = _draft.AwaitingAnchor ? hit : ApplyElevationAndSlope(_draft.Constrain(hit));
+                return true;
             }
             var redraw = _dirty; _dirty = false;
             if (!_navigating && SyncPlaneToView(view)) redraw = true;
@@ -628,6 +647,18 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         if (_draft.Diagonal45) _draft.Toggle45();
                         _draft.Ortho = !_draft.Ortho; redraw = true; break;
                     case ViewportOperation.Snap: _draft.SetSnap(request.Value); redraw = true; break;
+                    case ViewportOperation.SetSlope:
+                        try { _slopePercent = SlopeGeometry.NormalizePercent(request.Value); _message = $"Slope set to {SlopeGeometry.Describe(_slopePercent)}."; }
+                        catch (Exception ex) { _message = ex.Message; }
+                        redraw = true; break;
+                    case ViewportOperation.ToggleSlope:
+                        _slopeEnabled = request.Value > 0;
+                        _message = _slopeEnabled ? $"Slope ON ({SlopeGeometry.Describe(_slopePercent)})." : "Slope OFF.";
+                        redraw = true; break;
+                    case ViewportOperation.ToggleElevationSnap:
+                        _elevationSnapEnabled = request.Value > 0;
+                        _message = _elevationSnapEnabled ? "Elevation snap ON (levels / draft points)." : "Elevation snap OFF.";
+                        redraw = true; break;
                     case ViewportOperation.Undo:
                         if (_destination is not null) { _destination = null; _message = "Finish snap removed. Continue routing or pick another destination."; }
                         _draft.Undo(); _commitFeedback.Clear(); redraw = true;
@@ -699,8 +730,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         {
                             if (!_draft.CanCommit)
                                 throw new ArgumentException("Click to accept at least one route segment first. The gold cursor leg is not an accepted segment.");
-                            committed = RouteBuilder.Commit(application, _document, _options, _source, _draft.Points.Select(Feet).ToList(),
-                                requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions);
+                            var commitPoints = _draft.Points.Select(Feet).ToList();
+                            if (_reroute is not null)
+                            {
+                                if (commitPoints.Count < 2) throw new ArgumentException("A reroute needs at least two points.");
+                                commitPoints[0] = _reroute.StartPoint;
+                                commitPoints[^1] = _reroute.EndPoint;
+                            }
+                            committed = RouteBuilder.Commit(application, _document, _options, _source, commitPoints,
+                                requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions, reroute: _reroute);
                             if (!committed) throw new InvalidOperationException("Revit did not complete the Create action.");
                         }
                         catch (Exception ex)
@@ -944,7 +982,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             EndHasElbowRule: destination?.HasElbowRule ?? true,
             EndHasUnionRule: destination?.HasUnionRule ?? true,
             EndHasJunctionRule: destination?.HasJunctionRule ?? true,
-            EndDuctFrame: destination?.TerminalFrame);
+            EndDuctFrame: destination?.TerminalFrame,
+            EndSizeTransitionMessage: destination?.SizeTransitionMessage);
     }
 
     private RouteFeasibilityResult ValidateCandidate(RoutePoint candidate, RouteDestination? destination = null)
@@ -1057,6 +1096,33 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         else
             _message = $"Working plane auto-switched to {ViewportPlanes.Label(switched)} for this view angle. Press Tab to change planes.";
         return true;
+    }
+
+    private RoutePoint ApplyElevationAndSlope(RoutePoint candidate)
+    {
+        if (_draft.AwaitingAnchor) return candidate;
+        if (_slopeEnabled)
+            return SlopeGeometry.ApplySlope(_draft.Anchor, candidate, _slopePercent);
+        if (!_elevationSnapEnabled) return candidate;
+
+        var targets = new List<ElevationTarget>(16);
+        foreach (var p in _draft.Points)
+            targets.Add(new ElevationTarget("Draft point Z", p.Z));
+        if (_document.IsValidObject)
+        {
+            try
+            {
+                foreach (var level in new FilteredElementCollector(_document).OfClass(typeof(Level)).Cast<Level>())
+                {
+                    var z = level.ProjectElevation * 304.8;
+                    if (double.IsFinite(z))
+                        targets.Add(new ElevationTarget($"Level: {level.Name}", z));
+                }
+            }
+            catch { /* elevation snap is advisory; ignore level query failures */ }
+        }
+        var tol = Math.Clamp(_draft.SnapMm * 0.5, 25, 300);
+        return ElevationSnap.Apply(candidate, targets, tol, out _);
     }
 
     private void EnterNavigation(bool recovery)
