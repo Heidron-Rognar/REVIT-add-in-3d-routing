@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, NextSuggestion, PreviousSuggestion, SetFittings, SetBends, SetStartMode, SetEndMode, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, NextSuggestion, PreviousSuggestion, SetFittings, SetBends, SetStartMode, SetEndMode, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, SetSlope, ToggleSlope, ToggleElevationSnap, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 // Which connection type each side supports, and which one is active. A side with only one
 // option gets no combo, so the panel never offers something the geometry cannot do.
 internal sealed record ViewportSuggestionModes(bool StartCanEnd, bool StartCanMiddle,
@@ -218,6 +218,25 @@ internal sealed class ViewportRouteOverlay : Window
         var snap = new ComboBox { ItemsSource = new[] { 50d, 100d, 250d, 500d, 1000d }, SelectedIndex = 2, Width = 85, Foreground = Brushes.Black };
         snap.SelectionChanged += (_, _) => _request(new(ViewportOperation.Snap, Value: (double)snap.SelectedItem));
         snapRow.Children.Add(snap); panel.Children.Add(snapRow);
+
+        var elevSnap = new CheckBox { Content = "Snap elevation to levels / points", IsChecked = true, Foreground = Brushes.LightCyan, Margin = new Thickness(0, 4, 0, 2) };
+        elevSnap.Checked += (_, _) => Send(new(ViewportOperation.ToggleElevationSnap, Value: 1));
+        elevSnap.Unchecked += (_, _) => Send(new(ViewportOperation.ToggleElevationSnap, Value: 0));
+        panel.Children.Add(elevSnap);
+
+        var slopeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 6) };
+        var slopeOn = new CheckBox { Content = "Slope %", IsChecked = false, Foreground = Brushes.LightCyan, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+        var slopeBox = new TextBox { Text = "0", Width = 60, Foreground = Brushes.Black, Background = Brushes.White, Margin = new Thickness(0, 0, 6, 0) };
+        void SendSlope() { if (double.TryParse(slopeBox.Text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v)) Send(new(ViewportOperation.SetSlope, Value: v)); }
+        slopeBox.LostFocus += (_, _) => SendSlope();
+        slopeBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; SendSlope(); _input.Focus(); } };
+        slopeOn.Checked += (_, _) => { Send(new(ViewportOperation.ToggleSlope, Value: 1)); SendSlope(); };
+        slopeOn.Unchecked += (_, _) => Send(new(ViewportOperation.ToggleSlope, Value: 0));
+        slopeRow.Children.Add(slopeOn); slopeRow.Children.Add(slopeBox);
+        slopeRow.Children.Add(new TextBlock { Text = "(+up / -down)", VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
+        panel.Children.Add(slopeRow);
+        panel.Children.Add(new TextBlock { Text = "Slope applies to horizontal segments from the last point. Elevation snap picks nearest level/source/draft Z within tolerance.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 0, 0, 6) });
+
         panel.Children.Add(new TextBlock { Text = "Tab then N/S/E/W/U/D: direction lock. N=+Y, E=+X (internal axes, not Project/True North). Repeat to unlock; Tab then F: free.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 11 });
         var compass = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         foreach (var letter in "NSEWUDF")

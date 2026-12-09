@@ -43,7 +43,8 @@ public sealed record RouteFeasibilityContext(
     bool EndHasElbowRule = true,
     bool EndHasUnionRule = true,
     bool EndHasJunctionRule = true,
-    DuctTerminalFrame? EndDuctFrame = null);
+    DuctTerminalFrame? EndDuctFrame = null,
+    string? EndSizeTransitionMessage = null);
 
 public readonly record struct RouteFeasibilityResult(
     RoutePreviewSeverity Severity,
@@ -203,28 +204,38 @@ public static class RouteFeasibility
             var inward = ViewportGeometry.Scale(ViewportGeometry.Unit(eOutRaw), -1);
             endBendDeg = AngleDegrees(dirs[segCount - 1], inward);
             endStraight = endBendDeg <= StraightAngleDegrees;
-            if (endStraight && !ctx.EndHasUnionRule)
+            if (ctx.EndSizeTransitionMessage is { Length: > 0 } transitionMsg)
             {
-                var msg = ctx.IsConduit
-                    ? "The destination conduit has no Union/Coupling — approach at 90°/45° for a sweep bend instead."
-                    : $"The destination {ctx.CategoryName} type has no union rule — approach with a turn so an elbow is used.";
-                return new RouteFeasibilityResult(RoutePreviewSeverity.HardBlock, msg, ExpandSpan(spans[segCount - 1]));
+                if (!endStraight)
+                    return new RouteFeasibilityResult(RoutePreviewSeverity.HardBlock,
+                        transitionMsg + " A straight approach is required for a reducer/transition at an open end.", ExpandSpan(spans[segCount - 1]));
+                // Straight + transition: allowed as a reducer/transition (soft warning emitted below).
             }
-            if (!endStraight)
+            else
             {
-                if (endBendDeg > MaxStandardBendDegrees)
-                {
-                    return new RouteFeasibilityResult(
-                        RoutePreviewSeverity.HardBlock,
-                        $"Revit cannot turn {endBendDeg:0}° backward into the destination open end (max elbow turn is 90°).",
-                        ExpandSpan(spans[segCount - 1]));
-                }
-                if (!ctx.EndHasElbowRule)
+                if (endStraight && !ctx.EndHasUnionRule)
                 {
                     var msg = ctx.IsConduit
-                        ? "The destination conduit type has no Bend (elbow) family assigned."
-                        : $"The destination {ctx.CategoryName} type has no elbow rule in Routing Preferences.";
+                        ? "The destination conduit has no Union/Coupling — approach at 90°/45° for a sweep bend instead."
+                        : $"The destination {ctx.CategoryName} type has no union rule — approach with a turn so an elbow is used.";
                     return new RouteFeasibilityResult(RoutePreviewSeverity.HardBlock, msg, ExpandSpan(spans[segCount - 1]));
+                }
+                if (!endStraight)
+                {
+                    if (endBendDeg > MaxStandardBendDegrees)
+                    {
+                        return new RouteFeasibilityResult(
+                            RoutePreviewSeverity.HardBlock,
+                            $"Revit cannot turn {endBendDeg:0}° backward into the destination open end (max elbow turn is 90°).",
+                            ExpandSpan(spans[segCount - 1]));
+                    }
+                    if (!ctx.EndHasElbowRule)
+                    {
+                        var msg = ctx.IsConduit
+                            ? "The destination conduit type has no Bend (elbow) family assigned."
+                            : $"The destination {ctx.CategoryName} type has no elbow rule in Routing Preferences.";
+                        return new RouteFeasibilityResult(RoutePreviewSeverity.HardBlock, msg, ExpandSpan(spans[segCount - 1]));
+                    }
                 }
             }
         }
@@ -328,6 +339,12 @@ public static class RouteFeasibility
         {
             foreach (var raw in ExpandSpan(spans[segCount - 1])) warningSegments.Add(raw);
             primaryWarning ??= $"Non-standard {endBendDeg:0.#}° turn at destination — lookup-table elbows usually require 45° or 90° unless your fitting family is parametric.";
+        }
+
+        if (ctx.EndSizeTransitionMessage is { Length: > 0 } tMsg && ctx.EndKind == RouteEndKind.OpenEnd && endStraight)
+        {
+            foreach (var raw in ExpandSpan(spans[segCount - 1])) warningSegments.Add(raw);
+            primaryWarning ??= tMsg;
         }
 
         if (warningSegments.Count > 0 && primaryWarning is not null)

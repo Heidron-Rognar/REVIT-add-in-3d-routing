@@ -31,7 +31,7 @@ public sealed class App : IExternalApplication
         var routingDescription = "Smart start needs no dialog: the next viewport pick decides the source. A free pipe end lengthens its run when the first segment continues straight on and uses an elbow when it turns (ducts/conduits connect by union/elbow or coupling); an interior pick on a straight run makes a branch whose first segment is a 45° wye/lateral or a 90° tee (pipe Tee/Tap preference; ducts/conduits stay 90°); an equipment family starts at its exact free connector with inherited category/system/size. " +
             "Use Snap finish · FAMILY CONNECTOR for a direct finish on an exact free matching family port. Assign it a keyboard shortcut in View \u2192 User Interface \u2192 Keyboard Shortcuts if you want one key string for it. Click this command again to resume an active draft. Tab cycles XY/XZ/YZ; Tab+Q toggles a 45-degree lock in the same plane; Tab+Space cycles 45-degree planes. " +
             "Hold Space and middle-drag to pan; Space+Shift and middle-drag to orbit; Space+wheel to zoom. Create commits accepted points immediately without another confirmation. Original pad commands remain available. " +
-            "Pipe branches use the main Pipe Type’s Tee/Tap preference (tap = no main split); source taps can choose a smaller branch diameter. Round/rectangular ducts inherit profile/dimensions; conduits inherit type/level/diameter without a system type. Conduit tees are experimental and may be rejected by Revit/content. Nearby connection guides show dashed lines, target IDs and true 3D gaps; use the highlighted snap explicitly, or use native Snap finish to existing, to finish on a second run without restarting; true duct takeoffs have a separate action. No reducers, oval-duct connections or automatic proximity-based connection.";
+            "Pipe branches use the main Pipe Type’s Tee/Tap preference (tap = no main split); source taps can choose a smaller branch diameter. Round/rectangular ducts inherit profile/dimensions; conduits inherit type/level/diameter without a system type. Conduit tees are experimental and may be rejected by Revit/content. Nearby connection guides show dashed lines, target IDs and true 3D gaps; use the highlighted snap explicitly, or use native Snap finish to existing, to finish on a second run without restarting; true duct takeoffs have a separate action. Straight open-end size mismatches can suggest/insert a reducer/transition for pipes, ducts and conduits (straight approach required); reducing tees and turn+reducer cases remain manual. No oval-duct connections or automatic proximity-based connection.";
         try
         {
             var routing = (SplitButton)panel.AddItem(new SplitButtonData("SmoothRoute.ViewportRouting", "3D\nRouting"));
@@ -75,6 +75,12 @@ public sealed class App : IExternalApplication
             }
             catch (Exception fallbackError) { System.Diagnostics.Trace.TraceError("SmoothRoute fallback routing button: " + fallbackError); }
         }
+        var reroute = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.RerouteRun", "Reroute\nRun", typeof(App).Assembly.Location, typeof(RerouteRunCommand).FullName!));
+        RibbonImages.Apply(reroute, RibbonIcon.Routing3D);
+        reroute.ToolTip = "Reroute a straight pipe, duct or conduit run by redrawing its middle path in 3D.";
+        reroute.LongDescription = "Pick one straight native pipe/duct/conduit. The two endpoints stay fixed; draw intermediate points in the 3D viewport and Create to replace the run in one transaction (Undo restores it). Original endpoint neighbors are reconnected when possible; failures roll back. Experimental — test in a disposable copy.";
+
         var labels = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.3DLabels", "3D\nLabels", typeof(App).Assembly.Location, typeof(RouteAnnotationCommand).FullName!));
         RibbonImages.Apply(labels, RibbonIcon.Labels);

@@ -33,6 +33,7 @@ internal sealed class RouteDestination
     private readonly Dictionary<ElementId, XYZ> _routeWidths = new();
     private readonly Dictionary<ElementId, (XYZ Direction, XYZ Start)> _routeLines = new();
     private ElementId _splitId = ElementId.InvalidElementId;
+    private SizeTransitionPlan _sizeTransition = SizeTransitionPlan.None(RouteSizeSpec.Round(1), RouteSizeSpec.Round(1));
     public ElementId TargetId { get; }
     public XYZ Point { get; }
     public XYZ MainStart { get; }
@@ -52,19 +53,21 @@ internal sealed class RouteDestination
     // with the routing rule the join needs. Never blocks anything; empty means no claim.
     public string ContentHint { get; }
     public bool ContentMissing { get; }
-    public string Label => _familyConnection?.Label ?? BaseLabel + (ContentHint.Length == 0 ? string.Empty : "\n" + ContentHint);
+    public string SizeTransitionMessage => _sizeTransition.Required ? _sizeTransition.Message : string.Empty;
+    public string Label => _familyConnection?.Label ?? BaseLabel + TransitionHint + (ContentHint.Length == 0 ? string.Empty : "\n" + ContentHint);
+    private string TransitionHint => _sizeTransition.Required ? "\n" + _sizeTransition.Message : string.Empty;
     private string BaseLabel => $"FINISH → {(_conduit ? "CONDUIT" : _pipe ? "PIPE" : "DUCT")} {TargetId} · " + (Kind switch
     {
-        DestinationKind.OpenEnd => "OPEN END (union / elbow)",
+        DestinationKind.OpenEnd => _sizeTransition.Required ? "OPEN END (transition/reducer)" : "OPEN END (union / elbow)",
         DestinationKind.PipeTap => "PIPE TAP (routing preference · main not split)",
-        DestinationKind.Tee => _conduit ? "SPLIT + TEE (experimental conduit)" : "SPLIT + TEE",
+        DestinationKind.Tee => _conduit ? (_sizeTransition.Required ? "SPLIT + TEE (reducer · experimental)" : "SPLIT + TEE (experimental conduit)") : (_sizeTransition.Required ? "SPLIT + TEE (reducer/transition)" : "SPLIT + TEE"),
         _ => "TAKEOFF (main not split)"
     });
 
     private RouteDestination(MEPCurve main, List<Connector> ends, XYZ point, DestinationKind kind, Connector? selected, double branchDiameterMm)
     {
         TargetId = main.Id; Point = point; Kind = kind; _pipe = main is Pipe; _conduit = main is Conduit;
-        if (_conduit) _conduitConnection = ConduitConnection.Capture(main.Document, main.Id, point, kind == DestinationKind.Tee, terminal: true);
+        if (_conduit) _conduitConnection = ConduitConnection.Capture(main.Document, main.Id, point, kind == DestinationKind.Tee, terminal: true, routeDiameterMm: branchDiameterMm);
         if (kind == DestinationKind.PipeTap)
             _pipeTapConnection = PipeTapConnection.Capture(main.Document, main.Id, point, branchDiameterMm, terminal: true);
         var line = (Line)((LocationCurve)main.Location).Curve;
@@ -200,10 +203,18 @@ internal sealed class RouteDestination
         if (_familyConnection is { } family) { family.ValidateRouteOptions(document, options); return; }
         if (_pipe != options.IsPipe || _conduit != options.IsConduit)
             throw new ArgumentException("The route and destination must be the same category (pipe, duct or conduit).");
+        _sizeTransition = SizeTransitionPlan.None(RouteSize(), RouteSize());
         if (_conduit)
         {
-            if (Kind == DestinationKind.DuctTakeoff || document.GetElement(options.TypeId) is not ConduitType || _conduitConnection is null || Math.Abs(options.DiameterMm - _conduitConnection.DiameterMm) > 0.001)
-                throw new ArgumentException("Conduit finish snaps require a conduit type and matching diameter; duct takeoffs/reducers do not apply.");
+            if (Kind == DestinationKind.DuctTakeoff || document.GetElement(options.TypeId) is not ConduitType || _conduitConnection is null)
+                throw new ArgumentException("Conduit finish snaps require a conduit type; duct takeoffs do not apply.");
+            var route = RouteSizeSpec.Round(options.DiameterMm);
+            var target = RouteSizeSpec.Round(_conduitConnection.DiameterMm);
+            _sizeTransition = SizeTransition.Plan(false, true, route, target);
+            if (_sizeTransition.Required && !_sizeTransition.Supported)
+                throw new ArgumentException(_sizeTransition.Message);
+            if (_sizeTransition.Required && Kind == DestinationKind.Tee)
+                throw new ArgumentException("A reducing conduit tee is not supported. Use a same-size tee or finish at an open end with a straight reducer.");
             return;
         }
         if (Kind == DestinationKind.PipeTap)
@@ -215,17 +226,25 @@ internal sealed class RouteDestination
                 throw new ArgumentException("The snapshotted pipe tap branch diameter changed. Undo the finish snap and repick it.");
             return;
         }
-        // A real takeoff may have a smaller/different-profile duct branch. Tees/end joins
-        // are deliberately matching-profile and matching-size, never implicit reducers.
+        // A real takeoff may have a smaller/different-profile duct branch. End/tee joins
+        // support reducer/transition fittings when sizes differ (straight end joins are required).
         var type = document.GetElement(options.TypeId) as MEPCurveType;
         if (!_pipe && (type is not DuctType ductType || ductType.Shape is not (ConnectorProfileType.Round or ConnectorProfileType.Rectangular)))
             throw new ArgumentException("Destination connections require a round or rectangular duct route.");
         if (Kind == DestinationKind.DuctTakeoff) return;
+
+        var routeSize = _pipe ? RouteSizeSpec.Round(options.DiameterMm)
+            : _shape == ConnectorProfileType.Round ? RouteSizeSpec.Round(options.DiameterMm)
+            : RouteSizeSpec.Rectangular(options.WidthMm, options.HeightMm);
+        var targetSize = RouteSize();
+        _sizeTransition = SizeTransition.Plan(_pipe, false, routeSize, targetSize);
+        if (!_sizeTransition.Required) return;
+        if (!_sizeTransition.Supported)
+            throw new ArgumentException(_sizeTransition.Message);
         if (!_pipe && ((DuctType)type!).Shape != _shape)
-            throw new ArgumentException("The route and destination profiles must match; no transition is inserted.");
-        if ((_shape == ConnectorProfileType.Round && Math.Abs(options.DiameterMm - _diameter * 304.8) > 0.001) ||
-            (_shape == ConnectorProfileType.Rectangular && (Math.Abs(options.WidthMm - _width * 304.8) > 0.001 || Math.Abs(options.HeightMm - _height * 304.8) > 0.001)))
-            throw new ArgumentException("End/tee snaps require matching dimensions. For a smaller pipe branch, set the main type to Tap and repick. For ducts use the separate takeoff action where content supports it.");
+            throw new ArgumentException("Duct end/tee size transitions require matching duct profiles (round-to-round or rectangular-to-rectangular). Use a takeoff or a profile-changing transition as a separate design step.");
+        if (Kind == DestinationKind.Tee)
+            throw new ArgumentException("A reducing tee is not supported by this automatic finish. Use a same-size tee, or use a pipe tap / duct takeoff / straight open-end reducer where applicable.");
     }
 
     public void Validate(Document document, XYZ previous)
@@ -247,8 +266,10 @@ internal sealed class RouteDestination
             if (end is null || end.IsConnected || !Near(end.Origin, Point))
                 throw new InvalidOperationException("The snapped destination end is no longer open.");
             // The fitting's outward branch direction is opposite the route's final direction.
-            if (_pipe) RouteGeometry.ClassifyStartConnection(V(_outward), V(previous - Point));
-            else DuctGeometry.ValidateEndDirection(V(_outward), V(previous - Point));
+            var kind = _pipe ? RouteGeometry.ClassifyStartConnection(V(_outward), V(previous - Point))
+                : DuctGeometry.ValidateEndDirection(V(_outward), V(previous - Point));
+            if (_sizeTransition.Required && kind != StartFittingKind.Union)
+                throw new ArgumentException("A size reducer/transition at an open end requires a straight approach. Align the last segment with the destination end, or match sizes.");
         }
         else BranchGeometry.ValidatePerpendicular(V(MainEnd - MainStart), V(previous - Point));
     }
@@ -303,8 +324,17 @@ internal sealed class RouteDestination
         else
         {
             var end = main.ConnectorManager.Lookup(_endId) ?? throw new InvalidOperationException("Destination port was lost.");
-            fitting = RouteGeometry.ClassifyStartConnection(V(_outward), V(previous - Point)) == StartFittingKind.Union
-                ? document.Create.NewUnionFitting(end, branchEnd) : document.Create.NewElbowFitting(end, branchEnd);
+            var kind = _pipe ? RouteGeometry.ClassifyStartConnection(V(_outward), V(previous - Point))
+                : DuctGeometry.ValidateEndDirection(V(_outward), V(previous - Point));
+            if (_sizeTransition.Required)
+            {
+                if (kind != StartFittingKind.Union)
+                    throw new InvalidOperationException("A size reducer/transition at an open end requires a straight approach.");
+                fitting = document.Create.NewTransitionFitting(end, branchEnd);
+            }
+            else
+                fitting = kind == StartFittingKind.Union
+                    ? document.Create.NewUnionFitting(end, branchEnd) : document.Create.NewElbowFitting(end, branchEnd);
         }
         if (fitting is null) throw new InvalidOperationException("Revit did not return the destination fitting. Check routing preferences and loaded content.");
         document.Regenerate(); Verify(document, lastSegment, fitting.Id);
@@ -345,8 +375,10 @@ internal sealed class RouteDestination
             var pair = pairs[0];
             if (!SameProfile(pair.Port, pair.Curve))
                 throw new InvalidOperationException("A finish fitting has mismatched physical openings. Duct/run: " + ConnectorProfiles.Describe(pair.Curve) + ". Fitting: " + ConnectorProfiles.Describe(pair.Port));
-            if (Kind != DestinationKind.DuctTakeoff && !MatchesMain(pair.Curve))
+            if (Kind != DestinationKind.DuctTakeoff && !_sizeTransition.Required && !MatchesMain(pair.Curve))
                 throw new InvalidOperationException("A reducing finish fitting was created instead of a same-size join/tee.");
+            if (_sizeTransition.Required && id == main.Id && !MatchesMain(pair.Curve))
+                throw new InvalidOperationException("The destination main size changed during reducer/transition connection.");
         }
         if (Kind == DestinationKind.DuctTakeoff)
         {
@@ -409,6 +441,9 @@ internal sealed class RouteDestination
                 throw new InvalidOperationException("An original destination outer end, roll or physical neighbor changed.");
         }
     }
+    private RouteSizeSpec RouteSize() => _shape == ConnectorProfileType.Round
+        ? RouteSizeSpec.Round(_diameter * 304.8)
+        : RouteSizeSpec.Rectangular(_width * 304.8, _height * 304.8);
     private bool MatchesMain(Connector c) => c.Shape == _shape && (_shape == ConnectorProfileType.Round
         ? Math.Abs(c.Radius * 2 - _diameter) < 1e-6 : Math.Abs(c.Width - _width) < 1e-6 && Math.Abs(c.Height - _height) < 1e-6);
     private static Profile ReadProfile(Connector c) => c.Shape == ConnectorProfileType.Round

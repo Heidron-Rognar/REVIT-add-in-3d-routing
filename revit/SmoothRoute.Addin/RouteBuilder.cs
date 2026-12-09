@@ -11,7 +11,7 @@ namespace SmoothRoute;
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null, bool keepAnnotations = false)
+        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null, bool keepAnnotations = false, RerouteRun? reroute = null)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
@@ -36,6 +36,20 @@ internal static class RouteBuilder
             destination.ValidateRouteOptions(document, options);
             normalized[^1] = destination.Point;
             destination.Validate(document, normalized[^2]);
+        }
+
+        if (reroute is not null)
+        {
+            if (source is not null || destination is not null)
+                throw new ArgumentException("Reroute cannot be combined with source or destination connections.");
+            if (options.IsPipe != reroute.IsPipe || options.IsConduit != reroute.IsConduit)
+                throw new ArgumentException("The reroute category does not match the selected run.");
+            if (normalized.Count < 2)
+                throw new ArgumentException("A reroute needs at least two points.");
+            normalized[0] = reroute.StartPoint;
+            normalized[^1] = reroute.EndPoint;
+            if (RouteGeometry.Distance(ToRoutePoint(normalized[0]), ToRoutePoint(normalized[^1])) < minimumMm && normalized.Count == 2)
+                throw new ArgumentException("Reroute endpoints are too close together.");
         }
 
         // Original pad commands retain their confirmation. The viewport Create button is itself
@@ -63,11 +77,14 @@ internal static class RouteBuilder
         if (familySafety is not null && familySafety.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Could not start the family-connection safety group.");
         var failures = new RouteFailures();
-        using var transaction = new Transaction(document, source is null ? "SmoothRoute — Create route" : "SmoothRoute — Connect route");
+        using var transaction = new Transaction(document, reroute is not null ? "SmoothRoute — Reroute run" : source is null ? "SmoothRoute — Create route" : "SmoothRoute — Connect route");
         if (transaction.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Revit could not start a transaction. Finish any active edit mode and retry.");
         transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions()
             .SetFailuresPreprocessor(failures).SetClearAfterRollback(true).SetForcedModalHandling(true));
+
+        if (reroute is not null)
+            reroute.DeleteOriginal(document);
 
         // A first leg that continues straight out of an open pipe, duct or conduit end is not a
         // connection: that element itself is lengthened to the point and the route continues from
@@ -208,6 +225,15 @@ internal static class RouteBuilder
         if (source is not null && sourceFittingId is not null)
         {
             try { source.VerifyConnection(document, segments[0], sourceFittingId); }
+            catch (Exception ex) when (ex is not RouteBuildException)
+            {
+                throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[0]), ex);
+            }
+        }
+
+        if (reroute is not null)
+        {
+            try { reroute.Reconnect(document, segments); }
             catch (Exception ex) when (ex is not RouteBuildException)
             {
                 throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[0]), ex);

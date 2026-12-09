@@ -40,5 +40,8 @@
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimScope.cs" Link="BomTrimScope.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimState.cs" Link="BomTrimState.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomTrimAuxiliary.cs" Link="BomTrimAuxiliary.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/SizeTransition.cs" Link="SizeTransition.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/SlopeGeometry.cs" Link="SlopeGeometry.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/ElevationSnap.cs" Link="ElevationSnap.cs" />
   </ItemGroup>
 </Project>
