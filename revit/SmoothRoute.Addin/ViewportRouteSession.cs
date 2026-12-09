@@ -73,6 +73,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private ScreenPosition? _pointer;
     private RoutePoint? _lastCandidate;
     private bool _lastCandidateValid;
+    private RoutePreviewSeverity _lastCandidateSeverity;
+    private bool _isRectangularDuct;
+    private bool _typeHasElbow = true;
+    private bool _typeHasUnion = true;
+    private bool _typeHasJunction = true;
     private bool _dirty = true;
     private bool _navigating;
     private bool _stopped;
@@ -112,9 +117,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (!options.IsPipe && !options.IsConduit && source is not null && _document.GetElement(source.SourceId) is MEPCurve sourceCurve)
             shape = sourceCurve.ConnectorManager.Connectors.Cast<Connector>().First(c => c.ConnectorType == ConnectorType.End).Shape;
         var round = shape == ConnectorProfileType.Round;
+        _isRectangularDuct = !round && !options.IsPipe && !options.IsConduit;
         _annotationRadiusMm = round ? options.DiameterMm / 2 : Math.Sqrt(options.WidthMm * options.WidthMm + options.HeightMm * options.HeightMm) / 2;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
         _draftMinimumMm = minimum;
+        RefreshTypeFeasibility();
         _draft = new ViewportRouteDraft(Mm(start), source?.DraftOutward is { } outward ? Direction(outward) : null, minimum,
             awaitingAnchor: source is null, branchAxis: source?.PerpendicularAxis is { } axis ? Direction(axis) : null,
             allow45Branch: source?.Allows45Branch == true, initialPlane: initialPlane);
@@ -456,7 +463,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
             ResetDraft();
             _destination = null;
-            _lastCandidate = null; _lastCandidateValid = false;
+            _lastCandidate = null; _lastCandidateValid = false; _lastCandidateSeverity = RoutePreviewSeverity.Ok;
+            RefreshTypeFeasibility();
             _suggestionStartIsEnd = isEnd;
             _suggestionNotice = "";
             ReplanSuggestions(_suggestionFittings, _suggestionBends, force: true);
@@ -593,9 +601,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                                 shown.Point, shown.Takeoff, _source?.SourceId, endpoint: shown.Endpoint);
                             if (destination.Point.DistanceTo(shown.Point) > 1e-6)
                                 throw new ArgumentException("The highlighted snap point changed. Hover again before using it.");
-                            ValidateCandidate(Mm(destination.Point));
+                            var report = ValidateCandidate(Mm(destination.Point), destination);
                             _draft.Accept(Mm(destination.Point)); _destination = destination; _commitFeedback.Clear();
-                            _message = destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
+                            _message = (report.Severity == RoutePreviewSeverity.SoftWarning ? "WARNING · " + report.Message + "\n" : "") +
+                                destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
                         }
                         catch (Exception ex) { _message = "Nearby snap not accepted; draft unchanged. " + ex.Message; }
                         ClearNearby(); _pointer = null; redraw = true; break;
@@ -638,9 +647,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                                 ? RouteDestination.PickFamily(uiDocument, _options, Feet(_draft.Anchor), _source?.SourceId)
                                 : RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor), request.Operation == ViewportOperation.FinishTakeoff, _source?.SourceId);
                             var point = Mm(destination.Point);
-                            ValidateCandidate(point);
+                            var report = ValidateCandidate(point, destination);
                             _draft.Accept(point); _destination = destination; _commitFeedback.Clear();
-                            _message = (destination.ContentMissing ? "WARNING · " : "") + destination.Label +
+                            var warnPrefix = report.Severity == RoutePreviewSeverity.SoftWarning
+                                ? "WARNING · " + report.Message + "\n"
+                                : destination.ContentMissing ? "WARNING · " : "";
+                            _message = warnPrefix + destination.Label +
                                 ". Preview only. Inspect the final segment, then Create. Backspace removes the finish.";
                         }
                         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { _message = "Finish pick cancelled. Your existing draft is unchanged."; }
@@ -668,9 +680,11 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         {
                             try
                             {
-                                ValidateCandidate(pick);
+                                var report = ValidateCandidate(pick);
                                 _draft.Accept(pick); _commitFeedback.Clear();
-                                _message = "Point accepted. Tab changes the plane here; hold Space to navigate. Create commits the clicked route.";
+                                _message = report.Severity == RoutePreviewSeverity.SoftWarning
+                                    ? "Point accepted with warning: " + report.Message + " Backspace undoes if needed."
+                                    : "Point accepted. Tab changes the plane here; hold Space to navigate. Create commits the clicked route.";
                             }
                             catch (ArgumentException ex) { _message = ex.Message; }
                         }
@@ -708,6 +722,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             else _overlay.Place(bounds);
             RoutePoint? cursor = null;
             var valid = false; var cursorMessage = "";
+            var candidateReport = RouteFeasibilityResult.Ok;
+            var cursorSeverity = RoutePreviewSeverity.Ok;
             if (_destination is null && _pointer is { } pointer)
             {
                 if (Project(pointer, out var projected, out var reason))
@@ -715,12 +731,23 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     cursor = projected;
                     try
                     {
-                        ValidateCandidate(projected);
+                        candidateReport = ValidateCandidate(projected);
                         valid = true;
+                        cursorSeverity = candidateReport.Severity;
+                        if (cursorSeverity == RoutePreviewSeverity.SoftWarning)
+                            cursorMessage = "WARNING (clickable) · " + candidateReport.Message;
                     }
-                    catch (ArgumentException ex) { cursorMessage = ex.Message; }
+                    catch (ArgumentException ex)
+                    {
+                        cursorSeverity = RoutePreviewSeverity.HardBlock;
+                        cursorMessage = ex.Message;
+                    }
                 }
-                else cursorMessage = reason;
+                else
+                {
+                    cursorSeverity = RoutePreviewSeverity.HardBlock;
+                    cursorMessage = reason;
+                }
             }
             if (!_nearbyEnabled || _draft.AwaitingAnchor || _destination is not null) ClearNearby();
             else if (_pointer is { } nearPointer)
@@ -734,7 +761,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     try
                     {
                         var found = NearbySnapSearch.Find(uiDocument, _options, Feet(_draft.Anchor), nearCursor, nearPointer,
-                            bounds, corners[0], corners[1], NearbyReachMm, _nearbyTakeoff, _source?.SourceId, ValidateCandidate);
+                            bounds, corners[0], corners[1], NearbyReachMm, _nearbyTakeoff, _source?.SourceId,
+                            (pt, dest) => ValidateCandidate(pt, dest));
                         _nearbyChoices = found.Choices; _nearbyLimited = found.Limited; _nearbyError = "";
                         var index = _nearbyPinnedKey is null ? -1 : _nearbyChoices.ToList().FindIndex(c => c.Key == _nearbyPinnedKey);
                         _nearbyIndex = Math.Max(0, index); _nearbyCursor = nearCursor; _nearbySearchPointer = nearPointer;
@@ -744,20 +772,31 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 }
             }
             UpdateNearbyHud(bounds, corners, view);
-            if (cursor != _lastCandidate || valid != _lastCandidateValid) redraw = true;
-            _lastCandidate = cursor; _lastCandidateValid = valid;
+            var draftReport = !_draft.AwaitingAnchor && _draft.Points.Count >= 2
+                ? RouteFeasibility.Evaluate(_draft.Points, BuildFeasibilityContext(_destination))
+                : RouteFeasibilityResult.Ok;
+            if (cursor != _lastCandidate || valid != _lastCandidateValid || cursorSeverity != _lastCandidateSeverity) redraw = true;
+            _lastCandidate = cursor; _lastCandidateValid = valid; _lastCandidateSeverity = cursorSeverity;
+            var hudSeverity = _commitFeedback.Error is not null || cursorSeverity == RoutePreviewSeverity.HardBlock || draftReport.Severity == RoutePreviewSeverity.HardBlock
+                ? RoutePreviewSeverity.HardBlock
+                : cursorSeverity == RoutePreviewSeverity.SoftWarning || draftReport.Severity == RoutePreviewSeverity.SoftWarning
+                    ? RoutePreviewSeverity.SoftWarning
+                    : RoutePreviewSeverity.Ok;
+            var statusMessage = string.IsNullOrEmpty(cursorMessage) && draftReport.Severity != RoutePreviewSeverity.Ok
+                ? "WARNING · " + draftReport.Message
+                : _message;
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : _draft.Diagonal45 ? "45° IN-PLANE LOCK · Tab + Q" : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
             _overlay.UpdateHud(_draft.AwaitingAnchor ? $"PLACE START POINT · {ViewportPlanes.ShortName(_draft.Plane)} plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
-                _commitFeedback.Status(_message, cursorMessage),
+                _commitFeedback.Status(statusMessage, cursorMessage),
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +
                 (_destination is not null ? "\n" + _destination.Label : "") +
                 (_options.IsConduit ? FormattableString.Invariant($" · Conduit Ø{_options.DiameterMm:0.##} mm") : _options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
                 (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null,
-                _commitFeedback.Error ?? (_suggestionNotice.Length > 0 ? _suggestionNotice : null));
+                _commitFeedback.Error ?? (_suggestionNotice.Length > 0 ? _suggestionNotice : null), hudSeverity);
             if (redraw)
             {
-                _server.Update(Preview(cursor, valid), Dimensions(cursor, valid));
+                _server.Update(Preview(cursor, valid, candidateReport, draftReport), Dimensions(cursor, valid));
                 uiDocument.RefreshActiveView();
             }
             if (_server.RenderError is { } renderError)
@@ -789,7 +828,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         new TaskDialog("SmoothRoute — route not created")
         {
             MainInstruction = "Create did not complete — draft retained",
-            MainContent = exception.Message + "\n\nThe cyan route is still a draft, not a completed connection. " +
+            MainContent = exception.Message + "\n\nThe route is still a draft (with the failing corner/legs highlighted in red in 3D), not a completed connection. " +
                 "Expand the details below for the exact error and route context. " +
                 "After closing this message you can edit/retry, Backspace to undo a point, or Esc to cancel. " +
                 "For a fitting failure, check the loaded junction family, size range and space for the fitting; do not switch Tee/Tap blindly.",
@@ -825,11 +864,99 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         _overlay.UpdateNearby(status, shown?.CanUse == true, _nearbyChoices.Count > 1, from, target);
     }
 
-    private void ValidateCandidate(RoutePoint candidate)
+    private void RefreshTypeFeasibility()
+    {
+        try
+        {
+            if (_options.IsConduit)
+            {
+                var cap = SuggestionContent.ReadConduitCapabilities(_document, _options.TypeId);
+                _typeHasElbow = cap?.HasBend ?? true;
+                _typeHasUnion = cap?.HasUnion ?? true;
+                _typeHasJunction = cap?.HasTee ?? true;
+                return;
+            }
+            if (!_options.IsPipe && _document.GetElement(_options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType)
+            {
+                var shape = ductType.Shape;
+                if (_source is not null && _document.GetElement(_source.SourceId) is MEPCurve curve)
+                    shape = curve.ConnectorManager.Connectors.Cast<Connector>().First(c => c.ConnectorType == ConnectorType.End).Shape;
+                _isRectangularDuct = shape != ConnectorProfileType.Round;
+            }
+            else _isRectangularDuct = false;
+
+            var elbows = FittingContentReader.Read(_document, _options.TypeId, RoutingPreferenceRuleGroupType.Elbows);
+            var unions = FittingContentReader.Read(_document, _options.TypeId, RoutingPreferenceRuleGroupType.Unions);
+            var junctions = FittingContentReader.Read(_document, _options.TypeId, RoutingPreferenceRuleGroupType.Junctions);
+            _typeHasElbow = !elbows.Known || elbows.HasRules;
+            _typeHasUnion = !unions.Known || unions.HasRules;
+            _typeHasJunction = (!junctions.Known || junctions.HasRules) &&
+                (_source is null || _source.PerpendicularAxis is null || !_options.IsPipe ||
+                 SuggestionContent.DescribeTapStart(_document, _source.SourceId).Length == 0);
+        }
+        catch (Exception)
+        {
+            _typeHasElbow = _typeHasUnion = _typeHasJunction = true;
+        }
+    }
+
+    private RouteFeasibilityContext BuildFeasibilityContext(RouteDestination? destination)
+    {
+        var startKind = _source switch
+        {
+            null => RouteStartKind.Standalone,
+            FamilyConnectorSource => RouteStartKind.FamilyConnector,
+            { PerpendicularAxis: not null } => RouteStartKind.BranchTeeOrTap,
+            _ => RouteStartKind.ExtendableOpenEnd
+        };
+        var startOutward = _source?.DraftOutward is { } sOut ? Direction(sOut) : (RoutePoint?)null;
+        var startFrame = _source switch
+        {
+            DuctConnection dc => dc.TerminalFrame,
+            FamilyConnectorSource { Shape: ConnectorProfileType.Rectangular } fc =>
+                new DuctTerminalFrame(true, false, fc.WidthMm, fc.HeightMm, Direction(fc.Outward), Direction(fc.RouteWidthAxis)),
+            _ => (DuctTerminalFrame?)null
+        };
+        var endKind = destination switch
+        {
+            null => RouteEndKind.None,
+            { IsFamilyConnector: true } => RouteEndKind.FamilyConnector,
+            { Kind: DestinationKind.OpenEnd } => RouteEndKind.OpenEnd,
+            _ => RouteEndKind.BranchTeeOrTap
+        };
+        return new RouteFeasibilityContext(
+            CategoryName: _options.CategoryName,
+            IsPipe: _options.IsPipe,
+            IsConduit: _options.IsConduit,
+            IsRectangularDuct: _isRectangularDuct,
+            DiameterMm: _options.DiameterMm,
+            WidthMm: _options.WidthMm,
+            HeightMm: _options.HeightMm,
+            MinimumCurveMm: _draftMinimumMm,
+            HasElbowRule: _typeHasElbow,
+            HasUnionRule: _typeHasUnion,
+            HasSourceJunctionRule: _typeHasJunction,
+            StartKind: startKind,
+            StartOutward: startOutward,
+            StartDuctFrame: startFrame,
+            EndKind: endKind,
+            EndOutward: destination is { } d ? Direction(d.Outward) : null,
+            EndHasElbowRule: destination?.HasElbowRule ?? true,
+            EndHasUnionRule: destination?.HasUnionRule ?? true,
+            EndHasJunctionRule: destination?.HasJunctionRule ?? true,
+            EndDuctFrame: destination?.TerminalFrame);
+    }
+
+    private RouteFeasibilityResult ValidateCandidate(RoutePoint candidate, RouteDestination? destination = null)
     {
         _draft.Validate(candidate);
         if (!_draft.AwaitingAnchor && _draft.Points.Count == 1) _source?.ValidateDirection(Feet(candidate));
         if (!XYZ.IsWithinLengthLimits(Feet(candidate))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
+        if (_draft.AwaitingAnchor) return RouteFeasibilityResult.Ok;
+        var report = RouteFeasibility.Evaluate(_draft.Points.Append(candidate).ToArray(), BuildFeasibilityContext(destination));
+        if (report.Severity == RoutePreviewSeverity.HardBlock)
+            throw new ArgumentException(report.Message);
+        return report;
     }
 
     private IReadOnlyList<AnnotationMeasure> Dimensions(RoutePoint? cursor, bool valid)
@@ -844,12 +971,45 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         return result;
     }
 
-    private IReadOnlyList<PreviewLine> Preview(RoutePoint? cursor, bool valid)
+    private IReadOnlyList<PreviewLine> Preview(RoutePoint? cursor, bool valid,
+        RouteFeasibilityResult? candidateOverride = null, RouteFeasibilityResult? draftOverride = null)
     {
         var step = Math.Max(_draft.SnapMm, 500);
         if (!_draft.AwaitingAnchor)
         {
-            var lines = ViewportGeometry.BuildPreview(_draft.Points, Highlighted is null ? cursor : null, valid, _draft.Plane, _options.DiameterMm, step).ToList();
+            var draftReport = draftOverride ?? (_draft.Points.Count >= 2
+                ? RouteFeasibility.Evaluate(_draft.Points, BuildFeasibilityContext(_destination))
+                : RouteFeasibilityResult.Ok);
+            var candidateReport = candidateOverride ?? RouteFeasibilityResult.Ok;
+            var candidateInk = !valid
+                ? PreviewInk.Invalid
+                : candidateReport.Severity == RoutePreviewSeverity.SoftWarning
+                    ? PreviewInk.Warning
+                    : PreviewInk.Candidate;
+
+            HashSet<int>? warningSegs = null;
+            if (draftReport.Severity == RoutePreviewSeverity.SoftWarning && draftReport.FlaggedSegments.Count > 0)
+                warningSegs = new HashSet<int>(draftReport.FlaggedSegments);
+            if (Highlighted is null && cursor is not null && valid &&
+                candidateReport.Severity == RoutePreviewSeverity.SoftWarning)
+            {
+                foreach (var seg in candidateReport.FlaggedSegments)
+                    if (seg < _draft.Points.Count - 1)
+                        (warningSegs ??= new HashSet<int>()).Add(seg);
+            }
+
+            HashSet<int>? invalidSegs = null;
+            if (draftReport.Severity == RoutePreviewSeverity.HardBlock && draftReport.FlaggedSegments.Count > 0)
+                invalidSegs = new HashSet<int>(draftReport.FlaggedSegments);
+            if (_commitFeedback.FailedPointMm is { } failedCorner)
+            {
+                foreach (var seg in RouteFeasibility.FindSegmentsTouchingPoint(_draft.Points, failedCorner))
+                    (invalidSegs ??= new HashSet<int>()).Add(seg);
+            }
+
+            var lines = ViewportGeometry.BuildPreview(_draft.Points, Highlighted is null ? cursor : null, valid,
+                _draft.Plane, _options.DiameterMm, step, candidateInk, warningSegs, invalidSegs,
+                _commitFeedback.FailedPointMm).ToList();
             if (_destination is { } target)
             {
                 lines.Add(new PreviewLine(Mm(target.MainStart), Mm(target.MainEnd), PreviewInk.Candidate));
@@ -904,7 +1064,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (recovery) _overlay.StopNavigation();
         ClearNearby();
         _lastViewDirection = null;
-        _navigating = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _draft.Compass.CancelPrefix(); _overlay.HideForApi();
+        _navigating = true; _pointer = null; _lastCandidate = null; _lastCandidateValid = false; _lastCandidateSeverity = RoutePreviewSeverity.Ok;
+        _draft.Compass.CancelPrefix(); _overlay.HideForApi();
         _server.Update(Preview(null, false), Dimensions(null, false));
         _application.ActiveUIDocument?.RefreshActiveView();
         if (recovery && !_recoveryWindow.IsVisible)

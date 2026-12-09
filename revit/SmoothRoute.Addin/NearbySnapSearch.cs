@@ -20,7 +20,7 @@ internal static class NearbySnapSearch
     private sealed record Raw(MEPCurve Main, XYZ Point, int Port, double Pixels, double GapMm, XYZ Start, XYZ End);
     public static NearbySnapResults Find(UIDocument uiDocument, RouteOptions options, XYZ anchor, RoutePoint cursor,
         ScreenPosition pointer, ScreenBounds bounds, XYZ lowerLeft, XYZ upperRight, double reachMm,
-        bool ductTakeoff, ElementId? sourceId, Action<RoutePoint> validateCandidate)
+        bool ductTakeoff, ElementId? sourceId, Action<RoutePoint, RouteDestination?> validateCandidate)
     {
         var document = uiDocument.Document; var view = uiDocument.ActiveView;
         var c = Feet(cursor); var reach = reachMm / 304.8;
@@ -81,7 +81,7 @@ internal static class NearbySnapSearch
                 if (item.Port == 3) throw new ArgumentException("This main is near, but no endpoint/perpendicular finish is within the guide reach here. Move/undo your last route point or hover nearer its 90° projection onto the main.");
                 destination = RouteDestination.Capture(uiDocument, options, anchor, item.Main.Id, item.Point,
                     ductTakeoff, sourceId, endpoint: item.Port is 0 or 1);
-                validateCandidate(Mm(destination.Point));
+                validateCandidate(Mm(destination.Point), destination);
             }
             catch (Exception ex) { destination = null; error = ex.Message; }
             var category = options.IsConduit ? "CONDUIT" : options.IsPipe ? "PIPE" : "DUCT";

@@ -236,7 +236,7 @@ internal sealed class ViewportRouteOverlay : Window
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, Margin = new Thickness(0, 8, 0, 4), FontSize = 11 });
         _create = Button(isConduit ? "Create real conduits · Enter" : isPipe ? "Create real pipes · Enter" : "Create real ducts · Enter", () => Send(new(ViewportOperation.Create))); panel.Children.Add(_create);
         panel.Children.Add(Button("Cancel entire draft · Esc", () => Send(new(ViewportOperation.Cancel))));
-        panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Red: invalid\nDashed green: nearby · Amber: blocked (not connected)\nBlue/violet: active plane axes. Wireframes are schematic; no clash or fitting-clearance checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
+        panel.Children.Add(new TextBlock { Text = "Cyan: accepted draft · Gold: cursor · Coral-red: tight/warning (clickable) · Red: blocked/failed\nDashed green: nearby · Amber: blocked (not connected)\nBlue/violet: active plane axes. Wireframes are schematic; no clash checking.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 10, Margin = new Thickness(0, 10, 0, 0) });
         _input.MouseMove += (_, e) =>
         {
             var screen = _input.PointToScreen(e.GetPosition(_input)); PointerChanged?.Invoke(new(screen.X, screen.Y));
@@ -371,9 +371,16 @@ internal sealed class ViewportRouteOverlay : Window
         }
         finally { _updatingFittings = false; }
     }
-    public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount, bool finished = false, string? commitError = null)
+    public void UpdateHud(string heading, string status, string coordinates, ViewportPlane plane, int pointCount,
+        bool finished = false, string? commitError = null, RoutePreviewSeverity severity = RoutePreviewSeverity.Ok)
     {
         _plane.Text = heading; _status.Text = status; _coordinates.Text = coordinates;
+        _status.Foreground = severity switch
+        {
+            RoutePreviewSeverity.HardBlock => Brushes.Salmon,
+            RoutePreviewSeverity.SoftWarning => Brushes.LightSalmon,
+            _ => Brushes.LightSteelBlue
+        };
         _commitError.Text = commitError ?? "";
         _commitError.Visibility = commitError is null ? Visibility.Collapsed : Visibility.Visible;
         _updatingPlanes = true;
