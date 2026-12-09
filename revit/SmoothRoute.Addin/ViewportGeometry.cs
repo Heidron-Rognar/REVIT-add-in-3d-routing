@@ -5,7 +5,7 @@ public readonly record struct ScreenBounds(double Left, double Top, double Right
 {
     public bool Contains(ScreenPosition p) => p.X >= Left && p.X <= Right && p.Y >= Top && p.Y <= Bottom;
 }
-public enum PreviewInk { Route, Candidate, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft, DimensionText, DimensionDraftText }
+public enum PreviewInk { Route, Candidate, Warning, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft, DimensionText, DimensionDraftText }
 public readonly record struct PreviewLine(RoutePoint A, RoutePoint B, PreviewInk Ink);
 
 // Pure geometry in millimetres. No Revit API, document mutation, input hooks or screen assumptions.
@@ -79,7 +79,9 @@ public static class ViewportGeometry
         BuildPreview(points, candidate, candidateValid, ViewportPlanes.FromAxis(plane), diameterMm, gridStepMm);
 
     public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
-        bool candidateValid, ViewportPlane plane, double diameterMm, double gridStepMm)
+        bool candidateValid, ViewportPlane plane, double diameterMm, double gridStepMm,
+        PreviewInk? candidateInk = null, IReadOnlySet<int>? warningSegments = null,
+        IReadOnlySet<int>? invalidSegments = null, RoutePoint? failedCorner = null)
     {
         if (points.Count == 0 || points.Count > RouteGeometry.MaxPoints || points.Any(p => !Finite(p)) ||
             !double.IsFinite(diameterMm) || diameterMm <= 0 || !double.IsFinite(gridStepMm) || gridStepMm <= 0)
@@ -109,8 +111,24 @@ public static class ViewportGeometry
                 lines.Add(new PreviewLine(Ring(start, i), Ring(end, i), ink));
             }
         }
-        for (var i = 1; i < points.Count; i++) Tube(points[i - 1], points[i], PreviewInk.Route);
-        if (candidate is { } cursor && Finite(cursor)) Tube(anchor, cursor, candidateValid ? PreviewInk.Candidate : PreviewInk.Invalid);
+        for (var i = 1; i < points.Count; i++)
+        {
+            var segIndex = i - 1;
+            var segInk = invalidSegments?.Contains(segIndex) == true
+                ? PreviewInk.Invalid
+                : warningSegments?.Contains(segIndex) == true
+                    ? PreviewInk.Warning
+                    : PreviewInk.Route;
+            Tube(points[i - 1], points[i], segInk);
+        }
+        if (candidate is { } cursor && Finite(cursor))
+            Tube(anchor, cursor, candidateInk ?? (candidateValid ? PreviewInk.Candidate : PreviewInk.Invalid));
+        if (failedCorner is { } corner && Finite(corner))
+        {
+            var marker = Math.Max(120.0, diameterMm * 1.25);
+            foreach (var axis in new[] { new RoutePoint(marker, 0, 0), new RoutePoint(0, marker, 0), new RoutePoint(0, 0, marker) })
+                lines.Add(new PreviewLine(Subtract(corner, axis), Add(corner, axis), PreviewInk.Invalid));
+        }
         return lines;
     }
 }

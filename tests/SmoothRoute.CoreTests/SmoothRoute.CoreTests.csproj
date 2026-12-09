@@ -32,6 +32,7 @@
     <Compile Include="../../revit/SmoothRoute.Addin/AnnotationColors.cs" Link="AnnotationColors.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/AnnotationGeometry.cs" Link="AnnotationGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/RouteCommitFeedback.cs" Link="RouteCommitFeedback.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/RouteFeasibility.cs" Link="RouteFeasibility.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilyInventory.cs" Link="SystemFamilyInventory.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SystemFamilySize.cs" Link="SystemFamilySize.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/BomCutStroke.cs" Link="BomCutStroke.cs" />

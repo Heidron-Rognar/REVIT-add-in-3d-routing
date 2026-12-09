@@ -38,6 +38,16 @@ internal sealed class RouteDestination
     public XYZ MainStart { get; }
     public XYZ MainEnd { get; }
     public DestinationKind Kind { get; }
+    public XYZ Outward => _outward;
+    public bool HasElbowRule { get; }
+    public bool HasUnionRule { get; }
+    public bool HasJunctionRule { get; }
+    public DuctTerminalFrame? TerminalFrame => _shape == ConnectorProfileType.Rectangular
+        ? new DuctTerminalFrame(true, Kind is not (DestinationKind.OpenEnd or DestinationKind.FamilyConnector),
+            _width * 304.8, _height * 304.8,
+            new RoutePoint(_outward.X, _outward.Y, _outward.Z),
+            new RoutePoint(_widthAxis.X, _widthAxis.Y, _widthAxis.Z))
+        : null;
     // Pre-flight line for the hovered finish: whether the destination type is configured
     // with the routing rule the join needs. Never blocks anything; empty means no claim.
     public string ContentHint { get; }
@@ -66,6 +76,19 @@ internal sealed class RouteDestination
         var unions = FittingContentReader.Read(main.Document, _typeId, RoutingPreferenceRuleGroupType.Unions);
         var elbows = FittingContentReader.Read(main.Document, _typeId, RoutingPreferenceRuleGroupType.Elbows);
         var junctions = FittingContentReader.Read(main.Document, _typeId, RoutingPreferenceRuleGroupType.Junctions);
+        if (_conduit && SuggestionContent.ReadConduitCapabilities(main.Document, _typeId) is { } conduitCap)
+        {
+            HasElbowRule = conduitCap.HasBend;
+            HasUnionRule = conduitCap.HasUnion;
+            HasJunctionRule = conduitCap.HasTee;
+        }
+        else
+        {
+            HasElbowRule = !elbows.Known || elbows.HasRules;
+            HasUnionRule = !unions.Known || unions.HasRules;
+            HasJunctionRule = (!junctions.Known || junctions.HasRules) &&
+                (Kind != DestinationKind.PipeTap || SuggestionContent.DescribeTapStart(main.Document, main.Id).Length == 0);
+        }
         ContentHint = FinishContentAdvisor.Describe(need, unions, elbows, junctions, strict: _pipe);
         ContentMissing = FinishContentAdvisor.KnownMissing(need, unions, elbows, junctions, strict: _pipe);
         var profile = selected ?? ends[0]; _shape = profile.Shape;
@@ -87,6 +110,7 @@ internal sealed class RouteDestination
         _shape = family.Shape; _diameter = family.Diameter; _width = family.Width; _height = family.Height;
         _widthAxis = family.RouteWidthAxis; _outward = family.Outward;
         _typeId = _levelId = ElementId.InvalidElementId; _systemId = options.SystemTypeId;
+        HasElbowRule = HasUnionRule = HasJunctionRule = true;
         ContentHint = string.Empty; ContentMissing = false;
         _ends = Array.Empty<EndState>(); _taps = Array.Empty<TapState>(); _endId = -1;
     }

@@ -78,29 +78,50 @@ internal static class RouteBuilder
         var segments = new List<MEPCurve>();
         for (var i = extendSource ? 1 : 0; i < normalized.Count - 1; i++)
         {
-            MEPCurve curve = options.IsConduit
-                ? Conduit.Create(document, options.TypeId, normalized[i], normalized[i + 1], options.LevelId)
-                : options.IsPipe
-                ? Pipe.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1])
-                : Duct.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1]);
-            document.Regenerate(); // Ensure newly created duct connectors have a valid profile.
-            SetSize(curve, options);
-            source?.PrepareSegment(document, curve, segments.LastOrDefault());
-            segments.Add(curve);
+            try
+            {
+                MEPCurve curve = options.IsConduit
+                    ? Conduit.Create(document, options.TypeId, normalized[i], normalized[i + 1], options.LevelId)
+                    : options.IsPipe
+                    ? Pipe.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1])
+                    : Duct.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1]);
+                document.Regenerate(); // Ensure newly created duct connectors have a valid profile.
+                SetSize(curve, options);
+                source?.PrepareSegment(document, curve, segments.LastOrDefault());
+                segments.Add(curve);
+            }
+            catch (Exception ex) when (ex is not RouteBuildException)
+            {
+                throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[i + 1]), ex);
+            }
         }
         document.Regenerate();
-        destination?.PrepareSegments(document, segments, source is not null);
+        try
+        {
+            destination?.PrepareSegments(document, segments, source is not null);
+        }
+        catch (Exception ex) when (ex is not RouteBuildException)
+        {
+            throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[^1]), ex);
+        }
         // Connect the source first; subsequent bends must leave this connection intact. A straight
         // first leg lengthens the existing pipe instead of adding a segment and a union fitting.
         ElementId? sourceFittingId = null;
-        if (extendSource && extendable is not null)
+        try
         {
-            extendable.ExtendTo(document, normalized[1], minimumMm);
-            document.Regenerate();
+            if (extendSource && extendable is not null)
+            {
+                extendable.ExtendTo(document, normalized[1], minimumMm);
+                document.Regenerate();
+            }
+            else
+            {
+                sourceFittingId = source?.Join(document, segments[0], normalized[1]);
+            }
         }
-        else
+        catch (Exception ex) when (ex is not RouteBuildException)
         {
-            sourceFittingId = source?.Join(document, segments[0], normalized[1]);
+            throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[0]), ex);
         }
         // The chain the bends run along: the lengthened pipe takes the place of the first segment,
         // so junction i+1 stays the same point in both cases.
@@ -110,7 +131,7 @@ internal static class RouteBuilder
             // Never continue with a chain that silently lost its first element: the bends would be
             // created at the wrong junctions.
             chain.Add(document.GetElement(extendable.SourceId) as MEPCurve
-                ?? throw new InvalidOperationException("The lengthened run is no longer available. The route was rolled back."));
+                ?? throw new RouteBuildException("The lengthened run is no longer available. The route was rolled back.", ToRoutePoint(normalized[0])));
         }
         chain.AddRange(segments);
         for (var i = 0; i < chain.Count - 1; i++)
@@ -139,13 +160,13 @@ internal static class RouteBuilder
                 // Pipes and conduits carry placeholder width/height values, so the size that
                 // matters has to come from the same fit-room rule the suggestion engine used.
                 var wanted = SuggestionFitRoom.MinimumLegMm(!options.IsPipe && !options.IsConduit,
-                    options.DiameterMm, options.WidthMm, options.HeightMm);
-                var sourceFitting = i == 0 && source is not null;
-                if (sourceFitting) wanted *= 2;   // what joins the source takes straight of its own
+                    options.DiameterMm, options.WidthMm, options.HeightMm, options.IsConduit);
+                var sourceFitting = i == 0 && source is not null && !extendSource;
+                if (sourceFitting && !options.IsConduit) wanted *= 2;   // what joins the source takes straight of its own
                 var joinDescription = extendSource
                     ? "the pipe end this route was lengthened out of"
                     : "the union, elbow or tee that joins the route";
-                throw new InvalidOperationException(
+                throw new RouteBuildException(
                     $"Could not place the elbow at route point {i + 2}: a {bend:0}° bend with {before:0} mm before it and {after:0} mm after it. " +
                     $"Revit needs an elbow family that supports that angle, and roughly {wanted:0} mm of straight on each side of it for this size. " +
                     (Math.Min(before, after) < wanted
@@ -153,17 +174,45 @@ internal static class RouteBuilder
                             ? $"This is the first bend after {joinDescription}, and it sits too close to it to seat an elbow — take a suggestion with a wider first leg, or move the connection further out. "
                             : "This bend is too tight for the fitting — take a suggestion with wider legs, or move the connection further from the corner. ")
                         : "The legs are long enough, so the type most likely has no elbow for that angle — add the matching 45°/90° elbow to the type's routing preferences, or switch the panel's Bends control to 90° only. ") +
-                    ex.Message, ex);
+                    ex.Message, ToRoutePoint(normalized[i + 1]), ex);
             }
         }
-        var destinationFittingId = destination?.Join(document, segments[^1], normalized[^2]);
-        foreach (var segment in segments) source?.VerifySegment(segment);
-        destination?.VerifySegments(segments);
-        if (destination is not null && destinationFittingId is not null)
-            destination.Verify(document, segments[^1], destinationFittingId);
+        ElementId? destinationFittingId = null;
+        try
+        {
+            destinationFittingId = destination?.Join(document, segments[^1], normalized[^2]);
+        }
+        catch (Exception ex) when (ex is not RouteBuildException)
+        {
+            throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[^1]), ex);
+        }
+        for (var idx = 0; idx < segments.Count; idx++)
+        {
+            try { source?.VerifySegment(segments[idx]); }
+            catch (Exception ex) when (ex is not RouteBuildException)
+            {
+                throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[(extendSource ? 1 : 0) + idx + 1]), ex);
+            }
+        }
+        try
+        {
+            destination?.VerifySegments(segments);
+            if (destination is not null && destinationFittingId is not null)
+                destination.Verify(document, segments[^1], destinationFittingId);
+        }
+        catch (Exception ex) when (ex is not RouteBuildException)
+        {
+            throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[^1]), ex);
+        }
 
         if (source is not null && sourceFittingId is not null)
-            source.VerifyConnection(document, segments[0], sourceFittingId);
+        {
+            try { source.VerifyConnection(document, segments[0], sourceFittingId); }
+            catch (Exception ex) when (ex is not RouteBuildException)
+            {
+                throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[0]), ex);
+            }
+        }
         // Membership belongs to the actual fitted segments, in the route's one transaction.
         // A label persistence failure rolls everything back, never a half-saved route.
         if (keepAnnotations)

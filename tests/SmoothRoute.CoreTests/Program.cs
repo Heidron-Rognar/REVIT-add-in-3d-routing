@@ -2186,4 +2186,103 @@ Check("ViewCube face orientations automatically select face-on working planes wi
     frontStart.Undo();
     Assert(frontStart.AwaitingAnchor && frontStart.Plane == ViewportPlane.XZ);
 });
+Check("RouteFeasibility hard-blocks impossible Revit fittings/turns and soft-warns tight legs without blocking clicks", () =>
+{
+    var pipeCtx = new RouteFeasibilityContext(
+        CategoryName: "pipe", IsPipe: true, IsConduit: false, IsRectangularDuct: false,
+        DiameterMm: 100, WidthMm: 0, HeightMm: 0, MinimumCurveMm: 3,
+        StartKind: RouteStartKind.ExtendableOpenEnd, StartOutward: new(1, 0, 0));
+
+    // Normal 250 mm+ snapped legs are completely valid (Ok):
+    var normal = RouteFeasibility.Evaluate(
+        new RoutePoint[] { new(0, 0, 0), new(500, 0, 0), new(500, 500, 0) }, pipeCtx);
+    Assert(normal.Severity == RoutePreviewSeverity.Ok && normal.FlaggedSegments.Count == 0);
+
+    // 1) Acute 135° hairpin turn is HardBlocked (bright red, not clickable):
+    var hairpin = RouteFeasibility.Evaluate(
+        new RoutePoint[] { new(0, 0, 0), new(1000, 0, 0), new(500, 500, 0) }, pipeCtx);
+    Assert(hairpin.Severity == RoutePreviewSeverity.HardBlock && hairpin.FlaggedSegments.SequenceEqual(new[] { 0, 1 }));
+
+    // 2) Missing elbow rule: straight open-end lengthening stays Ok, while turning is HardBlocked:
+    var noElbowCtx = pipeCtx with { HasElbowRule = false };
+    Assert(RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(800, 0, 0) }, noElbowCtx).Severity == RoutePreviewSeverity.Ok);
+    Assert(RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(0, 800, 0) }, noElbowCtx).Severity == RoutePreviewSeverity.HardBlock);
+
+    // 3) Missing union on 2-point straight bridge between two open ends (e.g. Conduit without Fittings):
+    var noUnionConduit = new RouteFeasibilityContext(
+        CategoryName: "conduit", IsPipe: false, IsConduit: true, IsRectangularDuct: false,
+        DiameterMm: 53, WidthMm: 0, HeightMm: 0, MinimumCurveMm: 3,
+        HasElbowRule: true, HasUnionRule: false, HasSourceJunctionRule: false,
+        StartKind: RouteStartKind.ExtendableOpenEnd, StartOutward: new(1, 0, 0),
+        EndKind: RouteEndKind.OpenEnd, EndOutward: new(-1, 0, 0), EndHasUnionRule: false);
+    Assert(RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(2000, 0, 0) }, noUnionConduit).Severity == RoutePreviewSeverity.HardBlock);
+
+    // 4) Rectangular duct 600x200: diagonal corner twist is HardBlocked, while easy-way (Height=200)
+    //    vs hard-way (Width=600) bends use the true in-plane dimension for fit-room warnings!
+    var rectStart = new DuctTerminalFrame(true, false, 600, 200, new(1, 0, 0), new(0, 1, 0));
+    var rectCtx = new RouteFeasibilityContext(
+        CategoryName: "duct", IsPipe: false, IsConduit: false, IsRectangularDuct: true,
+        DiameterMm: 600, WidthMm: 600, HeightMm: 200, MinimumCurveMm: 3,
+        StartKind: RouteStartKind.ExtendableOpenEnd, StartOutward: new(1, 0, 0), StartDuctFrame: rectStart);
+    var twisted = RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(500, 500, 500) }, rectCtx);
+    Assert(twisted.Severity == RoutePreviewSeverity.HardBlock);
+
+    // Easy-way 500 mm vertical riser (bends in 200 mm height plane -> ~340 mm needed) is Ok:
+    var easyRiser = RouteFeasibility.Evaluate(
+        new RoutePoint[] { new(0, 0, 0), new(1200, 0, 0), new(1200, 0, 500), new(2400, 0, 500) }, rectCtx);
+    Assert(easyRiser.Severity == RoutePreviewSeverity.Ok);
+    // Hard-way 500 mm flat XY jog (bends in 600 mm width plane -> ~1020 mm needed) triggers SoftWarning on segment 1:
+    var hardJog = RouteFeasibility.Evaluate(
+        new RoutePoint[] { new(0, 0, 0), new(1200, 0, 0), new(1200, 500, 0), new(2400, 500, 0) }, rectCtx);
+    Assert(hardJog.Severity == RoutePreviewSeverity.SoftWarning && hardJog.FlaggedSegments.Contains(1));
+
+    // 5) Squeezing a previous leg when hovering a second 90° turn flags the squeezed previous segment (including collinear spans):
+    //    First leg turning 90° out of open DN100 end: 120 mm is Ok for ONE elbow (~85 mm),
+    //    but adding a second 90° elbow at (0, 120, 0) squeezes segment 0+1 between TWO elbows (~170 mm needed)!
+    var oneTurn120 = RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(0, 60, 0), new(0, 120, 0) }, pipeCtx);
+    Assert(oneTurn120.Severity == RoutePreviewSeverity.Ok);
+    var squeezed = RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(0, 60, 0), new(0, 120, 0), new(800, 120, 0) }, pipeCtx);
+    Assert(squeezed.Severity == RoutePreviewSeverity.SoftWarning && squeezed.FlaggedSegments.SequenceEqual(new[] { 0, 1 }));
+
+    // 6) Conduit sweep tangent: 250 mm between two 45° sweeps on 53 mm conduit is Ok (~208 mm needed),
+    //    while 250 mm between two 90° sweeps on 53 mm conduit triggers SoftWarning (~487 mm needed):
+    var conduitCtx = new RouteFeasibilityContext(
+        CategoryName: "conduit", IsPipe: false, IsConduit: true, IsRectangularDuct: false,
+        DiameterMm: 53, WidthMm: 0, HeightMm: 0, MinimumCurveMm: 3);
+    var s = 250 / Math.Sqrt(2);
+    var ok45 = RouteFeasibility.Evaluate(
+        new RoutePoint[] { new(0, 0, 0), new(1000, 0, 0), new(1000 + s, s, 0), new(2000 + s, s, 0) }, conduitCtx);
+    Assert(ok45.Severity == RoutePreviewSeverity.Ok);
+    var tight90 = RouteFeasibility.Evaluate(
+        new RoutePoint[] { new(0, 0, 0), new(1000, 0, 0), new(1000, 250, 0), new(2000, 250, 0) }, conduitCtx);
+    Assert(tight90.Severity == RoutePreviewSeverity.SoftWarning && tight90.FlaggedSegments.SequenceEqual(new[] { 1 }));
+
+    // 7) Off-angle Free-mode bend: 30° warns on pipe (not 22.5°/45°/60°/90°) while 30° is standard on conduit:
+    var rad30 = Math.PI / 6;
+    var pts30 = new RoutePoint[] { new(0, 0, 0), new(1000, 0, 0), new(1000 + 1000 * Math.Cos(rad30), 1000 * Math.Sin(rad30), 0) };
+    Assert(RouteFeasibility.Evaluate(pts30, pipeCtx).Severity == RoutePreviewSeverity.SoftWarning);
+    Assert(RouteFeasibility.Evaluate(pts30, conduitCtx).Severity == RoutePreviewSeverity.Ok);
+});
+Check("BuildPreview and RouteCommitFeedback highlight soft-warned legs and rolled-back Create corners in red", () =>
+{
+    var pts = new RoutePoint[] { new(0, 0, 0), new(500, 0, 0), new(500, 120, 0), new(1200, 120, 0) };
+    var warnLines = ViewportGeometry.BuildPreview(pts, new(1200, 200, 0), true, ViewportPlane.XY, 100, 500,
+        candidateInk: PreviewInk.Warning, warningSegments: new HashSet<int> { 1 });
+    Assert(warnLines.Any(l => l.Ink == PreviewInk.Warning && l.A == new RoutePoint(500, 0, 0) && l.B == new RoutePoint(500, 120, 0)));
+    Assert(warnLines.Any(l => l.Ink == PreviewInk.Warning && l.A == new RoutePoint(1200, 120, 0) && l.B == new RoutePoint(1200, 200, 0)));
+    Assert(warnLines.Any(l => l.Ink == PreviewInk.Route && l.A == new RoutePoint(0, 0, 0) && l.B == new RoutePoint(500, 0, 0)));
+
+    var feedback = new RouteCommitFeedback();
+    var badCorner = new RoutePoint(500, 120, 0);
+    feedback.Reject(new RouteBuildException("Elbow failed", badCorner), "ctx");
+    Assert(feedback.FailedPointMm == badCorner);
+    var failedSegs = RouteFeasibility.FindSegmentsTouchingPoint(pts, badCorner);
+    Assert(failedSegs.SetEquals(new[] { 1, 2 }));
+    var failLines = ViewportGeometry.BuildPreview(pts, null, false, ViewportPlane.XY, 100, 500,
+        invalidSegments: failedSegs, failedCorner: feedback.FailedPointMm);
+    Assert(failLines.Any(l => l.Ink == PreviewInk.Invalid && l.A == new RoutePoint(500, 0, 0) && l.B == new RoutePoint(500, 120, 0)));
+    Assert(failLines.Any(l => l.Ink == PreviewInk.Invalid && l.A == new RoutePoint(500, 120, 0) && l.B == new RoutePoint(1200, 120, 0)));
+    feedback.Clear();
+    Assert(feedback.FailedPointMm is null);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");
