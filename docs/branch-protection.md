@@ -5,23 +5,41 @@
 This page records the configuration and the reasoning, so a future change is a visible edit rather
 than a mystery.
 
+## Verified state
+
+Read from the GitHub API on 2026-12-10, not from memory:
+
+| Setting | Value |
+| --- | --- |
+| Ruleset | `protect-main`, target **branch**, enforcement **Active** |
+| Target | `refs/heads/main` only |
+| Bypass actors | `RepositoryRole` id 5 (**Write**), plus three `Integration` apps |
+| Rules | `deletion`, `non_fast_forward`, `required_linear_history`, `pull_request`, `required_status_checks` |
+| Pull request rule | approvals **0**, last-push approval **off**, stale-review dismissal **on**, code-owner review **on**, thread resolution **off** |
+| Status checks | `Core checks (Revit-free)`, `C# syntax`, `Browser lab` — strict (up to date) **on** |
+
+Consequence: the owner merges with a **plain** `gh pr merge <n> --squash`; `--admin` is not needed.
+A PR was landed this way right after `require_last_push_approval` was turned off.
+
 ## Split the work into two layers
 
 The mistake to avoid is one ruleset that has to serve both "keep strangers out" and "let me land a
 green PR from a chat message". Those pull in opposite directions: if the rules bind the owner, the
 owner needs a second human to approve their own PR — which a solo repository cannot provide.
 
-So use two rulesets, both Active, both targeting `main`:
+**In use today: one ruleset, `protect-main`, with the owner in its bypass list.** That is the
+simplest arrangement and it already does the job — the owner can land a green PR, and nobody else
+can land anything. The second ruleset described below is an optional alternative for when the
+bypass list starts to feel like a pile of exceptions.
 
 | Ruleset | Bypass | Applies to | Purpose |
 | --- | --- | --- | --- |
-| **`protect-main`** (existing) | owner; the three GitHub Apps | everyone | the real gate: PR required, checks green, up to date, linear history, no force-push, no deletion |
-| **`owner-direct-merge`** (new, optional) | the owner | the owner | pre-authorises merges by the owner so a green PR can land without a self-approval that GitHub forbids |
+| **`protect-main`** (in use) | owner; the three GitHub Apps | everyone | the real gate: PR required, checks green, up to date, linear history, no force-push, no deletion |
+| **`owner-direct-merge`** (optional, not created) | the owner | the owner | pre-authorises merges by the owner so a green PR can land without a self-approval that GitHub forbids |
 
-Rulesets are additive: everything the first one enforces keeps applying, and the second one only
-removes the *bypass* friction for the owner. Alternatively, skip the second ruleset and put the
-owner directly in `protect-main`'s bypass list — same effect, one less object to explain. The split
-is easier to reason about and to undo.
+Rulesets are additive: everything the first one enforces keeps applying, and a second one would
+only remove the *bypass* friction for the owner. Only add it if `protect-main`'s bypass list is
+being edited often; one object with one bypass entry is easier to audit.
 
 ## Step 1 — make the owner a bypass actor
 
@@ -30,6 +48,14 @@ Settings → Rules → Rulesets → **protect-main** → *Edit* → **Bypass lis
 - **Actors** tab → **Repository admin** → *Add* — covers whoever holds the admin role, so it
   survives a rename and a second admin.
 - Or **Users** tab → `Heidron-Rognar` — only that account, even if other admins are added later.
+
+**Current state is narrower than that, deliberately noted:** the configured entry is
+`RepositoryRole` id **5**, which is **Write**, not Maintain/Admin. Do not widen it to Admin without
+deciding you want it. Write is enough for the owner to push a *branch* — which is the only thing
+needed — while the merge itself is performed with the `--admin` flag when required, and after
+`require_last_push_approval` was removed a plain merge works too. If a future `Write` collaborator
+is ever added, this entry would also let **them** merge; at that moment switch the entry to
+**Repository admin** or to the owner's **Users** entry.
 
 Leave the existing GitHub App integrations in place; Apps always need bypass for pushes and merges
 to function, and none of them is a *person* who could open a rogue PR.
@@ -40,9 +66,10 @@ Still on **protect-main** → *Require a pull request before merging*:
 
 - **Required approvals → 0** while the owner is the only reviewer. (Set it back to 1 the day a
   trusted second reviewer exists.)
-- **Require approval of the most recent reviewable push → off.** This is the rule that produced
-  *"New changes require approval from someone other than the last pusher"* and made even an admin
-  merge impossible.
+- **Require approval of the most recent reviewable push → off — done.** This is the rule that
+  produced *"New changes require approval from someone other than the last pusher"*, and it was
+  the reason the `Write`-level bypass entry could not merge. With it off, a plain merge succeeds
+  for the owner.
 - **Dismiss stale approvals → keep on**; it costs nothing at 0 approvals and starts working the
   moment approvals return.
 - **Require review from Code Owners → keep on.** With 0 approvals it prints a note instead of
