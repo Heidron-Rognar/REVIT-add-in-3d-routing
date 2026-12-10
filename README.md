@@ -156,6 +156,18 @@ Automatic obstacle avoidance, clash detection, continuous native orbit while the
 
 The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior. CI (`.github/workflows/ci.yml`) cannot compile against `RevitAPI.dll` either — see [testing](docs/testing.md) for exactly which failures it catches and which still need Revit.
 
+## Contributing
+
+`main` is owner-controlled and every change arrives as a reviewed pull request — outside contributions
+come from a fork, not from write access to this repository. Fork, branch off `main`, run the three
+Revit-free checks (`npm run typecheck`, `npm test`, the `tests/SmoothRoute.CoreTests` project), open the
+PR and keep the diff to one topic. Opening an issue first is expected for new commands, fitting
+behaviour, `ci.yml`, the installer/updater or any new dependency. Full flow, review-by-review behaviour,
+the branch-protection settings that enforce it, and the local `git fetch origin pull/<n>/head` trick for
+trying a PR without merging are in [CONTRIBUTING.md](CONTRIBUTING.md). How `main` is protected —
+and why the owner can still land a green PR while nobody else can — is in
+[docs/branch-protection.md](docs/branch-protection.md).
+
 ## Developer commands
 
 Browser checks:
@@ -184,3 +196,16 @@ dotnet run --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj
 ```
 
 The repository's Linux authoring environment has neither the .NET SDK nor Autodesk assemblies, so compilation, execution of these .NET tests, and Revit behavior have not been verified there. See [the manual test checklist](revit/README.md#first-run-smoke-test) for required integration validation.
+
+## License
+
+Source-available under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**. You may read, fork,
+modify and redistribute the code for any noncommercial purpose, including personal, hobby, study,
+research and noncommercial-organisation use. **Commercial use — including selling, bundling, hosting
+or using it to deliver paid client work — is reserved to the copyright holder**, who can issue a
+separate commercial license. [What that means in practice](LICENSE-COMMERCIAL.md).
+
+Contributions are accepted under the inbound terms in
+[CONTRIBUTING.md](CONTRIBUTING.md#licensing-and-sign-off): you keep your copyright, license the patch
+to the project under the same terms, and grant the holder the relicensing right needed to offer
+commercial licenses covering the combined work.
