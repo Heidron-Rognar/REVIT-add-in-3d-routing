@@ -134,38 +134,25 @@ commits to `main` by hand — merging through the PR is what preserves the revie
 
 ## One-time settings that enforce this
 
-These are repository settings, not files; a repository admin turns them on once. With them in
-place, "100% control" does not depend on remembering to check anything.
+Two layers, because one ruleset cannot both keep strangers out *and* let the owner land a green PR
+from a chat message without a second human to approve it. The full configuration, with the reasoning
+and the audit checklist, is in [branch protection](docs/branch-protection.md). Short version:
 
-**Settings → General → Pull Requests**
+1. **Ruleset `protect-main`** targeting `main`, Active: require a PR, require the three checks
+   (`Core checks (Revit-free)`, `C# syntax`, `Browser lab`) and "branches up to date", linear
+   history, block force-push and deletion. **Bypass list: the owner plus GitHub Apps — nothing
+   else.** Every bypass entry is a standing "may land code without review" grant.
+2. **Owner friction removed, strangers not:** *Required approvals = 0* and *Require approval of the
+   most recent reviewable push = off* while the owner is the only reviewer. GitHub forbids approving
+   your own PR, so those two settings blocked even an admin merge. Restore them the day a second
+   trusted reviewer exists.
+3. **Overview → Settings → General → Pull requests:** allow squash merging, **auto-merge off**,
+   automatically delete head branches.
+4. **Settings → Actions → General → Fork pull request workflows:** require approval for first-time
+   contributors, so a stranger's `ci.yml` edit runs nothing until the owner approves.
 
-- [ ] Allow merge commits: your choice
-- [x] Allow squash merging — set the default commit title to *Pull request title*
-- [x] Allow auto-merge: **off** (you merge, not a queue)
-- [x] Automatically delete head branches (harmless for forks, tidy for write-access branches)
-
-**Settings → Branches → Add branch protection rule** for `main` (or a ruleset targeting `main`):
-
-- [x] Require a pull request before merging — **1 approval**
-- [x] Dismiss stale approvals when new commits are pushed
-- [x] Require approval of the most recent reviewable push (blocks "approve, then silently add a
-      commit")
-- [x] Require status checks to pass — `Core checks (Revit-free)`, `C# syntax`, `Browser lab`
-- [x] Require branches to be up to date before merging
-- [x] Require conversation resolution before merging
-- [x] Require linear history (optional — skip it if you want merge commits)
-- [x] Do **not** allow force pushes, do **not** allow deletions
-- [x] **Do not allow bypassing the above settings** → leave unchecked *only* if you want to be
-      able to push to `main` yourself in an emergency. Checking it means even you go through a PR.
-      This is the one switch that decides whether "100%" is literal.
-
-**Settings → Actions → General** — *Fork pull request workflows* → require approval for first-time
-contributors. Their PR then runs no CI until you press **Approve and run**, so a stranger's
-`ci.yml` edit cannot burn your minutes or read anything before you look at it.
-
-**CODEOWNERS** (`.github/CODEOWNERS`, present in this repo) makes you the required reviewer for
-every path, so the *Request review* step is automatic rather than something contributors remember
-to do.
+With that in place: a stranger cannot get anything into `main` without the owner pressing merge,
+while the owner can say "merge it" and a green PR lands. The checks themselves are never bypassed.
 
 ## What is welcome, what needs a conversation first
 

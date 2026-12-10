@@ -164,7 +164,9 @@ Revit-free checks (`npm run typecheck`, `npm test`, the `tests/SmoothRoute.CoreT
 PR and keep the diff to one topic. Opening an issue first is expected for new commands, fitting
 behaviour, `ci.yml`, the installer/updater or any new dependency. Full flow, review-by-review behaviour,
 the branch-protection settings that enforce it, and the local `git fetch origin pull/<n>/head` trick for
-trying a PR without merging are in [CONTRIBUTING.md](CONTRIBUTING.md).
+trying a PR without merging are in [CONTRIBUTING.md](CONTRIBUTING.md). How `main` is protected —
+and why the owner can still land a green PR while nobody else can — is in
+[docs/branch-protection.md](docs/branch-protection.md).
 
 ## Developer commands
 
