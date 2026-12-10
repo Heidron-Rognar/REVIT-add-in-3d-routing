@@ -143,9 +143,9 @@ and the audit checklist, is in [branch protection](docs/branch-protection.md). S
    history, block force-push and deletion. **Bypass list: the owner plus GitHub Apps — nothing
    else.** Every bypass entry is a standing "may land code without review" grant.
 2. **Owner friction removed, strangers not:** *Required approvals = 0* and *Require approval of the
-   most recent reviewable push = off* while the owner is the only reviewer. GitHub forbids approving
-   your own PR, so those two settings blocked even an admin merge. Restore them the day a second
-   trusted reviewer exists.
+   most recent reviewable push = off* (both set on 2026-12-10) while the owner is the only reviewer.
+   GitHub forbids approving your own PR, so the old settings blocked even an admin merge. Restore
+   them the day a second trusted reviewer exists.
 3. **Overview → Settings → General → Pull requests:** allow squash merging, **auto-merge off**,
    automatically delete head branches.
 4. **Settings → Actions → General → Fork pull request workflows:** require approval for first-time
