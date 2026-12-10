@@ -194,6 +194,7 @@ public sealed class ViewportRouteDraft
     // is already viewable (e.g. isometric 3D views).
     public bool EnsureFacingPlane(RoutePoint viewDirection, out ViewportPlane selected)
     {
+        var previous = Plane;
         if (!ViewportPlanes.IsEdgeOn(Plane, viewDirection))
         {
             selected = Plane;
@@ -202,11 +203,25 @@ public sealed class ViewportRouteDraft
         if (Compass.EnsureVisiblePlane(viewDirection))
         {
             _plane = selected = ViewportPlanes.FromAxis(Compass.Plane);
-            return true;
         }
-        Compass.Select(null);
-        _plane = selected = ViewportPlanes.BestFacingPlane(viewDirection, _plane);
-        if (ViewportPlanes.IsDiagonal(selected)) _lastDiagonal = selected;
+        else
+        {
+            Compass.Select(null);
+            _plane = selected = ViewportPlanes.BestFacingPlane(viewDirection, _plane);
+            if (ViewportPlanes.IsDiagonal(selected)) _lastDiagonal = selected;
+        }
+        // Snap an already accepted point straight onto the new plane, so the segment drawn so far
+        // stays visible and continues from where the user sees it. Without this, clicking Front
+        // mid-draft leaves the whole previous leg collapsed onto the screen point it was picked at,
+        // which looks like "nothing I draw is visible". Point 0 is the anchor/connection origin and
+        // is never moved; the last point only moves when it is not the anchor.
+        if (_points.Count >= 2 && !AwaitingAnchor)
+        {
+            var oldFrame = ViewportPlanes.Frame(previous);
+            var newFrame = ViewportPlanes.Frame(selected);
+            if (oldFrame.Normal.X != newFrame.Normal.X || oldFrame.Normal.Y != newFrame.Normal.Y || oldFrame.Normal.Z != newFrame.Normal.Z)
+                _points[^1] = ViewportPlanes.ProjectOnto(_points[^1], Anchor, selected);
+        }
         return true;
     }
     public double SnapMm { get; private set; } = 250;
