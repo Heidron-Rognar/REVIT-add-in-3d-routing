@@ -38,12 +38,12 @@ public sealed class App : IExternalApplication
             var smart = routing.AddPushButton(new PushButtonData(
                 "SmoothRoute.ViewportExtend", "3D\nRouting", typeof(App).Assembly.Location, typeof(ViewportRouteCommand).FullName!));
             RibbonImages.Apply(smart, RibbonIcon.Routing3D);
-            smart.ToolTip = "3D Routing — no dialog: pick a pipe/duct/conduit end, a branch position, or an equipment connector.";
+            smart.ToolTip = "3D Routing — no dialog: pick a pipe/duct/conduit end, a branch position, or an equipment connector. Esc starts a standalone New route (asked once, then remembered).";
             smart.LongDescription = routingDescription;
             var newRoute = routing.AddPushButton(new PushButtonData(
                 "SmoothRoute.ViewportNewRoute", "New\nRoute", typeof(App).Assembly.Location, typeof(ViewportNewRouteCommand).FullName!));
             newRoute.ToolTip = "Start a standalone pipe, duct or conduit route. Choose type/system/level/size, then click the start point.";
-            newRoute.LongDescription = "Standalone viewport route with no existing connection. Opens the route properties window once; smart start (the main 3D Routing button) needs no dialog.";
+            newRoute.LongDescription = "Standalone viewport route with no existing connection. Opens the route properties window once. This entry is always available; pressing Esc at the main 3D Routing pick offers the same start, so the arrow is not required.";
             var openEnd = routing.AddPushButton(new PushButtonData(
                 "SmoothRoute.ViewportOpenEnd", "Open\nEnd", typeof(App).Assembly.Location, typeof(ViewportOpenEndCommand).FullName!));
             openEnd.ToolTip = "Force open-end mode: pick a straight run near the free end to extend.";
@@ -58,7 +58,7 @@ public sealed class App : IExternalApplication
             suggest.LongDescription = "Picks two straight runs (an open end or an interior branch on either side) and proposes complete routes with the configured minimum leg. The best proposal opens in the normal viewport draft; Next suggestion cycles the alternatives. Nothing is created until Create, which still verifies every fitting and rolls back on failure.";
             RibbonImages.Apply(suggest, RibbonIcon.Routing3D);
             RibbonImages.Apply(routing, RibbonIcon.Routing3D);
-            routing.ToolTip = "3D Routing — click for dialog-free smart start; use the arrow for New route, Open end or Branch 45/90°.";
+            routing.ToolTip = "3D Routing — click for dialog-free smart start; Esc starts a standalone New route. The arrow also offers New route, Open end and Branch 45/90°.";
             routing.LongDescription = routingDescription;
         }
         catch (Exception ex)
