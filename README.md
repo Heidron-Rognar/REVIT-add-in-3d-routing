@@ -156,6 +156,16 @@ Automatic obstacle avoidance, clash detection, continuous native orbit while the
 
 The browser simulator and the native Revit add-in are independent builds. Node.js is needed for the browser lab, **not** for the native add-in. Browser test success does not validate Revit API behavior. CI (`.github/workflows/ci.yml`) cannot compile against `RevitAPI.dll` either — see [testing](docs/testing.md) for exactly which failures it catches and which still need Revit.
 
+## Contributing
+
+`main` is owner-controlled and every change arrives as a reviewed pull request — outside contributions
+come from a fork, not from write access to this repository. Fork, branch off `main`, run the three
+Revit-free checks (`npm run typecheck`, `npm test`, the `tests/SmoothRoute.CoreTests` project), open the
+PR and keep the diff to one topic. Opening an issue first is expected for new commands, fitting
+behaviour, `ci.yml`, the installer/updater or any new dependency. Full flow, review-by-review behaviour,
+the branch-protection settings that enforce it, and the local `git fetch origin pull/<n>/head` trick for
+trying a PR without merging are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Developer commands
 
 Browser checks:
