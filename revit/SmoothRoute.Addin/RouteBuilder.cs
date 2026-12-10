@@ -173,7 +173,7 @@ internal static class RouteBuilder
                 var outgoing = normalized[i + 2] - normalized[i + 1];
                 var cosine = incoming.DotProduct(outgoing) / (incoming.GetLength() * outgoing.GetLength());
                 var angle = Math.Acos(Math.Clamp(cosine, -1, 1)) * 180 / Math.PI;
-                var bend = Math.Round(angle / 45, MidpointRounding.AwayFromZero) * 45;
+                var bend = RouteFeasibility.FormatBendAngle(angle);
                 // Pipes and conduits carry placeholder width/height values, so the size that
                 // matters has to come from the same fit-room rule the suggestion engine used.
                 var wanted = SuggestionFitRoom.MinimumLegMm(!options.IsPipe && !options.IsConduit,
@@ -184,7 +184,7 @@ internal static class RouteBuilder
                     ? "the pipe end this route was lengthened out of"
                     : "the union, elbow or tee that joins the route";
                 throw new RouteBuildException(
-                    $"Could not place the elbow at route point {i + 2}: a {bend:0}° bend with {before:0} mm before it and {after:0} mm after it. " +
+                    $"Could not place the elbow at route point {i + 2}: a {bend} bend with {before:0} mm before it and {after:0} mm after it. " +
                     $"Revit needs an elbow family that supports that angle, and roughly {wanted:0} mm of straight on each side of it for this size. " +
                     (Math.Min(before, after) < wanted
                         ? (sourceFitting

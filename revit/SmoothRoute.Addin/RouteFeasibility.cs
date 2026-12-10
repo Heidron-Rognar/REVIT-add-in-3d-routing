@@ -447,6 +447,15 @@ public static class RouteFeasibility
     private static double AngleDegrees(RoutePoint unitA, RoutePoint unitB) =>
         Math.Acos(Math.Clamp(ViewportGeometry.Dot(unitA, unitB), -1.0, 1.0)) * 180.0 / Math.PI;
 
+public static string FormatBendAngle(double degrees)
+{
+    if (!double.IsFinite(degrees) || degrees < 0 || degrees > 180)
+        throw new ArgumentException(
+            "Bend angle must be finite and between 0 and 180 degrees.");
+
+    return FormattableString.Invariant($"{degrees:0.#}°");
+}
+
     private static RoutePoint Cross(RoutePoint a, RoutePoint b) =>
         new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
 
