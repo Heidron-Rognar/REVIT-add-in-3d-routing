@@ -140,8 +140,10 @@ and the audit checklist, is in [branch protection](docs/branch-protection.md). S
 
 1. **Ruleset `protect-main`** targeting `main`, Active: require a PR, require the three checks
    (`Core checks (Revit-free)`, `C# syntax`, `Browser lab`) and "branches up to date", linear
-   history, block force-push and deletion. **Bypass list: the owner plus GitHub Apps — nothing
-   else.** Every bypass entry is a standing "may land code without review" grant.
+   history, block force-push and deletion. **Bypass list: the `Repository admin` role plus three
+   automation apps (`repository-settings`, Cloudflare Workers and Pages, Arena AI Coding Agent) —
+   no individuals, no teams.** Every bypass entry is a standing "may land code without review"
+   grant; prune stale ones. See [branch protection](docs/branch-protection.md#step-1--make-the-owner-a-bypass-actor).
 2. **Owner friction removed, strangers not:** *Required approvals = 0* and *Require approval of the
    most recent reviewable push = off* (both set on 2026-12-10) while the owner is the only reviewer.
    GitHub forbids approving your own PR, so the old settings blocked even an admin merge. Restore
