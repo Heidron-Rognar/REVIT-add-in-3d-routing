@@ -187,6 +187,14 @@ All segments, elbows, optional source union/elbow and source-pipe changes are ma
 
 Minimum segment length is the greater of 3 mm and slightly above Revit's short-curve tolerance. Real fittings often need much more clearance, so passing this geometric check does not mean a route is buildable.
 
+## If the camera will not turn or nothing appears to draw
+
+While a 3D draft is active the transparent overlay covers the whole 3D view, **including the
+ViewCube**, so clicking a cube face does nothing — it hits the overlay. Use **hold Space +
+middle-drag** to orbit, or **Esc** to cancel the draft first. A horizontal (XY) route seen from a flat
+Front face is edge-on and projects to a line, which looks empty. Full decision table, including how to
+check which commit is installed: [docs/revit-viewport-troubleshooting.md](../docs/revit-viewport-troubleshooting.md).
+
 ## First-run smoke test
 
 **These checks must be run inside Revit; they have not been executed in the Linux authoring environment.** Use a disposable MEP project with known working types/fittings.
