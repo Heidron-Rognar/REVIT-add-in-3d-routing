@@ -30,6 +30,21 @@ is active it is **on top of the entire 3D view, including the ViewCube**.
 Tell-tale sign this is the cause: the mouse **cross cursor** stays visible over the ViewCube and the
 corner of the ViewCube does not highlight on hover.
 
+## 2b. "It shows in isometric but not in the flat cube view"
+
+That is geometry plus draw order, and both are now handled:
+
+- On a flat face the correct working plane is **edge-on**: a horizontal XY route seen from Front is a
+  line, and its grid is one line. Isometric hides this because the plane is oblique to the camera.
+- The preview, grid, anchor cross and nearby guides are drawn in DirectContext3D's **transparent
+  pass**, so model geometry can no longer hide them. Before that change, a route behind a slab or
+  duct was invisible in a level side view even though it existed.
+- Before the first click the grid and a bold white **anchor cross** are drawn on the plane that is
+  actually face-on to the camera, so the start point is always visible.
+
+If a flat view still shows nothing at all - no grid, no white cross, no coordinates updating - the
+overlay is not receiving input; go back to step 2.
+
 ## 3. Nothing in the model is visible when a plane faces the camera
 
 A route drawn on **XY** is horizontal. Looked at from a flat **Front** face (XZ plane, camera along

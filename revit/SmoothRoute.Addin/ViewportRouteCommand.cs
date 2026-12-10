@@ -87,11 +87,14 @@ public sealed class ViewportRouteCommand : IExternalCommand
         var dialog = new TaskDialog("SmoothRoute — New route?")
         {
             MainInstruction = "Start a standalone New route?",
-            MainContent = "Nothing is selected yet. Yes opens the route properties window and starts a "
-                + "standalone pipe, duct or conduit route with no existing run to connect to.\n\n"
-                + "No cancels. The same choice stays available any time from the 3D Routing arrow.",
+            MainContent = "You cancelled the pick instead of choosing a pipe/duct/conduit end, a run "
+                + "interior, or equipment. Yes opens the route properties window and starts a standalone "
+                + "pipe, duct or conduit route with no existing run to connect to.\n\n"
+                + "No cancels this session. The same start stays available any time from the 3D Routing arrow.",
             CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
-            DefaultButton = TaskDialogResult.No,
+            // Yes is the default: the whole point is that Esc leads somewhere, so an accidental Esc
+            // still shows the properties window where the user can cancel again at no cost.
+            DefaultButton = TaskDialogResult.Yes,
             AllowCancellation = true
         };
         return dialog.Show();

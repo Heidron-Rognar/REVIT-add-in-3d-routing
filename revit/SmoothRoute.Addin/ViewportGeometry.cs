@@ -5,7 +5,7 @@ public readonly record struct ScreenBounds(double Left, double Top, double Right
 {
     public bool Contains(ScreenPosition p) => p.X >= Left && p.X <= Right && p.Y >= Top && p.Y <= Bottom;
 }
-public enum PreviewInk { Route, Candidate, Warning, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft, DimensionText, DimensionDraftText }
+public enum PreviewInk { Route, Candidate, Warning, Invalid, Plane, AxisU, AxisV, Nearby, NearbyBlocked, Dimension, DimensionDraft, DimensionText, DimensionDraftText, Anchor }
 public readonly record struct PreviewLine(RoutePoint A, RoutePoint B, PreviewInk Ink);
 
 // Pure geometry in millimetres. No Revit API, document mutation, input hooks or screen assumptions.
@@ -59,15 +59,28 @@ public static class ViewportGeometry
         catch (ArgumentException ex) { reason = ex.Message; return false; }
     }
 
+    // Before the first click the working plane is only a guide: on a flat ViewCube face (Top, Front,
+    // Right) the plane that is *correct* for that face is drawn straight down the camera's line of
+    // sight, so the whole grid collapses onto one line and the view looks empty. That is why the
+    // guide must be drawn on whatever plane is actually face-on to the camera — `ViewportPlanes.`
+    // `BestFacingPlane` with no current plane — while the route itself keeps its real plane.
+    // The anchor is also marked with a bold upright cross, which stays visible in every view,
+    // so "I cannot see where my start is" becomes impossible.
     public static IReadOnlyList<PreviewLine> BuildAnchorPreview(RoutePoint seed, RoutePoint? cursor, bool valid, double gridStepMm,
-        ViewportPlane plane = ViewportPlane.XY)
+        ViewportPlane plane = ViewportPlane.XY, ViewportPlane? gridPlane = null)
     {
-        var lines = BuildPreview(new[] { seed }, null, false, plane, 1, gridStepMm).ToList();
+        var lines = BuildPreview(new[] { seed }, null, false, gridPlane ?? plane, 1, gridStepMm).ToList();
+        var markerRadius = gridStepMm * 1.2;
+        foreach (var axis in new[] { Basis(0), Basis(1), Basis(2) })
+        {
+            lines.Add(new PreviewLine(Subtract(seed, Scale(axis, markerRadius)),
+                Add(seed, Scale(axis, markerRadius)), PreviewInk.Anchor));
+        }
         if (cursor is { } p && Finite(p))
         {
             var size = gridStepMm * 0.2;
             var ink = valid ? PreviewInk.Candidate : PreviewInk.Invalid;
-            var frame = ViewportPlanes.Frame(plane);
+            var frame = ViewportPlanes.Frame(gridPlane ?? plane);
             lines.Add(new PreviewLine(Add(p, Scale(frame.U, -size)), Add(p, Scale(frame.U, size)), ink));
             lines.Add(new PreviewLine(Add(p, Scale(frame.V, -size)), Add(p, Scale(frame.V, size)), ink));
         }
