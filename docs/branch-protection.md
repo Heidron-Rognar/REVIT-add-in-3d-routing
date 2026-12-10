@@ -13,7 +13,7 @@ Read from the GitHub API on 2026-12-10, not from memory:
 | --- | --- |
 | Ruleset | `protect-main`, target **branch**, enforcement **Active** |
 | Target | `refs/heads/main` only |
-| Bypass actors | `RepositoryRole` id 5 (**Write**), plus three `Integration` apps |
+| Bypass actors | **Repository admin** role, plus three apps: `repository-settings`, Cloudflare Workers and Pages, Arena AI Coding Agent |
 | Rules | `deletion`, `non_fast_forward`, `required_linear_history`, `pull_request`, `required_status_checks` |
 | Pull request rule | approvals **0**, last-push approval **off**, stale-review dismissal **on**, code-owner review **on**, thread resolution **off** |
 | Status checks | `Core checks (Revit-free)`, `C# syntax`, `Browser lab` — strict (up to date) **on** |
@@ -34,7 +34,7 @@ bypass list starts to feel like a pile of exceptions.
 
 | Ruleset | Bypass | Applies to | Purpose |
 | --- | --- | --- | --- |
-| **`protect-main`** (in use) | owner; the three GitHub Apps | everyone | the real gate: PR required, checks green, up to date, linear history, no force-push, no deletion |
+| **`protect-main`** (in use) | Repository admin; `repository-settings`, Cloudflare Workers and Pages, Arena AI Coding Agent | everyone | the real gate: PR required, checks green, up to date, linear history, no force-push, no deletion |
 | **`owner-direct-merge`** (optional, not created) | the owner | the owner | pre-authorises merges by the owner so a green PR can land without a self-approval that GitHub forbids |
 
 Rulesets are additive: everything the first one enforces keeps applying, and a second one would
@@ -49,16 +49,24 @@ Settings → Rules → Rulesets → **protect-main** → *Edit* → **Bypass lis
   survives a rename and a second admin.
 - Or **Users** tab → `Heidron-Rognar` — only that account, even if other admins are added later.
 
-**Current state is narrower than that, deliberately noted:** the configured entry is
-`RepositoryRole` id **5**, which is **Write**, not Maintain/Admin. Do not widen it to Admin without
-deciding you want it. Write is enough for the owner to push a *branch* — which is the only thing
-needed — while the merge itself is performed with the `--admin` flag when required, and after
-`require_last_push_approval` was removed a plain merge works too. If a future `Write` collaborator
-is ever added, this entry would also let **them** merge; at that moment switch the entry to
-**Repository admin** or to the owner's **Users** entry.
+**Configured today:** a single `RepositoryRole` entry shown as **Repository admin**, so the bypass
+follows the admin role rather than a named account. That is the intended shape: it survives a rename
+and it does not have to be re-pointed if the account name changes. It also means anyone later given
+the **admin** role inherits the bypass — keep the admin list to people you would trust to merge
+without review. A **Users → `Heidron-Rognar`** entry is the tighter alternative if that ever matters,
+at the cost of being tied to a name.
 
-Leave the existing GitHub App integrations in place; Apps always need bypass for pushes and merges
-to function, and none of them is a *person* who could open a rogue PR.
+**The three app entries, and what each one is:**
+
+| App | Why it is in the list | Assessment |
+| --- | --- | --- |
+| `repository-settings` | This session's tooling; it edits repository configuration | keep while it is in use, remove when it is not |
+| **Cloudflare Workers and Pages** | Git integration for a Pages/Workers project | **does not need bypass** — Pages builds from its own copy of the repo and never pushes to `main`. Nothing in this repository references Cloudflare, so this entry looks stale. Check whether a Pages project is actually connected; if not, remove it. |
+| **Arena AI Coding Agent** | An agent session can create branches and open PRs on this repo | a real bypass grant to an automation account. Keep only if you want agent sessions to be able to land merges; otherwise remove it and let agent work arrive as a normal PR that you merge. |
+
+Apps always bypass rulesets in practice, so their presence is not unusual — but each entry is a
+permanent "may land code without review" grant, and stale ones are the usual way a protected branch
+quietly stops being protected. Re-audit this table whenever a tool is added or dropped.
 
 ## Step 2 — drop the rules that only make sense with two humans
 
@@ -116,8 +124,9 @@ Worth stating plainly, because a solo bypass weakens the review story:
 3. **Force-push and deletion stay blocked** for everyone, including the owner.
 4. **Linear history** keeps the audit trail intact.
 5. **The bypass list is the security boundary.** Every entry in it is a standing "may land code
-   without review" grant. It should hold the owner and GitHub Apps — nothing else. Audit it
-   whenever a ruleset is edited: Settings → Rules → protect-main → Bypass list.
+   without review" grant. Here it holds the admin role and three automation apps — no individual
+   beyond the owner, and no team. Audit it whenever a ruleset is edited: Settings → Rules →
+   `protect-main` → Bypass list.
 
 ## If the project gains a second trusted reviewer
 
