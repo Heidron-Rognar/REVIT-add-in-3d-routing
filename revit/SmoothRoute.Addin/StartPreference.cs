@@ -1,22 +1,28 @@
 namespace SmoothRoute;
 
-// Esc at the dialog-free Smart start pick is the one ambiguous gesture: it can mean "I did not
-// find my run yet" or "I actually wanted a standalone New route". Asking every time would turn a
-// cancel into a dialog, so the answer is remembered for the session and asked at most once:
-//   Unasked        -> first Esc offers the choice (Yes / No / always remember)
-//   AskAgain       -> a later Esc offers it again
-//   NewRouteOnEsc  -> Esc starts a standalone route without asking
-//   Never          -> Esc just cancels
+// Esc at the dialog-free Smart start pick is ambiguous: it can mean "I did not find my run yet" or
+// "I actually wanted a standalone New route". The default is to ASK every time, because silently
+// deciding either way is what makes the command feel unresponsive.
+//
+// The user can opt out of the question from the dialog itself:
+//   Ask              -> ask on every Esc (default)
+//   NewRouteOnEsc    -> remembered "stop asking, always start a New route"
+//   Never            -> remembered "stop asking, Esc just cancels"
 // The explicit 3D Routing drop-down entries never consult this; they stay deterministic.
-internal enum EscStartPreference { Unasked, AskAgain, NewRouteOnEsc, Never }
+internal enum EscStartPreference { Ask, NewRouteOnEsc, Never }
 
 internal static class StartPreference
 {
-    // Set by ViewportRouteCommand when the user chose "always start a New Route on Esc", and by
-    // the ribbon's explicit New route entry when the user wants to stop being offered it.
-    public static EscStartPreference Esc { get; set; } = EscStartPreference.Unasked;
+    // Session-scoped, like the rest of the routing options: nothing is persisted to disk, so a
+    // restart always returns to Ask.
+    public static EscStartPreference Esc { get; set; } = EscStartPreference.Ask;
 
-    // Reset between commands so a remembered "never" survives the session but a one-off
-    // "not now" is not sticky.
-    public static bool HasOfferedThisSession { get; set; }
+    // Set by the ribbon or by the offer dialog, never touched by the pick itself.
+    public static bool AsksEveryTime => Esc == EscStartPreference.Ask;
+
+    public static void StopAsking(EscStartPreference preference)
+    {
+        if (preference == EscStartPreference.Ask) return;
+        Esc = preference;
+    }
 }

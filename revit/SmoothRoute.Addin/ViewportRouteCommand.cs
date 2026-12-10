@@ -23,6 +23,14 @@ public sealed class ViewportRouteCommand : IExternalCommand
         const string title = "SmoothRoute 3D Routing";
         try
         {
+            // Choosing New route explicitly from the ribbon means the user has stopped needing the
+            // Esc question: retire it for the session instead of asking again next time. Only after
+            // the view/document checks, so a failed start does not silently disable the offer.
+            if (mode == ViewportStartMode.NewRoute &&
+                commandData.Application.ActiveUIDocument is { } active &&
+                !active.Document.IsFamilyDocument && !active.Document.IsReadOnly &&
+                active.ActiveView is View3D { IsPerspective: false, IsTemplate: false })
+                StartPreference.StopAsking(EscStartPreference.NewRouteOnEsc);
             if (LabelSelectionSession.Current is { } labelSelection)
             { labelSelection.ActivateInApi(); TaskDialog.Show(title, "Apply or cancel the current label selection before routing."); return Result.Cancelled; }
             if (ViewportRouteSession.Current is { } existing)
@@ -59,18 +67,16 @@ public sealed class ViewportRouteCommand : IExternalCommand
     private static Result StartSmart(ExternalCommandData commandData, UIDocument uiDocument)
     {
         var auto = PickSmartStart(uiDocument);
-        if (auto is null)
-        {
-            // Esc at the pick is the request for a standalone route. The first time it happens
-            // the user is asked once, and the answer is remembered for the session.
-            if (StartPreference.Esc == EscStartPreference.NewRouteOnEsc)
-                return StartNewRoute(commandData, uiDocument);
-            return StartPreference.Esc == EscStartPreference.Unasked && MepSourcePicker.EscRequested
-                && AskOnEscOnce() == EscStartPreference.NewRouteOnEsc
-                ? StartNewRoute(commandData, uiDocument)
-                : Result.Cancelled;
-        }
-        return ApplySmartStart(commandData, uiDocument, auto);
+        if (auto is not null) return ApplySmartStart(commandData, uiDocument, auto);
+        // Esc: a remembered choice acts silently, otherwise ask. Asking by default matters — a
+        // single remembered answer that suppresses the question is what made it look like the
+        // command no longer offered a new route at all.
+        var choice = StartPreference.Esc == EscStartPreference.Ask
+            ? AskNewRouteOrCancel()
+            : StartPreference.Esc;
+        return choice == EscStartPreference.NewRouteOnEsc
+            ? StartNewRoute(commandData, uiDocument)
+            : Result.Cancelled;
     }
 
     // One pick, no dialog: a free end, a run interior or an equipment family decides the start.
@@ -82,7 +88,10 @@ public sealed class ViewportRouteCommand : IExternalCommand
         return MepSourcePicker.PickAutoAllowingEsc(uiDocument);
     }
 
-    private static TaskDialogResult AskNewRouteOnEsc()
+    // Yes / No / Cancel, where Cancel means "keep asking me next time" and is the dialog's Esc or X.
+    // Yes and No each offer a one-time opt-out so the question can be retired deliberately rather
+    // than silently.
+    private static EscStartPreference AskNewRouteOrCancel()
     {
         var dialog = new TaskDialog("SmoothRoute — New route?")
         {
@@ -91,27 +100,29 @@ public sealed class ViewportRouteCommand : IExternalCommand
                 + "interior, or equipment. Yes opens the route properties window and starts a standalone "
                 + "pipe, duct or conduit route with no existing run to connect to.\n\n"
                 + "No cancels this session. The same start stays available any time from the 3D Routing arrow.",
-            CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
-            // Yes is the default: the whole point is that Esc leads somewhere, so an accidental Esc
-            // still shows the properties window where the user can cancel again at no cost.
+            CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No | TaskDialogCommonButtons.Cancel,
+            // Yes is the default: the whole point is that Esc leads somewhere, and the properties
+            // window can be cancelled there at no cost.
             DefaultButton = TaskDialogResult.Yes,
             AllowCancellation = true
         };
-        return dialog.Show();
-    }
-
-    // Runs once per session so the offer can be declined for good without disabling the path
-    // for good: "No" is remembered as Never, a dismissed dialog leaves it askable.
-    private static EscStartPreference AskOnEscOnce()
-    {
-        if (StartPreference.HasOfferedThisSession) return StartPreference.Esc;
-        StartPreference.HasOfferedThisSession = true;
-        return StartPreference.Esc = AskNewRouteOnEsc() switch
+        var answer = dialog.Show();
+        if (answer is not (TaskDialogResult.Yes or TaskDialogResult.No)) return EscStartPreference.Ask;
+        var preference = answer == TaskDialogResult.Yes ? EscStartPreference.NewRouteOnEsc : EscStartPreference.Never;
+        // Ask once, in the same dialog flow, whether to keep asking. Default is to keep asking.
+        var remember = new TaskDialog("SmoothRoute — Ask again?")
         {
-            TaskDialogResult.Yes => EscStartPreference.NewRouteOnEsc,
-            TaskDialogResult.No => EscStartPreference.Never,
-            _ => EscStartPreference.AskAgain
+            MainInstruction = answer == TaskDialogResult.Yes
+                ? "Always start a New route on Esc from now on?"
+                : "Stop offering a New route on Esc for this session?",
+            MainContent = "Choose Yes to stop asking and apply this answer automatically until Revit is "
+                + "restarted. Choose No (or cancel) to be asked again the next time you press Esc. "
+                + "The 3D Routing arrow always offers New route regardless.",
+            CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
+            DefaultButton = TaskDialogResult.No,
+            AllowCancellation = true
         };
+        return remember.Show() == TaskDialogResult.Yes ? preference : EscStartPreference.Ask;
     }
 
     private static Result ApplySmartStart(ExternalCommandData commandData, UIDocument uiDocument, AutoPick auto)
