@@ -58,7 +58,61 @@ public sealed class ViewportRouteCommand : IExternalCommand
 
     private static Result StartSmart(ExternalCommandData commandData, UIDocument uiDocument)
     {
-        if (MepSourcePicker.PickAuto(uiDocument) is not { } auto) return Result.Cancelled;
+        var auto = PickSmartStart(uiDocument);
+        if (auto is null)
+        {
+            // Esc at the pick is the request for a standalone route. The first time it happens
+            // the user is asked once, and the answer is remembered for the session.
+            if (StartPreference.Esc == EscStartPreference.NewRouteOnEsc)
+                return StartNewRoute(commandData, uiDocument);
+            return StartPreference.Esc == EscStartPreference.Unasked && MepSourcePicker.EscRequested
+                && AskOnEscOnce() == EscStartPreference.NewRouteOnEsc
+                ? StartNewRoute(commandData, uiDocument)
+                : Result.Cancelled;
+        }
+        return ApplySmartStart(commandData, uiDocument, auto);
+    }
+
+    // One pick, no dialog: a free end, a run interior or an equipment family decides the start.
+    // Esc comes back as null with MepSourcePicker.EscRequested set, because the permissive pick
+    // filter is what lets the native pick cancel cleanly instead of rejecting Esc.
+    private static AutoPick? PickSmartStart(UIDocument uiDocument)
+    {
+        MepSourcePicker.ResetEscRequested();
+        return MepSourcePicker.PickAutoAllowingEsc(uiDocument);
+    }
+
+    private static TaskDialogResult AskNewRouteOnEsc()
+    {
+        var dialog = new TaskDialog("SmoothRoute — New route?")
+        {
+            MainInstruction = "Start a standalone New route?",
+            MainContent = "Nothing is selected yet. Yes opens the route properties window and starts a "
+                + "standalone pipe, duct or conduit route with no existing run to connect to.\n\n"
+                + "No cancels. The same choice stays available any time from the 3D Routing arrow.",
+            CommonButtons = TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No,
+            DefaultButton = TaskDialogResult.No,
+            AllowCancellation = true
+        };
+        return dialog.Show();
+    }
+
+    // Runs once per session so the offer can be declined for good without disabling the path
+    // for good: "No" is remembered as Never, a dismissed dialog leaves it askable.
+    private static EscStartPreference AskOnEscOnce()
+    {
+        if (StartPreference.HasOfferedThisSession) return StartPreference.Esc;
+        StartPreference.HasOfferedThisSession = true;
+        return StartPreference.Esc = AskNewRouteOnEsc() switch
+        {
+            TaskDialogResult.Yes => EscStartPreference.NewRouteOnEsc,
+            TaskDialogResult.No => EscStartPreference.Never,
+            _ => EscStartPreference.AskAgain
+        };
+    }
+
+    private static Result ApplySmartStart(ExternalCommandData commandData, UIDocument uiDocument, AutoPick auto)
+    {
         if (auto.Family is { } familyPick)
         {
             // Dialog-free: the connector decides category/system/size, the project
