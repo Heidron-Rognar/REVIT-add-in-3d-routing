@@ -4,6 +4,12 @@ Thanks for looking at SmoothRoute. This repository is **owner-controlled**: `mai
 shipped branch and every change lands through a reviewed pull request. Outside contributors
 regain everything they need without ever holding write access to this repository.
 
+**License first:** SmoothRoute is source-available under the
+[PolyForm Noncommercial License 1.0.0](LICENSE) — free to read, fork, modify and distribute for
+noncommercial purposes, but commercial use (including resale) is reserved to the copyright
+holder. See [LICENSE-COMMERCIAL.md](LICENSE-COMMERCIAL.md). By opening a pull request you agree
+to the inbound terms in [Licensing and sign-off](#licensing-and-sign-off) below.
+
 ## The rules, in one line
 
 You keep the source of truth; contributors work in their own fork and send pull requests that
@@ -45,6 +51,50 @@ remote namespace.
    and what still needs a Windows/Revit 2026 run.
 6. **Update, don't overwrite.** If review asks for changes, push more commits to the same fork
    branch. The PR updates itself; nobody needs to force-push or re-open anything.
+
+## Licensing and sign-off
+
+Two separate things happen when you accept a patch. Reading them once avoids a rewrite later.
+
+**What the license does.** Code here is under the PolyForm Noncommercial License 1.0.0 — anyone
+may fork, change and redistribute it noncommercially, but nobody receives a commercial right,
+including the right to sell it. Those rights stay with the copyright holder, who can issue a
+separate commercial license.
+
+**What a contributor must certify.** They keep their own copyright. By opening a PR they:
+
+- license their contribution to this project under the same PolyForm Noncommercial terms, and
+- grant the copyright holder a perpetual, worldwide, royalty-free, irrevocable right to
+  relicense, sublicense and sell their contribution as part of this project, including under
+  different or commercial terms — so the holder can issue a commercial license covering the
+  whole combined work, not just their own original code, and
+- confirm the contribution is their own work, or that they have permission to submit it under
+  these terms.
+
+**How they show it.** Add a `Signed-off-by:` line to every commit and post the short statement
+below as a comment on the PR. The `Signed-off-by` line alone is a DCO certification (they wrote
+it, or have the right to submit it) and does **not** include the relicensing grant, which is why
+the PR comment is required too. The PR template has a checkbox for both.
+
+```text
+Signed-off-by: Full Name <email@example.com>
+```
+
+```text
+I confirm I have the right to submit this contribution under the repository license
+(PolyForm Noncommercial 1.0.0), and I grant the copyright holder a perpetual, worldwide,
+royalty-free, irrevocable license to relicense and sublicense this contribution, including
+under commercial terms, as part of this project. I keep my own copyright and am credited in
+the PR history.
+```
+
+Make the line easy to enforce with a CI check later (a `Signed-off-by` grep over the PR commits);
+the PR-comment statement is trust-based and needs a human read. If a contribution arrives without
+it, ask for it before reviewing the code — accepting it silently leaves the relicensing path
+legally unclear.
+
+If the holder ever wants a stricter arrangement (assignment, or a CLA covering employer-owned
+work), that is a process change, not a code change: record it here before the next PR arrives.
 
 ## For you (the owner): reviewing without losing control
 

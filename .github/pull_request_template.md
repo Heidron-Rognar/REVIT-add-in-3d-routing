@@ -24,3 +24,8 @@
 - [ ] The diff is limited to this topic (no drive-by reformatting or refactors)
 - [ ] I did not change `ci.yml`, the install/update scripts, or add a dependency
       — or I explained above why that was necessary
+
+## Licensing
+
+- [ ] Every commit carries a `Signed-off-by:` line (DCO: I wrote it, or have the right to submit it)
+- [ ] I posted the relicensing statement from `CONTRIBUTING.md#licensing-and-sign-off` as a PR comment

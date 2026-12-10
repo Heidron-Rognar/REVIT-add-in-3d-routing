@@ -194,3 +194,16 @@ dotnet run --project tests/SmoothRoute.CoreTests/SmoothRoute.CoreTests.csproj
 ```
 
 The repository's Linux authoring environment has neither the .NET SDK nor Autodesk assemblies, so compilation, execution of these .NET tests, and Revit behavior have not been verified there. See [the manual test checklist](revit/README.md#first-run-smoke-test) for required integration validation.
+
+## License
+
+Source-available under the **[PolyForm Noncommercial License 1.0.0](LICENSE)**. You may read, fork,
+modify and redistribute the code for any noncommercial purpose, including personal, hobby, study,
+research and noncommercial-organisation use. **Commercial use — including selling, bundling, hosting
+or using it to deliver paid client work — is reserved to the copyright holder**, who can issue a
+separate commercial license. [What that means in practice](LICENSE-COMMERCIAL.md).
+
+Contributions are accepted under the inbound terms in
+[CONTRIBUTING.md](CONTRIBUTING.md#licensing-and-sign-off): you keep your copyright, license the patch
+to the project under the same terms, and grant the holder the relicensing right needed to offer
+commercial licenses covering the combined work.
