@@ -474,16 +474,25 @@ Check("standalone undo can repick the anchor; extensions still protect their con
     extension.Undo(); Assert(!extension.AwaitingAnchor && extension.ClickedCount == 1);
     Reject(() => extension.Accept(nextStart with { X = -502000 })); // inherited reversal rule intact
 });
-Check("standalone pre-anchor preview is a plane and cursor cross, not a phantom pipe", () =>
+Check("standalone pre-anchor preview is a plane, cursor cross and upright anchor cross, not a phantom pipe", () =>
 {
     var seed = new RoutePoint(0, 0, 3800);
     var start = new RoutePoint(125, 325, 3800);
     var lines = ViewportGeometry.BuildAnchorPreview(seed, start, true, 500);
-    Assert(lines.Count == 20 && !lines.Any(line => line.Ink == PreviewInk.Route));
+    // 18 grid lines + 3 anchor-cross axes + 2 cursor-cross lines.
+    Assert(lines.Count == 23 && !lines.Any(line => line.Ink == PreviewInk.Route));
     Assert(lines.Count(line => line.Ink == PreviewInk.Candidate) == 2);
-    Assert(lines.All(line => line.A.Z == 3800 && line.B.Z == 3800));
-    Assert(ViewportGeometry.BuildAnchorPreview(seed, null, false, 500).Count == 18);
+    // The grid and the cursor cross stay on the plane; the anchor cross is deliberately 3D so it
+    // stays visible when the plane is edge-on (that is the whole point of the marker).
+    Assert(lines.Where(line => line.Ink != PreviewInk.Anchor).All(line => line.A.Z == 3800 && line.B.Z == 3800));
+    var cross = lines.Where(line => line.Ink == PreviewInk.Anchor).ToList();
+    Assert(cross.Count == 3);
+    Assert(cross.Any(line => Math.Abs(line.A.Z - 3800) > 1 && Math.Abs(line.B.Z - 3800) > 1)); // vertical leg
+    Assert(ViewportGeometry.BuildAnchorPreview(seed, null, false, 500).Count == 21);
     Assert(ViewportGeometry.BuildAnchorPreview(seed, start, false, 500).Count(line => line.Ink == PreviewInk.Invalid) == 2);
+    // A face-on guide grid is drawn on the requested plane, independently of the route plane:
+    var facing = ViewportGeometry.BuildAnchorPreview(seed, null, false, 500, ViewportPlane.YZ, ViewportPlane.XY);
+    Assert(facing.Count == 21 && facing.Where(line => line.Ink == PreviewInk.Plane).All(line => line.A.Z == line.B.Z));
 });
 Check("standalone start projection honors level plus offset without a native work plane", () =>
 {
@@ -2180,7 +2189,9 @@ Check("ViewCube face orientations automatically select face-on working planes wi
     // Starting New route on Front/Right draws the pre-anchor grid & cross flat on XZ/YZ and Undo restores initialPlane:
     var frontStart = new ViewportRouteDraft(new(1000, 500, 2800), null, 3, awaitingAnchor: true, initialPlane: ViewportPlane.XZ);
     var anchorLines = ViewportGeometry.BuildAnchorPreview(frontStart.Anchor, new(1250, 500, 3050), true, 500, frontStart.Plane);
-    Assert(anchorLines.Count == 20 && anchorLines.All(l => Math.Abs(l.A.Y - 500) < 1e-8 && Math.Abs(l.B.Y - 500) < 1e-8));
+    // The XZ guide grid and cursor cross lie in the Y = 500 plane; the anchor cross is 3D by design.
+    var flat = anchorLines.Where(l => l.Ink != PreviewInk.Anchor).ToList();
+    Assert(anchorLines.Count == 23 && flat.All(l => Math.Abs(l.A.Y - 500) < 1e-8 && Math.Abs(l.B.Y - 500) < 1e-8));
     frontStart.Accept(new(1250, 500, 3050));
     frontStart.SelectPlane(ViewportPlane.YZ);
     frontStart.Undo();

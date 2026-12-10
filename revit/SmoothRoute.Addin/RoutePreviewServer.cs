@@ -36,7 +36,12 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
     public string GetApplicationId() => "";
     public string GetSourceId() => "";
     public bool UsesHandles() => false;
-    public bool UseInTransparentPass(View view) => false;
+    // Always drawn in the transparent pass: the guide grid, anchor cross and route preview must not
+    // be hidden behind walls, ducts or the floor slab. Without this, a route drawn on the far side of
+    // any model geometry simply disappears in a flat ViewCube view where the camera is level with
+    // the slab. Nothing here is a model element, so showing it through geometry cannot mislead about
+    // what has been created.
+    public bool UseInTransparentPass(View view) => true;
     public bool CanExecute(View view) => !_disposed && _document.IsValidObject && view.Document.Equals(_document) && view.Id == _viewId && view is View3D { IsPerspective: false };
 
     public void Register()
@@ -128,7 +133,10 @@ internal sealed class RoutePreviewServer : IDirectContext3DServer, IDisposable
             PreviewInk.Route => new(54, 225, 190, 0), PreviewInk.Candidate => new(255, 208, 88, 0),
             PreviewInk.Warning => new(255, 130, 74, 0), PreviewInk.Invalid => new(255, 76, 76, 0),
             PreviewInk.AxisU => new(126, 180, 255, 0),
-            PreviewInk.AxisV => new(184, 152, 255, 0), _ => new(74, 116, 164, 0)
+            PreviewInk.AxisV => new(184, 152, 255, 0),
+            // Bulletproof anchor marker: bright white and drawn through model geometry, so the
+            // route start is visible even when the plane is edge-on or the model surrounds it.
+            PreviewInk.Anchor => new(255, 255, 255, 0), _ => new(74, 116, 164, 0)
         };
     }
     private static RoutePoint Mm(XYZ p) => new(p.X * 304.8, p.Y * 304.8, p.Z * 304.8);

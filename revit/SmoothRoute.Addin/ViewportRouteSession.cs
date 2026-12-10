@@ -1074,8 +1074,14 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             }
             return lines;
         }
-        // Before the first click: grid + cursor cross only, never a segment from the seed.
-        return ViewportGeometry.BuildAnchorPreview(_draft.Anchor, cursor, valid, step, _draft.Plane);
+        // Before the first click: grid + cursor cross + anchor cross only, never a segment from
+        // the seed. The grid is drawn on the plane that is face-on to the camera, because the
+        // working plane itself is edge-on on a flat ViewCube face and its grid would collapse to
+        // a single line. The route keeps _draft.Plane; only the visual guide changes.
+        var gridPlane = _lastViewDirection is { } facing
+            ? ViewportPlanes.BestFacingPlane(facing, _draft.Plane)
+            : _draft.Plane;
+        return ViewportGeometry.BuildAnchorPreview(_draft.Anchor, cursor, valid, step, _draft.Plane, gridPlane);
     }
 
     private bool SyncPlaneToView(View3D view)
