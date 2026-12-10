@@ -62,6 +62,31 @@ public static class ViewportPlanes
         if (!IsDiagonal(plane)) return reverse ? ViewportPlane.SlopeY : ViewportPlane.VerticalNE;
         return (ViewportPlane)(3 + ((int)plane - 3 + (reverse ? 3 : 1)) % 4);
     }
+    // ViewCube face names, for the session message shown when the plane switches itself.
+    // Slides a point along the plane normal until it lies on the plane through `anchor`, keeping
+    // its in-plane coordinates. Used when the working plane changes so the drawn leg stays put
+    // on screen and the draft keeps its footprint.
+    public static RoutePoint ProjectOnto(RoutePoint point, RoutePoint anchor, ViewportPlane plane)
+    {
+        var normal = Frame(plane).Normal;
+        var offset = ViewportGeometry.Dot(ViewportGeometry.Subtract(point, anchor), normal);
+        return ViewportGeometry.Subtract(point, ViewportGeometry.Scale(normal, offset));
+    }
+
+    public static string FacingName(RoutePoint viewDirection)
+    {
+        var unit = ViewportGeometry.Unit(viewDirection);
+        var (axis, sign) = (Math.Abs(unit.X), 0);
+        if (Math.Abs(unit.Y) > axis) { axis = Math.Abs(unit.Y); sign = 1; }
+        if (Math.Abs(unit.Z) > axis) { axis = Math.Abs(unit.Z); sign = 2; }
+        return sign switch
+        {
+            0 => unit.X >= 0 ? "Right" : "Left",
+            1 => unit.Y >= 0 ? "Back" : "Front",
+            _ => unit.Z >= 0 ? "Top" : "Bottom"
+        };
+    }
+
     public static string Label(ViewportPlane plane) => plane switch
     {
         ViewportPlane.XY => "XY · horizontal", ViewportPlane.XZ => "XZ · vertical", ViewportPlane.YZ => "YZ · vertical",

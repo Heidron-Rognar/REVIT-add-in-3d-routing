@@ -1094,7 +1094,15 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         else if (firstSync && _source is not null)
             _message += $" Working plane set to {ViewportPlanes.Label(switched)} for this view.";
         else
-            _message = $"Working plane auto-switched to {ViewportPlanes.Label(switched)} for this view angle. Press Tab to change planes.";
+        {
+            // Name the ViewCube face the user actually clicked, so "Front switched to XZ" is
+            // explicit rather than leaving them to infer it from a view that is edge-on to
+            // whatever plane was current before.
+            var face = ViewportPlanes.FacingName(viewDir);
+            _message = _draft.Points.Count >= 2
+                ? $"ViewCube face {face}: working plane set to {ViewportPlanes.Label(switched)}. That leg was pulled onto the new plane so it stays visible; continue drawing, or press Tab to change planes."
+                : $"ViewCube face {face}: working plane set to {ViewportPlanes.Label(switched)}. Press Tab to change planes.";
+        }
         return true;
     }
 
