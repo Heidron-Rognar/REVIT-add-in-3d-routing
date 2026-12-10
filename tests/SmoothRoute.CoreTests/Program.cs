@@ -2197,6 +2197,30 @@ Check("ViewCube face orientations automatically select face-on working planes wi
     frontStart.Undo();
     Assert(frontStart.AwaitingAnchor && frontStart.Plane == ViewportPlane.XZ);
 });
+Check("elbow diagnostics preserve measured bend angles", () =>
+{
+    Assert(RouteFeasibility.FormatBendAngle(22.5) == "22.5°");
+    Assert(RouteFeasibility.FormatBendAngle(45) == "45°");
+    Assert(RouteFeasibility.FormatBendAngle(60) == "60°");
+    Assert(RouteFeasibility.FormatBendAngle(70) == "70°");
+    Assert(RouteFeasibility.FormatBendAngle(90) == "90°");
+
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        Assert(RouteFeasibility.FormatBendAngle(22.5) == "22.5°");
+    }
+    finally
+    {
+        CultureInfo.CurrentCulture = previous;
+    }
+
+    Reject(() => RouteFeasibility.FormatBendAngle(double.NaN));
+    Reject(() => RouteFeasibility.FormatBendAngle(double.PositiveInfinity));
+    Reject(() => RouteFeasibility.FormatBendAngle(-1));
+    Reject(() => RouteFeasibility.FormatBendAngle(181));
+});
 Check("RouteFeasibility hard-blocks impossible Revit fittings/turns and soft-warns tight legs without blocking clicks", () =>
 {
     var pipeCtx = new RouteFeasibilityContext(
