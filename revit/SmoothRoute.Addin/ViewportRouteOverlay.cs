@@ -271,7 +271,7 @@ internal sealed class ViewportRouteOverlay : Window
         _input.MouseLeftButtonDown += (_, e) =>
         {
             _planePrefix.Cancel(); _input.Focus();
-            var p = _input.PointToScreen(e.GetPosition(_input)); _request(new(ViewportOperation.Pick, new(p.X, p.Y)));
+            var p = _input.PointToScreen(e.GetPosition(_input)); Send(new(ViewportOperation.Pick, new(p.X, p.Y)));
             e.Handled = true;
         };
         _input.LostKeyboardFocus += (_, _) => ClearPrefixes();
@@ -334,7 +334,7 @@ internal sealed class ViewportRouteOverlay : Window
     {
         if (request.Operation != ViewportOperation.Cycle) _planePrefix.Cancel();
         // Never commit or lock a finish against an old size while an edit is pending.
-        if (_sizeEditor?.Pending == true && request.Operation is (ViewportOperation.Create or ViewportOperation.FinishSnap or
+        if (_sizeEditor?.Pending == true && request.Operation is (ViewportOperation.Pick or ViewportOperation.Create or ViewportOperation.FinishSnap or
             ViewportOperation.FinishFamily or ViewportOperation.FinishTakeoff or ViewportOperation.UseNearby))
         {
             _sizeEditor.FocusEdit();

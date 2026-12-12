@@ -129,7 +129,12 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
     public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment)
     {
         if (segment is not Duct duct) throw new InvalidOperationException("A duct source requires duct route segments.");
-        document.Regenerate(); CheckProperties(duct);
+        document.Regenerate();
+        var profile = Ends(duct)[0];
+        _requestedSizes[duct.Id] = profile.Shape == ConnectorProfileType.Round
+            ? RouteSizeSpec.Round(profile.Radius * 2 * 304.8)
+            : RouteSizeSpec.Rectangular(profile.Width * 304.8, profile.Height * 304.8);
+        CheckProperties(duct);
         if (_shape == ConnectorProfileType.Round) return;
         var line = (Line)((LocationCurve)duct.Location).Curve;
         var fromTangent = _outward ?? _axis; var width = _sourceWidth;
@@ -308,6 +313,8 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
         }
     }
 
+    private readonly Dictionary<ElementId, RouteSizeSpec> _requestedSizes = new();
+
     private void CheckProperties(Duct duct)
     {
         if (duct.GetTypeId() != TypeId || duct.ReferenceLevel?.Id != LevelId ||
@@ -318,7 +325,7 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
     private void CheckProfile(Connector connector)
     {
         // Never compare the existing duct to a newly requested route size.
-        var expected = connector.Owner.Id == SourceId || Sizing is null ? OriginalSize : Sizing.Route;
+        var expected = _requestedSizes.TryGetValue(connector.Owner.Id, out var requested) ? requested : OriginalSize;
         if (connector.Domain != Domain.DomainHvac || connector.Shape != _shape ||
             (expected.IsRound
                 ? Math.Abs(connector.Radius * 2 * 304.8 - expected.DiameterMm) > 0.001

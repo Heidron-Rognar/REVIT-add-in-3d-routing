@@ -48,6 +48,25 @@ Check("merges straight runs", () =>
     var route = RouteGeometry.Normalize(new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0), new RoutePoint(2000, 0, 0) }, 3);
     Assert(route.Count == 2 && route[1].X == 2000);
 });
+Check("sized routes preserve straight reducer locations and merge only equal sizes", () =>
+{
+    var points = new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0), new RoutePoint(2000, 0, 0), new RoutePoint(3000, 0, 0) };
+    var large = RouteSizeSpec.Round(100); var small = RouteSizeSpec.Round(50);
+    var route = SizedRouteGeometry.Normalize(points, new[] { large, large, small }, 3);
+    Assert(route.Points.Count == 3 && route.Points[1] == points[2]);
+    Assert(route.Sizes.Count == 2 && route.Sizes[0] == large && route.Sizes[1] == small);
+    var allSame = SizedRouteGeometry.Normalize(points, new[] { large, large, large }, 3);
+    Assert(allSame.Points.Count == 2 && allSame.Sizes.Count == 1);
+});
+Check("sized routes reject changes at bends, missing sizes and short clicked legs", () =>
+{
+    var a = RouteSizeSpec.Rectangular(400, 200); var b = RouteSizeSpec.Rectangular(300, 200);
+    var bend = new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0), new RoutePoint(1000, 1000, 0) };
+    Reject(() => SizedRouteGeometry.Normalize(bend, new[] { a, b }, 3));
+    Reject(() => SizedRouteGeometry.Normalize(bend, new[] { a }, 3));
+    Reject(() => SizedRouteGeometry.Normalize(new[] { bend[0], new RoutePoint(1, 0, 0), bend[1] }, new[] { a, b }, 3));
+    Assert(SizedRouteGeometry.Normalize(bend, new[] { a, a }, 3).Points.Count == 3);
+});
 Check("keeps horizontal bends and vertical risers", () =>
 {
     var route = RouteGeometry.Normalize(RouteGeometry.ParseOffsets("0,0,0\n3000,0,0\n3000,3000,0\n3000,3000,1500"), 3);

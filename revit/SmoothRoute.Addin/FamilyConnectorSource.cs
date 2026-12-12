@@ -28,14 +28,15 @@ internal sealed record FamilyConnectorPick(
 // Explicit start-only connection FROM one identified free native family port
 // (for example an AHU pipe or duct outlet). Picking/snapshots are read-only;
 // Join runs in RouteBuilder's route transaction. This mirrors
-// FamilyConnectorDestination on the source side: direct ConnectTo, no fitting,
-// reducer, auto-elbow or family move, with before/after state verification.
+// FamilyConnectorDestination on the source side: direct ConnectTo for matching sizes,
+// or a straight transition for different sizes, with before/after state verification.
 internal sealed class FamilyConnectorSource : IRouteSource
 {
     private readonly int _portId;
     private readonly BomTrimState _before;
     private readonly RouteOptions _options;
     private readonly double _minimumMm;
+    public OpenEndSizing Sizing { get; }
     private readonly Dictionary<ElementId, XYZ> _segmentWidths = new();
     public ElementId OwnerId { get; }
     public ElementId SourceId => OwnerId;
@@ -52,19 +53,19 @@ internal sealed class FamilyConnectorSource : IRouteSource
     public double WidthMm { get; }
     public double HeightMm { get; }
     public double ElevationMm { get; }
-    // The preview constrains the first segment to the connector's outward axis,
-    // mirroring the finish rule: no elbow/fitting is ever accepted at the family.
+    // The first segment must leave along the connector axis, including for a transition.
     public XYZ? DraftOutward => Outward;
     public XYZ? PerpendicularAxis => null;
     public bool Allows45Branch => false;
     public string Label { get; }
-    public string CommitDescription => "Connect the first segment directly to the selected free family connector. No fitting, reducer or family move is added; the first segment must leave straight along the connector's outward axis.";
+    public string CommitDescription => "Connect the first segment to the selected family connector. A different size requires a reducer; the first segment must leave straight along the connector axis.";
 
     private FamilyConnectorSource(Document document, FamilyConnectorPick pick, RouteOptions options)
     {
         OwnerId = pick.OwnerId; _portId = pick.PortId; _options = options;
         Origin = pick.Origin; Outward = pick.Outward; Shape = pick.Shape;
         DiameterMm = pick.DiameterMm; WidthMm = pick.WidthMm; HeightMm = pick.HeightMm;
+        Sizing = new OpenEndSizing(Shape == ConnectorProfileType.Round ? RouteSizeSpec.Round(DiameterMm) : RouteSizeSpec.Rectangular(WidthMm, HeightMm));
         RouteWidthAxis = Shape == ConnectorProfileType.Rectangular && Math.Abs(options.WidthMm - pick.WidthMm) > 0.001
             ? pick.BasisY : pick.BasisX;
         ValidateRouteOptions(document, options);
@@ -76,7 +77,7 @@ internal sealed class FamilyConnectorSource : IRouteSource
         _minimumMm = Math.Max(3, document.Application.ShortCurveTolerance * 304.8 * 1.01);
         _before = ReadState(family);
         var systemName = options.IsConduit ? "" : " · system \"" + (document.GetElement(options.SystemTypeId)?.Name ?? options.SystemTypeId.Value.ToString()) + "\"";
-        Label = $"START ← FAMILY {pick.FamilyName} · ID {OwnerId.Value} · connector {_portId}{systemName} · direct connection";
+        Label = $"START ← FAMILY {pick.FamilyName} · ID {OwnerId.Value} · connector {_portId}{systemName} · straight connection";
     }
 
     public static FamilyConnectorSource Create(Document document, FamilyConnectorPick pick, RouteOptions options) =>
@@ -104,7 +105,7 @@ internal sealed class FamilyConnectorSource : IRouteSource
         {
             var list = new ListBox { ItemsSource = choices, DisplayMemberPath = nameof(PortChoice.Label), SelectedIndex = 0, Margin = new Thickness(12), HorizontalContentAlignment = HorizontalAlignment.Stretch };
             var root = new DockPanel();
-            var instruction = new TextBlock { Text = "Choose the exact FREE family connector to START from. Category and size are inherited from this port and locked in the next step. The first segment must leave straight along its outward arrow. No family move, reducer or automatic elbow is added.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) };
+            var instruction = new TextBlock { Text = "Choose the exact FREE family connector to START from. Category and initial size are inherited. In the 3D routing panel, choose a different next-leg size to use a reducer. The first segment must leave straight along the outward arrow.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) };
             DockPanel.SetDock(instruction, Dock.Top); root.Children.Add(instruction);
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(8) };
             DockPanel.SetDock(buttons, Dock.Bottom); root.Children.Add(buttons);
@@ -208,7 +209,7 @@ internal sealed class FamilyConnectorSource : IRouteSource
         }
         if (!IsPipe && !IsConduit && ((Duct)segment).ReferenceLevel?.Id != LevelId)
             throw new InvalidOperationException("A route duct changed its reference level. All changes will be rolled back.");
-        foreach (var end in Ends(segment)) CheckProfile(end);
+        // Per-leg sizes are checked by RouteBuilder against the accepted draft.
         if (!IsPipe && !IsConduit && Shape == ConnectorProfileType.Rectangular &&
             (!_segmentWidths.TryGetValue(segment.Id, out var width) ||
              Ends(segment).Any(c => Math.Abs(c.CoordinateSystem.BasisX.DotProduct(width)) < 1 - 1e-6)))
@@ -222,29 +223,51 @@ internal sealed class FamilyConnectorSource : IRouteSource
         CheckState(family, _before); // Fail closed before the first model edit.
         var end = firstSegment.ConnectorManager.Connectors.Cast<Connector>().SingleOrDefault(c => c.ConnectorType == ConnectorType.End && !c.IsConnected && c.Origin.DistanceTo(Origin) < 1e-6)
             ?? throw new InvalidOperationException("The route has no free start connector at the family connector.");
-        if (!ConnectorProfiles.SameOpening(port, end) || port.CoordinateSystem.BasisZ.DotProduct(end.CoordinateSystem.BasisZ) > -1 + 1e-6)
-            throw new InvalidOperationException("Family/route openings do not align physically. Family: " + ConnectorProfiles.Describe(port) + ". Route: " + ConnectorProfiles.Describe(end));
-        end.ConnectTo(port); document.Regenerate();
-        Verify(document, firstSegment);
-        return OwnerId; // connection token, not a claim that a new fitting was created
+        if (port.CoordinateSystem.BasisZ.DotProduct(end.CoordinateSystem.BasisZ) > -1 + 1e-6)
+            throw new InvalidOperationException("Family and route connector directions do not align.");
+        ElementId token;
+        if (Sizing.RequiresTransition)
+        {
+            var fitting = document.Create.NewTransitionFitting(port, end)
+                ?? throw new InvalidOperationException("Revit could not create a family connector reducer. Check the transition family and clearance.");
+            token = fitting.Id;
+        }
+        else
+        {
+            if (!ConnectorProfiles.SameOpening(port, end)) throw new InvalidOperationException("Family and route openings do not match.");
+            end.ConnectTo(port); token = OwnerId;
+        }
+        document.Regenerate();
+        VerifyConnection(document, firstSegment, token);
+        return token;
     }
 
-    public void VerifyConnection(Document document, MEPCurve firstSegment, ElementId fittingId) =>
-        Verify(document, firstSegment);
-
-    public void Verify(Document document, MEPCurve firstSegment)
+    public void VerifyConnection(Document document, MEPCurve firstSegment, ElementId fittingId)
     {
         var family = Resolve(document, OwnerId); var port = Port(family);
-        var ends = firstSegment.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End && c.IsConnectedTo(port) && port.IsConnectedTo(c)).ToArray();
-        if (ends.Length != 1 || !ConnectorProfiles.SameOpening(port, ends[0]) || ends[0].Origin.DistanceTo(Origin) > 1e-6)
-            throw new InvalidOperationException("The family start did not retain the exact direct physical connection. No automatic intermediate fitting is accepted.");
-        if (!IsConduit)
+        Connector connected;
+        if (fittingId == OwnerId)
         {
-            var parameter = firstSegment.get_Parameter(IsPipe ? BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM : BuiltInParameter.RBS_DUCT_SYSTEM_TYPE_PARAM);
-            if (parameter?.AsElementId() != SystemTypeId) throw new InvalidOperationException("Connecting the family changed the route's system type.");
+            connected = Ends(firstSegment).SingleOrDefault(c => c.IsConnectedTo(port))
+                ?? throw new InvalidOperationException("The family direct connection was lost.");
+            if (!ConnectorProfiles.SameOpening(port, connected) || connected.Origin.DistanceTo(Origin) > 1e-6)
+                throw new InvalidOperationException("The family direct connection changed.");
+        }
+        else
+        {
+            var fitting = document.GetElement(fittingId) as FamilyInstance;
+            var ports = fitting?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+                .Where(c => c.ConnectorType == ConnectorType.End).ToList()
+                ?? throw new InvalidOperationException("The family reducer was lost.");
+            if (ports.Count != 2) throw new InvalidOperationException("The family reducer has unexpected ports.");
+            connected = ports.SingleOrDefault(c => c.IsConnectedTo(port))
+                ?? throw new InvalidOperationException("The reducer is not connected to the family.");
+            var routePort = ports.SingleOrDefault(c => Ends(firstSegment).Any(e => c.IsConnectedTo(e) && ConnectorProfiles.SameOpening(c, e)));
+            if (!ConnectorProfiles.SameOpening(port, connected) || routePort is null || routePort.Id == connected.Id)
+                throw new InvalidOperationException("The family reducer openings do not match the family and route.");
         }
         ValidateSystem(port, document, _options);
-        var expected = _before with { Connections = _before.Connections.Append(new BomTrimLink(firstSegment.Id.Value, BomTrimStateReader.LinkPorts(port, ends[0]))).ToArray() };
+        var expected = _before with { Connections = _before.Connections.Append(new BomTrimLink(connected.Owner.Id.Value, BomTrimStateReader.LinkPorts(port, connected))).ToArray() };
         CheckState(family, expected);
     }
 

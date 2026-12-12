@@ -28,12 +28,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly ElementId _viewId;
     private IRouteSource? _source;
     private RouteOptions _options;
+    private readonly List<RouteSizeSpec> _legSizes = new();
     private RouteDestination? _destination;
     private readonly RouteCommitFeedback _commitFeedback = new();
     private RerouteRun? _reroute;
     private bool _liveDimensions = true, _keepDimensions;
     private RouteSizeSpec CurrentSize => _options.SizeFor(!_usesWidthAndHeight);
-    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing;
+    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing ?? (_source as FamilyConnectorSource)?.Sizing;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
@@ -326,6 +327,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     Feet(option.Route.Points[^2]), targetId, Feet(option.Route.Points[^1]), _suggestionTakeoff,
                     _source?.SourceId, endpoint: _suggestionTargetIsEnd);
                 _draft.Replace(option.Route.Points);
+                _legSizes.Clear();
+                _legSizes.AddRange(Enumerable.Repeat(CurrentSize, option.Route.Points.Count - 1));
                 _destination = destination;
                 _suggestionIndex = position;
                 _commitFeedback.Clear();
@@ -490,6 +493,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private void ResetDraft()
     {
         if (_source is not { } source) return;
+        _legSizes.Clear();
         _draft = new ViewportRouteDraft(Mm(source.Origin),
             source.DraftOutward is { } outward ? Direction(outward) : null, _draftMinimumMm,
             awaitingAnchor: false, branchAxis: source.PerpendicularAxis is { } axis ? Direction(axis) : null,
@@ -501,8 +505,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string? SizeLockReason => _options.IsConduit ? "Conduit sizing is not editable here."
         : _reroute is not null ? "Reroute keeps the original run size."
         : _suggestionTargetId is not null ? "Suggestions use the source size for fitting and clearance checks."
-        : _source is FamilyConnectorSource ? "Size fixed by the family connector."
-        : _source is not (null or PipeTapConnection) && StartSizing is null ? "This branch must match the main size."
+        : _source is PipeTapConnection && _legSizes.Count > 0 ? "Pipe tap branch size is fixed after its first leg."
+        : _source is not (null or ExistingPipeConnection or FamilyConnectorSource or PipeTapConnection) && _source is not DuctConnection { IsBranch: false } ? "Size changes for this source are not yet supported."
         : _destination is not null ? "Finish locked. Undo the finish (Backspace) to edit size."
         : null;
 
@@ -512,9 +516,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         var hint = _source is PipeTapConnection tap
             ? FormattableString.Invariant($"Whole branch · maximum Ø{tap.MainDiameterMm:0.###} mm (main).")
             : StartSizing is { } start
-                ? $"Whole draft · source {RouteSizeInput.From(start.Original).Display} mm. " +
+                ? $"Next leg · source {RouteSizeInput.From(start.Original).Display} mm. " +
                     (start.RequiresTransition ? "Start straight for the reducer/transition." : "Changing size requires a straight start.")
-                : "Applies to the whole draft, including points already placed.";
+                : "Applies to the next leg only. Earlier legs retain their sizes; change size on a straight run.";
         _overlay.ShowSize(CurrentSize, SizeLockReason, hint, applied);
     }
 
@@ -524,12 +528,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         var size = input.Read(CurrentSize);
         if (!SizeTransition.Same(CurrentSize, size))
         {
-            if (_source is IExtendableRun { Sizing: { } sizing } end)
+            if (_legSizes.Count == 0 && StartSizing is { } sizing)
             {
-                sizing.SetRouteSize(size, !_draft.CanCommit || end.ContinuesStraight(Feet(_draft.Points[1])));
+                var straight = _source is not IExtendableRun end || !_draft.CanCommit || end.ContinuesStraight(Feet(_draft.Points[1]));
+                sizing.SetRouteSize(size, straight);
                 size = sizing.Route;
             }
-            else if (_source is PipeTapConnection tap)
+            else if (_legSizes.Count == 0 && _source is PipeTapConnection tap)
             {
                 // The picked main has already passed Validate. Capture the proposed
                 // branch size too, so its physical post-conditions use the new value.
@@ -538,7 +543,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _options = _options.WithSize(size);
             ClearNearby(); // Guides and captured finish plans depend on the route size.
             _commitFeedback.Clear();
-            _message = $"Draft size set to {RouteSizeInput.From(size).Display} mm. No model changes until Create.";
+            _message = $"Next leg size set to {RouteSizeInput.From(size).Display} mm. No model changes until Create.";
         }
         ShowSize(applied: true);
     }
@@ -659,7 +664,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             if (destination.Point.DistanceTo(shown.Point) > 1e-6)
                                 throw new ArgumentException("The highlighted snap point changed. Hover again before using it.");
                             var report = ValidateCandidate(Mm(destination.Point), destination);
-                            _draft.Accept(Mm(destination.Point)); _destination = destination; _commitFeedback.Clear();
+                            _draft.Accept(Mm(destination.Point)); _legSizes.Add(CurrentSize); _destination = destination; _commitFeedback.Clear();
                             _message = (report.Severity == RoutePreviewSeverity.SoftWarning ? "WARNING · " + report.Message + "\n" : "") +
                                 destination.Label + ". Finish locked in preview only. Create connects it; Backspace removes the finish.";
                         }
@@ -703,6 +708,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         redraw = true; break;
                     case ViewportOperation.Undo:
                         if (_destination is not null) { _destination = null; _message = "Finish snap removed. Continue routing or pick another destination."; }
+                        if (_legSizes.Count > 0) _legSizes.RemoveAt(_legSizes.Count - 1);
                         _draft.Undo(); _commitFeedback.Clear(); redraw = true;
                         if (_draft.AwaitingAnchor)
                         {
@@ -721,7 +727,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                                 : RouteDestination.Pick(uiDocument, _options, Feet(_draft.Anchor), request.Operation == ViewportOperation.FinishTakeoff, _source?.SourceId);
                             var point = Mm(destination.Point);
                             var report = ValidateCandidate(point, destination);
-                            _draft.Accept(point); _destination = destination; _commitFeedback.Clear();
+                            _draft.Accept(point); _legSizes.Add(CurrentSize); _destination = destination; _commitFeedback.Clear();
                             var warnPrefix = report.Severity == RoutePreviewSeverity.SoftWarning
                                 ? "WARNING · " + report.Message + "\n"
                                 : destination.ContentMissing ? "WARNING · " : "";
@@ -754,7 +760,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                             try
                             {
                                 var report = ValidateCandidate(pick);
-                                _draft.Accept(pick); _commitFeedback.Clear();
+                                var hadAnchor = !_draft.AwaitingAnchor;
+                                _draft.Accept(pick); if (hadAnchor) _legSizes.Add(CurrentSize); _commitFeedback.Clear();
                                 _message = report.Severity == RoutePreviewSeverity.SoftWarning
                                     ? "Point accepted with warning: " + report.Message + " Backspace undoes if needed."
                                     : "Point accepted. Tab changes the plane here; hold Space to navigate. Create commits the clicked route.";
@@ -780,7 +787,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                                 commitPoints[^1] = _reroute.EndPoint;
                             }
                             committed = RouteBuilder.Commit(application, _document, _options, _source, commitPoints,
-                                requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions, reroute: _reroute);
+                                requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions, reroute: _reroute, legSizes: _legSizes);
                             if (!committed) throw new InvalidOperationException("Revit did not complete the Create action.");
                         }
                         catch (Exception ex)
@@ -1029,9 +1036,14 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RouteFeasibilityResult ValidateCandidate(RoutePoint candidate, RouteDestination? destination = null)
     {
         _draft.Validate(candidate);
-        if (!_draft.AwaitingAnchor && _draft.Points.Count == 1) _source?.ValidateDirection(Feet(candidate));
+        if (!_draft.AwaitingAnchor && _draft.Points.Count == 1)
+        {
+            if (StartSizing is { } start) start.SetRouteSize(CurrentSize, true);
+            _source?.ValidateDirection(Feet(candidate));
+        }
         if (!XYZ.IsWithinLengthLimits(Feet(candidate))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
         if (_draft.AwaitingAnchor) return RouteFeasibilityResult.Ok;
+        _ = SizedRouteGeometry.Normalize(_draft.Points.Append(candidate).ToArray(), _legSizes.Append(CurrentSize).ToArray(), _draftMinimumMm);
         var report = RouteFeasibility.Evaluate(_draft.Points.Append(candidate).ToArray(), BuildFeasibilityContext(destination));
         if (report.Severity == RoutePreviewSeverity.HardBlock)
             throw new ArgumentException(report.Message);
@@ -1047,7 +1059,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (_destination is null && Highlighted is null && valid && cursor is { } p && RouteGeometry.Distance(_draft.Anchor, p) > 0.1)
             result.Add(new(_draft.Anchor, p, radius, true));
         for (var i = 1; i < _draft.Points.Count; i++)
-            result.Add(new(_draft.Points[i - 1], _draft.Points[i], radius));
+            result.Add(new(_draft.Points[i - 1], _draft.Points[i], _legSizes[i - 1].AnnotationRadiusMm));
         return result;
     }
 
@@ -1090,7 +1102,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             var diameter = CurrentSize.GuideDiameterMm;
             var lines = ViewportGeometry.BuildPreview(_draft.Points, Highlighted is null ? cursor : null, valid,
                 _draft.Plane, diameter, step, candidateInk, warningSegs, invalidSegs,
-                _commitFeedback.FailedPointMm).ToList();
+                _commitFeedback.FailedPointMm, _legSizes.Select(s => s.GuideDiameterMm).ToArray()).ToList();
             if (_destination is { } target)
             {
                 lines.Add(new PreviewLine(Mm(target.MainStart), Mm(target.MainEnd), PreviewInk.Candidate));

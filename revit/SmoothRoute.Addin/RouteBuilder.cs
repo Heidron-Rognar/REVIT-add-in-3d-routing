@@ -11,12 +11,16 @@ namespace SmoothRoute;
 internal static class RouteBuilder
 {
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
-        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null, bool keepAnnotations = false, RerouteRun? reroute = null)
+        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null, bool keepAnnotations = false, RerouteRun? reroute = null, IReadOnlyList<RouteSizeSpec>? legSizes = null)
     {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
-        var normalized = RouteGeometry.Normalize(points.Select(ToRoutePoint).ToList(), minimumMm)
-            .Select(ToXyz).ToList();
+        var rawPoints = points.Select(ToRoutePoint).ToList();
+        var route = legSizes is null ? null : SizedRouteGeometry.Normalize(rawPoints, legSizes, minimumMm);
+        var normalized = (route?.Points ?? RouteGeometry.Normalize(rawPoints, minimumMm)).Select(ToXyz).ToList();
+        var sizes = route?.Sizes;
+        var firstOptions = sizes is null ? options : options.WithSize(sizes[0]);
+        var lastOptions = sizes is null ? options : options.WithSize(sizes[^1]);
         if (normalized.Any(point => !XYZ.IsWithinLengthLimits(point)))
             throw new ArgumentException("The route is outside Revit's model coordinate limits. Move it closer to the internal origin.");
 
@@ -24,7 +28,7 @@ internal static class RouteBuilder
         if (source is not null)
         {
             if (options.IsPipe != source.IsPipe || options.IsConduit != source.IsConduit) throw new ArgumentException("The route category does not match its source.");
-            if (source is IExtendableRun { Sizing: { } sizing } && !SizeTransition.Same(options.SizeFor(sizing.Route.IsRound), sizing.Route))
+            if (source is IExtendableRun { Sizing: { } sizing } && !SizeTransition.Same(firstOptions.SizeFor(sizing.Route.IsRound), sizing.Route))
                 throw new ArgumentException("The draft size no longer matches the planned source connection. Reapply the size before creating.");
             normalized[0] = source.Origin;
             source.Validate(document);
@@ -35,7 +39,7 @@ internal static class RouteBuilder
         {
             if (source?.SourceId == destination.TargetId)
                 throw new ArgumentException("Connecting back to the same source run is not supported. Choose a different destination.");
-            destination.ValidateRouteOptions(document, options);
+            destination.ValidateRouteOptions(document, lastOptions);
             normalized[^1] = destination.Point;
             destination.Validate(document, normalized[^2]);
         }
@@ -105,7 +109,7 @@ internal static class RouteBuilder
                     ? Pipe.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1])
                     : Duct.Create(document, options.SystemTypeId, options.TypeId, options.LevelId, normalized[i], normalized[i + 1]);
                 document.Regenerate(); // Ensure newly created duct connectors have a valid profile.
-                SetSize(curve, options);
+                SetSize(curve, sizes is null ? options : options.WithSize(sizes[i]));
                 source?.PrepareSegment(document, curve, segments.LastOrDefault());
                 segments.Add(curve);
             }
@@ -160,13 +164,32 @@ internal static class RouteBuilder
                 var junction = normalized[i + 1];
                 var first = ClosestFreeEnd(chain[i], junction);
                 var second = ClosestFreeEnd(chain[i + 1], junction);
-                document.Create.NewElbowFitting(first, second);
+                if (sizes is not null && !SizeTransition.Same(sizes[i], sizes[i + 1]))
+                {
+                    var fitting = document.Create.NewTransitionFitting(first, second);
+                    document.Regenerate();
+                    if (fitting is null) throw new InvalidOperationException("Revit did not create the reducer/transition.");
+                    var ports = fitting.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+                        .Where(c => c.ConnectorType == ConnectorType.End).ToList()
+                        ?? throw new InvalidOperationException("The reducer connectors were lost.");
+                    foreach (var curve in new[] { chain[i], chain[i + 1] })
+                    {
+                        var matches = (from port in ports from end in curve.ConnectorManager.Connectors.Cast<Connector>()
+                                       where end.ConnectorType == ConnectorType.End && port.IsConnectedTo(end)
+                                       select (port, end)).ToList();
+                        if (matches.Count != 1 || !ConnectorProfiles.SameOpening(matches[0].port, matches[0].end))
+                            throw new InvalidOperationException("The reducer is not connected to both matching openings.");
+                    }
+                }
+                else document.Create.NewElbowFitting(first, second);
                 document.Regenerate();
                 if (!first.IsConnected || !second.IsConnected)
                     throw new InvalidOperationException("The elbow did not connect both segments.");
             }
             catch (Exception ex)
             {
+                if (sizes is not null && !SizeTransition.Same(sizes[i], sizes[i + 1]))
+                    throw new RouteBuildException("Could not place the size transition. Check the loaded reducer family, supported sizes and straight clearance. " + ex.Message, ToRoutePoint(normalized[i + 1]), ex);
                 // Say what Revit was asked to build: the bend angle and the two legs it had to
                 // fit into. "Check your routing preferences" alone never told anyone anything.
                 var before = normalized[i].DistanceTo(normalized[i + 1]) * 304.8;
@@ -207,7 +230,11 @@ internal static class RouteBuilder
         }
         for (var idx = 0; idx < segments.Count; idx++)
         {
-            try { source?.VerifySegment(segments[idx]); }
+            try
+            {
+                if (source is not ExistingPipeConnection || (!extendSource && idx == 0)) source?.VerifySegment(segments[idx]);
+                if (sizes is not null) VerifySize(segments[idx], sizes[(extendSource ? 1 : 0) + idx]);
+            }
             catch (Exception ex) when (ex is not RouteBuildException)
             {
                 throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[(extendSource ? 1 : 0) + idx + 1]), ex);
@@ -250,7 +277,11 @@ internal static class RouteBuilder
 
         if (familySafety is not null)
         {
-            foreach (var segment in segments) source?.VerifySegment(segment);
+            for (var i = 0; i < segments.Count; i++)
+            {
+                if (source is not ExistingPipeConnection || (!extendSource && i == 0)) source?.VerifySegment(segments[i]);
+                if (sizes is not null) VerifySize(segments[i], sizes[(extendSource ? 1 : 0) + i]);
+            }
             if (destination is not null)
             {
                 destination.VerifySegments(segments);
@@ -266,10 +297,19 @@ internal static class RouteBuilder
               (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
               "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production."
             : $"Created {segments.Count} segment(s) and {chain.Count - 1} route elbow(s)." +
-              (source is null ? "" : source is FamilyConnectorSource ? " Connected directly to the selected family connector." : " Connected to the existing source with one additional fitting.") +
+              (source is null ? "" : source is FamilyConnectorSource ? " Connected to the selected family connector." : " Connected to the existing source with one additional fitting.") +
               (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
               "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;
+    }
+
+    private static void VerifySize(MEPCurve curve, RouteSizeSpec size)
+    {
+        var ends = curve.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End).ToList();
+        if (ends.Count != 2 || ends.Any(c => size.IsRound
+            ? c.Shape != ConnectorProfileType.Round || Math.Abs(c.Radius * 2 * 304.8 - size.DiameterMm) > 0.001
+            : c.Shape is not (ConnectorProfileType.Rectangular or ConnectorProfileType.Oval) || Math.Abs(c.Width * 304.8 - size.WidthMm) > 0.001 || Math.Abs(c.Height * 304.8 - size.HeightMm) > 0.001))
+            throw new InvalidOperationException("A fitting changed a route segment's requested size.");
     }
 
     private static void SetSize(MEPCurve curve, RouteOptions options)
