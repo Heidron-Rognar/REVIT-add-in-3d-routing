@@ -2,13 +2,13 @@
 
 Use **Add-Ins → SmoothRoute → 3D Routing** in an orthographic 3D view. The existing open-end and tee choices now accept **native straight pipes or round/rectangular HVAC ducts**. Pipe routing and the original Create Route / Extend Pipe pad commands remain available; Extend Pipe remains pipe-only.
 
-For the newer **finish-on-existing** workflow and real duct takeoffs without restarting a draft, see [destination snapping](revit-destination-snapping.md). The source-first modes described below remain union/elbow/tee modes, not source takeoffs.
+For the newer **finish-on-existing** workflow and real duct takeoffs without restarting a draft, see [destination snapping](revit-destination-snapping.md). Interior duct starts are tees, not takeoffs.
 
 ## Duct workflow
 
-- **Connect to an open pipe / duct end**: pick near the desired free duct endpoint. An occupied or ambiguous end is rejected. The first segment must continue straight (union) or turn 45°/90° (elbow), not reverse or make an arbitrary-angle transition.
+- **Connect to an open pipe / duct end**: pick near the desired free duct endpoint. An occupied or ambiguous end is rejected. Continue straight or turn 45°/90° (elbow). Use [Duct size → Apply size](revit-viewport.md#change-size-while-routing) for a different diameter or W/H on the new route; that requires a straight first segment and a compatible same-profile transition family.
 - **Branch along a duct — 90° tee**: pick inside a straight duct, away from either end. (Native pipe mains also accept a 45° wye/lateral; ducts do not.) The anchor is projected onto the true centreline. The first segment must be perpendicular to the main. The split and tee happen only on Create.
-- Source duct type, HVAC system type, reference level and diameter or width/height are inherited; rectangular width-axis orientation is transported through bends and checked against fitting ports. Source duct rotation is never used to make a fitting fit.
+- Source duct type, HVAC system type, reference level and initial diameter or width/height are inherited; rectangular width-axis orientation is transported through bends and checked against fitting ports. Source duct rotation is never used to make a fitting fit.
 - Tab changes principal planes; Tab then Space selects diagonal planes. Hold Space for native navigation. Create/Enter commits only clicked points, without review. Cancel/preview/point undo do not change the source.
 - Source connections, any split, route segments and fittings share one transaction. Validation/fitting failures roll everything back. One Revit Undo removes a successful route and restores the original source.
 
@@ -16,7 +16,7 @@ For the newer **finish-on-existing** workflow and real duct takeoffs without res
 
 Configure same-size union, 45°/90° elbow and tee families/routing rules for the source duct type and dimensions. Unsupported families, fitting take-off lengths and rectangular branch orientations can still cause Revit to reject a route; the conservative endpoint exclusion of max(100 mm, twice the largest cross-section dimension, short-curve tolerance) is not a fitting-clearance guarantee. Start with long segments.
 
-Existing sources must be editable, unpinned, ungrouped native straight two-end ducts, without intermediate taps. No existing oval/flex/fabrication/linked duct, fitting-body branch, reducer, transition, wye, cross, occupied fitting replacement or automatic proximity-based far-end connection is included. Standalone oval ducts remain available where the project's content supports them.
+Existing sources must be editable, unpinned, ungrouped native straight two-end ducts, without intermediate taps. No existing oval/flex/fabrication/linked duct, fitting-body branch, reducing tee, profile-changing transition, wye, cross, occupied fitting replacement or automatic proximity-based far-end connection is included. Standalone oval ducts remain available where the project's content supports them.
 
 The wireframe is a **nominal circular guide**, using the largest rectangular dimension; it is not the actual rectangular envelope, fitting preview or clash/clearance check.
 
@@ -24,7 +24,7 @@ The wireframe is a **nominal circular guide**, using the largest rectangular dim
 
 The source-first 600 × 500 mm duct workflow was reported rolling back in `DuctConnection.CheckProfile` after Revit returned a fitting. The old check compared a fitting's local W/H labels directly with the source duct and required fitting X to align with duct X. This can reject a physically equivalent custom elbow port reporting 500 × 600 mm with its local X/Y axes exchanged. The screenshot alone does not establish that this is the actual family's convention.
 
-This branch now compares each connected fitting port with the actual duct port in world coordinates. It accepts either matching W/H and corresponding parallel axes, or exchanged W/H and exchanged parallel axes (axis signs may reverse). It does **not** accept exchanged dimensions alone, an opening in another plane, a 45° twist, a reducer or a changed native duct size/roll. Native duct type/system/level, canonical W/H and transported width-axis guards remain strict. Source joins, later route fittings and finish joins/takeoffs use the physical-opening comparison. Round-duct comparisons and pipe/conduit workflows remain size based.
+This branch now compares each connected fitting port with the actual duct port in world coordinates. It accepts either matching W/H and corresponding parallel axes, or exchanged W/H and exchanged parallel axes (axis signs may reverse). It does **not** accept exchanged dimensions alone, an opening in another plane, a 45° twist, an unintended reducer or a changed native duct size/roll. Native duct type/system/level, canonical W/H and transported width-axis guards remain strict. Source joins, later route fittings and finish joins/takeoffs use the physical-opening comparison. Round-duct comparisons and pipe/conduit workflows remain size based.
 
 On a mismatch, the full report now includes expected native dimensions and/or both actual ports' owner IDs/names, shapes, domains, W/H in mm and world X/Y axes instead of only a generic profile error. Use those values to distinguish a label/frame convention from a genuine custom-family size/connector problem. This does not modify the custom family or its routing preferences and does not guarantee arbitrary custom content works.
 

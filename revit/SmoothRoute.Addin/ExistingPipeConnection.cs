@@ -17,7 +17,13 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     public double WidthMm => 400;
     public double HeightMm => 200;
     public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment) { }
-    public void VerifySegment(MEPCurve segment) { }
+    public OpenEndSizing Sizing { get; } = new(RouteSizeSpec.Round(DiameterMm));
+    public void VerifySegment(MEPCurve segment)
+    {
+        if (!Sizing.RequiresTransition) return;
+        if (segment is not Pipe pipe) throw new InvalidOperationException("A pipe route segment was lost.");
+        VerifyPipeSize(pipe, Sizing.Route.DiameterMm);
+    }
     public XYZ? DraftOutward => OutwardDirection;
     public XYZ? PerpendicularAxis => null;
     public bool Allows45Branch => false;
@@ -28,7 +34,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     // the user knows before drawing instead of losing the transaction to "failed to insert union".
     public string ContentHint => FinishContentAdvisor.DescribePipeSource(Elbows);
     public void Validate(Document document) => ResolveFreeEnd(document);
-    public void ValidateDirection(XYZ nextPoint) => FittingFor(nextPoint);
+    public void ValidateDirection(XYZ nextPoint) => Sizing.ValidateDirection(FittingFor(nextPoint));
     public static ExistingPipeConnection Pick(UIDocument uiDocument, Reference? picked = null)
     {
         if (uiDocument.ActiveView is View3D { IsPerspective: true })
@@ -165,10 +171,9 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
     {
-        // Only a turn reaches this method (a straight first segment lengthens the pipe instead of
-        // adding a fitting), so only the elbow group can be missing. Name it before Revit is asked.
         var kind = FittingFor(nextPoint);
-        if (FinishContentAdvisor.MissingSourceFitting(kind, "pipe", Unions, Elbows) is { } missing)
+        Sizing.ValidateDirection(kind);
+        if (!Sizing.RequiresTransition && FinishContentAdvisor.MissingSourceFitting(kind, "pipe", Unions, Elbows) is { } missing)
             throw new InvalidOperationException(missing);
         try
         {
@@ -179,9 +184,11 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
                 ?? throw new InvalidOperationException("The new route has no free start connector.");
             if (target.Origin.DistanceTo(Origin) > 1e-6)
                 throw new InvalidOperationException("The new route no longer starts at the selected connector.");
-            var fitting = FittingFor(nextPoint) == StartFittingKind.Union
-                ? document.Create.NewUnionFitting(source, target)
-                : document.Create.NewElbowFitting(source, target);
+            var fitting = Sizing.RequiresTransition
+                ? document.Create.NewTransitionFitting(source, target)
+                : kind == StartFittingKind.Union
+                    ? document.Create.NewUnionFitting(source, target)
+                    : document.Create.NewElbowFitting(source, target);
             document.Regenerate();
             if (fitting is null)
                 throw new InvalidOperationException("Revit did not return a connection fitting.");
@@ -190,6 +197,8 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
         }
         catch (Exception ex)
         {
+            if (Sizing.RequiresTransition)
+                throw new InvalidOperationException("Could not connect the pipe reducer. Check the transition family, sizes and straight clearance. " + ex.Message, ex);
             // The rule group is present (the pre-flight above would have stopped otherwise), so
             // name what else is left: size coverage, alignment or room. Revit only says
             // "failed to insert union", which sent everyone to the same dead end.
@@ -218,9 +227,33 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
             throw new InvalidOperationException("The source pipe's opposite end moved or its existing connections changed. All changes will be rolled back.");
         var sourceEnds = sourcePipe.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End).ToList();
         var routeEnds = firstSegment.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End).ToList();
+        if (Sizing.RequiresTransition)
+        {
+            VerifyPipeSize(sourcePipe, DiameterMm);
+            VerifySegment(firstSegment);
+            var main = (Line)((LocationCurve)sourcePipe.Location).Curve;
+            var route = (Line)((LocationCurve)firstSegment.Location).Curve;
+            if (Math.Abs(main.Direction.DotProduct(OutwardDirection)) < 1 - 1e-8 ||
+                route.Direction.DotProduct(OutwardDirection) < 1 - 1e-8 ||
+                (route.GetEndPoint(0) - Origin).CrossProduct(OutwardDirection).GetLength() > 1e-6)
+                throw new InvalidOperationException("The reducer moved a pipe off the selected centreline.");
+            var pairs = (from port in fittingEnds from end in sourceEnds.Concat(routeEnds)
+                         where port.IsConnectedTo(end) select (Port: port, End: end)).ToList();
+            if (fittingEnds.Count != 2 || pairs.Count != 2 || pairs[0].Port.Id == pairs[1].Port.Id ||
+                pairs.Any(pair => !ConnectorProfiles.SameOpening(pair.Port, pair.End)))
+                throw new InvalidOperationException("The reducer must physically match both pipe openings.");
+        }
         if (!fittingEnds.Any(f => sourceEnds.Any(s => f.IsConnectedTo(s))) ||
             !fittingEnds.Any(f => routeEnds.Any(r => f.IsConnectedTo(r))))
             throw new InvalidOperationException("The fitting is not physically connected to both the source pipe and the new route. All changes will be rolled back.");
+    }
+
+    private void VerifyPipeSize(Pipe pipe, double expectedMm)
+    {
+        if (pipe.GetTypeId() != TypeId || pipe.ReferenceLevel?.Id != LevelId ||
+            pipe.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM)?.AsElementId() != SystemTypeId ||
+            Math.Abs(pipe.Diameter * 304.8 - expectedMm) > 0.001)
+            throw new InvalidOperationException("The reducer changed a pipe's type, system, level or diameter.");
     }
 
     private static IReadOnlyList<ElementId> PhysicalNeighbors(Connector connector) => connector.AllRefs.Cast<Connector>()

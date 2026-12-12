@@ -65,7 +65,9 @@ Use **Add-Ins → SmoothRoute → 3D Routing ▾ → New Route** from an **ortho
 
 **Hold Space** in the focused model input area, then pan/orbit/zoom with native Revit gestures. Release Space **and all mouse buttons** to resume route placement automatically with the updated camera. This removes the Lock mode / Free movement buttons. Points, plane, snap, Ortho and compass locks are preserved. If focus leaves Revit or another window/dialog becomes foreground, the gesture disarms and a small **Resume routing / Cancel draft** recovery palette is used instead of stealing focus.
 
-**Create real pipes / Enter commits the clicked route immediately**, without a review state, second confirmation or success popup in 3D Routing. Only accepted cyan points are included, not the gold cursor segment. The transaction still validates source/geometry, rolls back on failure and can be undone once on success. Original Create Route / Extend Pipe commands retain their confirmation/result dialogs.
+Use **Pipe size** or **Duct size** in the 3D panel to [change the whole draft’s dimensions](../docs/revit-viewport.md#change-size-while-routing) without restarting. **Apply size** or **Enter in a field** updates the preview, not the model. A different size at an open end needs a straight start and a compatible transition fitting.
+
+**Create / Enter in the model area commits the clicked route immediately**, without a review state, second confirmation or success popup in 3D Routing. Only accepted cyan points are included, not the gold cursor segment. The transaction still validates source/geometry, rolls back on failure and can be undone once on success. Original Create Route / Extend Pipe commands retain their confirmation/result dialogs.
 
 Rendering uses DirectContext3D temporary wireframes and a nearly transparent modeless WPF input/HUD overlay. No model element or SketchPlane is created for preview. Mouse/key callbacks only enqueue data; ExternalEvent handles Revit API access. Hold-Space navigation uses physical input polling and a short-lived **current-UI-thread-only Space keyboard filter** to suppress native Space autorepeat while the overlay is hidden; it is not a global/mouse hook or synthetic input. See [the full viewport guide](../docs/revit-viewport.md) for input scope, cleanup, limitations and required Windows/Revit tests.
 
@@ -169,7 +171,7 @@ A source with no valid piping system type/reference level is rejected. Exact rev
 
 **An unclassified equipment port accepts the run you draw to it.** Family connectors are usually left at `UndefinedSystemType` and adopt the classification of the run connected to them, so SmoothRoute no longer refuses that case; only a concretely different classification (a Supply port asked to take a Return run) is refused, and the result is re-checked after the connection.
 
-**A straight first segment lengthens the run itself — pipe, duct or conduit.** When a route starts at a picked open end and its first segment continues along the run's axis, SmoothRoute does not create a segment plus a union/coupling: it moves that element's open end to the route's first point (same element, same type/system/size/elevation/slope, endpoint order preserved so flow direction cannot flip) and continues the route from there with ordinary elbows. Nothing is fitted at the source at all. Only a first segment that turns creates an elbow, which is why a pipe type with no union content still works. Rectangular ducts additionally verify that their width axis did not roll.
+**A same-size straight first segment lengthens the run itself — pipe, duct or conduit.** When a route starts at a picked open end and its first segment continues at the same size along the run's axis, SmoothRoute does not create a segment plus a union/coupling: it moves that element's open end to the route's first point (same element, same type/system/size/elevation/slope, endpoint order preserved so flow direction cannot flip) and continues the route from there with ordinary elbows. Nothing is fitted at the source at all. Only a first segment that turns creates an elbow, which is why a pipe type with no union content still works. Rectangular ducts additionally verify that their width axis did not roll.
 
 After the extension it verifies the element's type/system/diameter, the untouched far end, that end's physical neighbours (set-compared with the pick-time snapshot), the axis, the requested length, and that the new end stayed free; any mismatch rolls the whole route back, and one Undo restores both the length and the route.
 
@@ -177,7 +179,7 @@ After the extension it verifies the element's type/system/diameter, the untouche
 
 **Branch pre-flight:** the branch HUD reports whether the main pipe type probably has 45° wye/lateral content (junction family names plus what a Create in the session already proved) before the main is split. See [testing](../docs/testing.md) for what runs headlessly in CI and what still needs Revit.
 
-**Not implemented:** reducing or cross branches (a same-size 45° pipe wye is supported on the branch start), replacing an occupied end's fitting, existing oval/flex/fabrication/linked duct connections, reducers or clash avoidance. Merely ending the route near another existing element does not connect it.
+**Not implemented:** reducing or cross branches (a same-size 45° pipe wye is supported on the branch start), replacing an occupied end's fitting, existing oval/flex/fabrication/linked duct connections, combined turn-and-reducer joints or clash avoidance. Merely ending the route near another existing element does not connect it.
 
 ## Transaction and failure behavior
 

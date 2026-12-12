@@ -44,7 +44,8 @@ public sealed record RouteFeasibilityContext(
     bool EndHasUnionRule = true,
     bool EndHasJunctionRule = true,
     DuctTerminalFrame? EndDuctFrame = null,
-    string? EndSizeTransitionMessage = null);
+    string? EndSizeTransitionMessage = null,
+    bool StartNeedsTransition = false);
 
 public readonly record struct RouteFeasibilityResult(
     RoutePreviewSeverity Severity,
@@ -117,9 +118,11 @@ public static class RouteFeasibility
             var sOut = ViewportGeometry.Unit(sOutRaw);
             startBendDeg = AngleDegrees(sOut, dirs[0]);
             startStraight = startBendDeg <= StraightAngleDegrees;
-            extendSource = startStraight && (ctx.EndKind == RouteEndKind.None || segCount >= 2);
+            if (ctx.StartNeedsTransition && ViewportGeometry.Dot(sOut, dirs[0]) <= 1 - 1e-8)
+                return new RouteFeasibilityResult(RoutePreviewSeverity.HardBlock, OpenEndSizing.StraightOnly, ExpandSpan(spans[0]));
+            extendSource = startStraight && !ctx.StartNeedsTransition && (ctx.EndKind == RouteEndKind.None || segCount >= 2);
 
-            if (startStraight && !extendSource && !ctx.HasUnionRule)
+            if (startStraight && !extendSource && !ctx.StartNeedsTransition && !ctx.HasUnionRule)
             {
                 var msg = ctx.IsConduit
                     ? "This conduit type has no Union/Coupling — Revit cannot join two collinear conduit ends straight-on."
@@ -339,6 +342,12 @@ public static class RouteFeasibility
         {
             foreach (var raw in ExpandSpan(spans[segCount - 1])) warningSegments.Add(raw);
             primaryWarning ??= $"Non-standard {endBendDeg:0.#}° turn at destination — lookup-table elbows usually require 45° or 90° unless your fitting family is parametric.";
+        }
+
+        if (ctx.StartNeedsTransition && startStraight)
+        {
+            foreach (var raw in ExpandSpan(spans[0])) warningSegments.Add(raw);
+            primaryWarning ??= ctx.IsPipe ? "A pipe reducer is required at the start." : "A duct transition is required at the start.";
         }
 
         if (ctx.EndSizeTransitionMessage is { Length: > 0 } tMsg && ctx.EndKind == RouteEndKind.OpenEnd && endStraight)

@@ -45,7 +45,10 @@ internal sealed class RouteDestination
     public bool HasJunctionRule { get; }
     public DuctTerminalFrame? TerminalFrame => _shape == ConnectorProfileType.Rectangular
         ? new DuctTerminalFrame(true, Kind is not (DestinationKind.OpenEnd or DestinationKind.FamilyConnector),
-            _width * 304.8, _height * 304.8,
+            // Frame checks compare the route-facing openings. The original
+            // target dimensions are still verified on the far side of a transition.
+            _sizeTransition.Required ? _sizeTransition.RouteSize.WidthMm : _width * 304.8,
+            _sizeTransition.Required ? _sizeTransition.RouteSize.HeightMm : _height * 304.8,
             new RoutePoint(_outward.X, _outward.Y, _outward.Z),
             new RoutePoint(_widthAxis.X, _widthAxis.Y, _widthAxis.Z))
         : null;
@@ -233,16 +236,16 @@ internal sealed class RouteDestination
             throw new ArgumentException("Destination connections require a round or rectangular duct route.");
         if (Kind == DestinationKind.DuctTakeoff) return;
 
-        var routeSize = _pipe ? RouteSizeSpec.Round(options.DiameterMm)
-            : _shape == ConnectorProfileType.Round ? RouteSizeSpec.Round(options.DiameterMm)
-            : RouteSizeSpec.Rectangular(options.WidthMm, options.HeightMm);
+        // Never compare an inactive size field (e.g. a rectangular duct's
+        // placeholder diameter) to a destination with a different profile.
+        if (!_pipe && ((DuctType)type!).Shape != _shape)
+            throw new ArgumentException("Duct end/tee connections require matching duct profiles (round-to-round or rectangular-to-rectangular). Use a takeoff or a profile-changing transition as a separate design step.");
+        var routeSize = options.SizeFor(_shape == ConnectorProfileType.Round);
         var targetSize = RouteSize();
         _sizeTransition = SizeTransition.Plan(_pipe, false, routeSize, targetSize);
         if (!_sizeTransition.Required) return;
         if (!_sizeTransition.Supported)
             throw new ArgumentException(_sizeTransition.Message);
-        if (!_pipe && ((DuctType)type!).Shape != _shape)
-            throw new ArgumentException("Duct end/tee size transitions require matching duct profiles (round-to-round or rectangular-to-rectangular). Use a takeoff or a profile-changing transition as a separate design step.");
         if (Kind == DestinationKind.Tee)
             throw new ArgumentException("A reducing tee is not supported by this automatic finish. Use a same-size tee, or use a pipe tap / duct takeoff / straight open-end reducer where applicable.");
     }

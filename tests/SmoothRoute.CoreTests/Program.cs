@@ -2321,6 +2321,91 @@ Check("BuildPreview and RouteCommitFeedback highlight soft-warned legs and rolle
     Assert(feedback.FailedPointMm is null);
 });
 
+Check("3D size fields use invariant millimetres for pipes, round ducts and W/H ducts", () =>
+{
+    var previous = CultureInfo.CurrentCulture;
+    try
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+        var round = RouteSizeSpec.Round(100);
+        Assert(RouteSizeInput.From(round) == new RouteSizeInput("100"));
+        var changed = new RouteSizeInput(" 125.5 ").Read(round);
+        Assert(changed == RouteSizeSpec.Round(125.5) && RouteSizeInput.From(changed).Display == "Ø125.5");
+        Assert(changed.GuideDiameterMm == 125.5 && changed.AnnotationRadiusMm == 62.75);
+        var duct = RouteSizeSpec.Rectangular(400.25, 200.123456789);
+        var fields = RouteSizeInput.From(duct);
+        Assert(fields.Display == "400.25 × 200.123457");
+        Assert((fields with { First = "600" }).Read(duct) == RouteSizeSpec.Rectangular(600, duct.HeightMm));
+        Assert(new RouteSizeInput("1", "10000").Read(duct) == RouteSizeSpec.Rectangular(1, 10000));
+    }
+    finally { CultureInfo.CurrentCulture = previous; }
+});
+Check("3D size edits reject invalid, incomplete and wrong-profile inputs atomically", () =>
+{
+    var round = RouteSizeSpec.Round(80);
+    var duct = RouteSizeSpec.Rectangular(400, 200);
+    foreach (var text in new[] { "", "  ", "0", "-50", "0.99", "10000.01", "NaN", "Infinity", "1e999", "1,5", "80 mm" })
+    {
+        Reject(() => new RouteSizeInput(text).Read(round));
+        Reject(() => new RouteSizeInput(text, "500").Read(duct));
+        Reject(() => new RouteSizeInput("600", text).Read(duct));
+    }
+    Reject(() => new RouteSizeInput("300").Read(duct));
+    Reject(() => new RouteSizeInput("300", "100").Read(round));
+});
+Check("3D duct size changes scale the draft, cursor guide and label offset without changing the path", () =>
+{
+    var draft = new ViewportRouteDraft(new(0, 0, 0), null, 3);
+    draft.Accept(new(1000, 0, 0)); draft.SelectPlane(ViewportPlane.XZ); draft.SetSnap(100);
+    var before = draft.Points.ToArray();
+    var size = new RouteSizeInput("300", "400").Read(RouteSizeSpec.Rectangular(200, 100));
+    Assert(size.GuideDiameterMm == 400 && size.AnnotationRadiusMm == 250);
+    var lines = ViewportGeometry.BuildPreview(draft.Points, new(2000, 0, 0), true, draft.Plane, size.GuideDiameterMm, 500);
+    foreach (var ink in new[] { PreviewInk.Route, PreviewInk.Candidate })
+        Assert(lines.Where(l => l.Ink == ink).Max(l => Math.Abs(l.A.Y)) == 200);
+    Assert(draft.Points.SequenceEqual(before) && draft.Plane == ViewportPlane.XZ && draft.SnapMm == 100);
+});
+Check("resizing a draft from an open end needs a straight start and never changes the picked size", () =>
+{
+    foreach (var (original, requested) in new[]
+    {
+        (RouteSizeSpec.Round(100), RouteSizeSpec.Round(65)),
+        (RouteSizeSpec.Round(200), RouteSizeSpec.Round(250)),
+        (RouteSizeSpec.Rectangular(600, 300), RouteSizeSpec.Rectangular(400, 250))
+    })
+    {
+        var start = new OpenEndSizing(original);
+        Reject(() => start.SetRouteSize(requested, startsStraight: false));
+        Assert(!start.RequiresTransition && start.Route == original);
+        start.SetRouteSize(requested, startsStraight: true);
+        Assert(start.RequiresTransition && start.Route == requested && start.Original == original);
+        start.ValidateDirection(StartFittingKind.Union);
+        Reject(() => start.ValidateDirection(StartFittingKind.Elbow));
+        Reject(() => start.SetRouteSize(RouteSizeSpec.Round(double.NaN), startsStraight: true));
+        Reject(() => start.SetRouteSize(original.IsRound ? RouteSizeSpec.Rectangular(200, 100) : RouteSizeSpec.Round(200), true));
+        Assert(start.Route == requested && start.Original == original);
+        start.SetRouteSize(original, startsStraight: true);
+        Assert(!start.RequiresTransition && start.Route == original);
+        start.ValidateDirection(StartFittingKind.Elbow);
+    }
+});
+Check("3D preview flags a straight source transition, not a union, and blocks a turn plus size change", () =>
+{
+    var ctx = new RouteFeasibilityContext("pipe", true, false, false, 65, 0, 0, 3,
+        HasUnionRule: false, StartKind: RouteStartKind.ExtendableOpenEnd, StartOutward: new RoutePoint(1, 0, 0),
+        EndKind: RouteEndKind.OpenEnd, EndOutward: new RoutePoint(-1, 0, 0), StartNeedsTransition: true);
+    var points = new RoutePoint[] { new(0, 0, 0), new(2000, 0, 0) };
+    var report = RouteFeasibility.Evaluate(points, ctx);
+    Assert(report.Severity == RoutePreviewSeverity.SoftWarning && report.Message.Contains("reducer"));
+    Assert(report.FlaggedSegments.SequenceEqual(new[] { 0 }));
+    Assert(RouteFeasibility.Evaluate(points, ctx with { StartNeedsTransition = false }).Severity == RoutePreviewSeverity.HardBlock);
+    var duct = ctx with { CategoryName = "duct", IsPipe = false, EndKind = RouteEndKind.None, EndOutward = null };
+    Assert(RouteFeasibility.Evaluate(points, duct).Message.Contains("duct transition"));
+    Assert(RouteFeasibility.Evaluate(points, duct with { StartNeedsTransition = false }).Severity == RoutePreviewSeverity.Ok);
+    var turn = RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(0, 2000, 0) }, duct);
+    Assert(turn.Severity == RoutePreviewSeverity.HardBlock && turn.Message.Contains("straight first segment"));
+});
+
 Check("SizeTransition plans pipe reducers for diameter changes (CHWP/piping)", () =>
 {
     var route = RouteSizeSpec.Round(200);

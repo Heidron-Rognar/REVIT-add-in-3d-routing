@@ -32,7 +32,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private readonly RouteCommitFeedback _commitFeedback = new();
     private RerouteRun? _reroute;
     private bool _liveDimensions = true, _keepDimensions;
-    private double _annotationRadiusMm;
+    private RouteSizeSpec CurrentSize => _options.SizeFor(!_usesWidthAndHeight);
+    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
@@ -75,7 +76,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RoutePoint? _lastCandidate;
     private bool _lastCandidateValid;
     private RoutePreviewSeverity _lastCandidateSeverity;
-    private bool _isRectangularDuct;
+    private bool _usesWidthAndHeight;
     private bool _typeHasElbow = true;
     private bool _typeHasUnion = true;
     private bool _typeHasJunction = true;
@@ -116,13 +117,6 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             ? ""
             : SuggestionContent.Describe(_document, options.TypeId, options.CategoryName, _suggestionBends);
         _options = options;
-        var shape = !options.IsPipe && !options.IsConduit && _document.GetElement(options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
-            ? ductType.Shape : ConnectorProfileType.Round;
-        if (!options.IsPipe && !options.IsConduit && source is not null && _document.GetElement(source.SourceId) is MEPCurve sourceCurve)
-            shape = sourceCurve.ConnectorManager.Connectors.Cast<Connector>().First(c => c.ConnectorType == ConnectorType.End).Shape;
-        var round = shape == ConnectorProfileType.Round;
-        _isRectangularDuct = !round && !options.IsPipe && !options.IsConduit;
-        _annotationRadiusMm = round ? options.DiameterMm / 2 : Math.Sqrt(options.WidthMm * options.WidthMm + options.HeightMm * options.HeightMm) / 2;
         var minimum = Math.Max(3, application.Application.ShortCurveTolerance * 304.8 * 1.01);
         _draftMinimumMm = minimum;
         RefreshTypeFeasibility();
@@ -476,9 +470,6 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             _source = source!;
             _options = new RouteOptions(source.IsPipe, source.TypeId, source.SystemTypeId, source.LevelId, source.ElevationMm,
                 source.DiameterMm, source.WidthMm, source.HeightMm, null, IsConduit: source.IsConduit);
-            _annotationRadiusMm = source.IsPipe || source.IsConduit
-                ? source.DiameterMm / 2
-                : Math.Sqrt(source.WidthMm * source.WidthMm + source.HeightMm * source.HeightMm) / 2;
             ResetDraft();
             _destination = null;
             _lastCandidate = null; _lastCandidateValid = false; _lastCandidateSeverity = RoutePreviewSeverity.Ok;
@@ -503,6 +494,53 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             source.DraftOutward is { } outward ? Direction(outward) : null, _draftMinimumMm,
             awaitingAnchor: false, branchAxis: source.PerpendicularAxis is { } axis ? Direction(axis) : null,
             allow45Branch: source.Allows45Branch);
+    }
+
+    // Keep inherited snapshots and precomputed proposals intact. A locked finish
+    // can be removed with Backspace without discarding the rest of the draft.
+    private string? SizeLockReason => _options.IsConduit ? "Conduit sizing is not editable here."
+        : _reroute is not null ? "Reroute keeps the original run size."
+        : _suggestionTargetId is not null ? "Suggestions use the source size for fitting and clearance checks."
+        : _source is FamilyConnectorSource ? "Size fixed by the family connector."
+        : _source is not (null or PipeTapConnection) && StartSizing is null ? "This branch must match the main size."
+        : _destination is not null ? "Finish locked. Undo the finish (Backspace) to edit size."
+        : null;
+
+    private void ShowSize(bool applied = false)
+    {
+        if (_options.IsConduit) return;
+        var hint = _source is PipeTapConnection tap
+            ? FormattableString.Invariant($"Whole branch · maximum Ø{tap.MainDiameterMm:0.###} mm (main).")
+            : StartSizing is { } start
+                ? $"Whole draft · source {RouteSizeInput.From(start.Original).Display} mm. " +
+                    (start.RequiresTransition ? "Start straight for the reducer/transition." : "Changing size requires a straight start.")
+                : "Applies to the whole draft, including points already placed.";
+        _overlay.ShowSize(CurrentSize, SizeLockReason, hint, applied);
+    }
+
+    private void ApplySize(RouteSizeInput input)
+    {
+        if (SizeLockReason is { } reason) throw new ArgumentException(reason);
+        var size = input.Read(CurrentSize);
+        if (!SizeTransition.Same(CurrentSize, size))
+        {
+            if (_source is IExtendableRun { Sizing: { } sizing } end)
+            {
+                sizing.SetRouteSize(size, !_draft.CanCommit || end.ContinuesStraight(Feet(_draft.Points[1])));
+                size = sizing.Route;
+            }
+            else if (_source is PipeTapConnection tap)
+            {
+                // The picked main has already passed Validate. Capture the proposed
+                // branch size too, so its physical post-conditions use the new value.
+                _source = PipeTapConnection.Capture(_document, tap.SourceId, tap.Origin, size.DiameterMm);
+            }
+            _options = _options.WithSize(size);
+            ClearNearby(); // Guides and captured finish plans depend on the route size.
+            _commitFeedback.Clear();
+            _message = $"Draft size set to {RouteSizeInput.From(size).Display} mm. No model changes until Create.";
+        }
+        ShowSize(applied: true);
     }
 
     private void PointerChanged(ScreenPosition? pointer) { _pointer = pointer; _dirty = true; }
@@ -647,6 +685,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                         if (_draft.Diagonal45) _draft.Toggle45();
                         _draft.Ortho = !_draft.Ortho; redraw = true; break;
                     case ViewportOperation.Snap: _draft.SetSnap(request.Value); redraw = true; break;
+                    case ViewportOperation.SetSize when request.Size is { } size && _overlay.IsCurrentSizeEdit(size):
+                        try { ApplySize(size); }
+                        catch (Exception ex) { _overlay.RejectSize(ex.Message); }
+                        redraw = true; break;
                     case ViewportOperation.SetSlope:
                         try { _slopePercent = SlopeGeometry.NormalizePercent(request.Value); _message = $"Slope set to {SlopeGeometry.Describe(_slopePercent)}."; }
                         catch (Exception ex) { _message = ex.Message; }
@@ -824,11 +866,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 ? "WARNING · " + draftReport.Message
                 : _message;
             var direction = _draft.Compass.Direction is { } locked ? CompassRouting.Label(locked) : _draft.Diagonal45 ? "45° IN-PLANE LOCK · Tab + Q" : $"Free · Ortho {(_draft.Ortho ? "on" : "off")}";
+            ShowSize();
             _overlay.UpdateHud(_draft.AwaitingAnchor ? $"PLACE START POINT · {ViewportPlanes.ShortName(_draft.Plane)} plane" : $"{ViewportPlanes.Label(_draft.Plane)} · {direction}",
                 _commitFeedback.Status(statusMessage, cursorMessage),
                 (_source is not null ? _source.Label : "Standalone route · no existing connection") +
                 (_destination is not null ? "\n" + _destination.Label : "") +
-                (_options.IsConduit ? FormattableString.Invariant($" · Conduit Ø{_options.DiameterMm:0.##} mm") : _options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : " · Duct (nominal round guide)") +
+                (_options.IsConduit ? FormattableString.Invariant($" · Conduit Ø{_options.DiameterMm:0.##} mm") : _options.IsPipe ? FormattableString.Invariant($" · DN{_options.DiameterMm:0.##}") : $" · Duct {SizeTransition.Describe(CurrentSize)} mm (round guide)") +
                 FormattableString.Invariant($"\n{_draft.ClickedCount} accepted points · Snap {_draft.SnapMm:0} mm\n{(_draft.AwaitingAnchor ? "Start plane" : "Last")} XYZ {_draft.Anchor.X:0.##}, {_draft.Anchor.Y:0.##}, {_draft.Anchor.Z:0.##} mm") +
                 (cursor is { } p ? FormattableString.Invariant($"\nCursor {p.X:0.##}, {p.Y:0.##}, {p.Z:0.##} mm") : ""), _draft.Plane, _draft.ClickedCount, _destination is not null,
                 _commitFeedback.Error ?? (_suggestionNotice.Length > 0 ? _suggestionNotice : null), hudSeverity);
@@ -852,12 +895,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     {
         var context = "SmoothRoute 3D Routing — rejected Create\n" +
             (_source?.Label ?? "Standalone route") + "\n" + (_destination?.Label ?? "No destination snap") +
-            FormattableString.Invariant($"\nCategory: {_options.CategoryName}; type: {_options.TypeId}; level: {_options.LevelId}; system: {_options.SystemTypeId}\nDiameter: {_options.DiameterMm:0.###} mm; ") +
-            // Pipes and conduits carry placeholder width/height; printing "W/H: 400/200" on a
-            // Ø80 pipe reads like a bug in the diagnostic instead of a placeholder.
-            (!_options.IsPipe && !_options.IsConduit
+            FormattableString.Invariant($"\nCategory: {_options.CategoryName}; type: {_options.TypeId}; level: {_options.LevelId}; system: {_options.SystemTypeId}\n") +
+            (_usesWidthAndHeight
                 ? FormattableString.Invariant($"W/H: {_options.WidthMm:0.###}/{_options.HeightMm:0.###} mm; ")
-                : string.Empty) +
+                : FormattableString.Invariant($"Diameter: {_options.DiameterMm:0.###} mm; ")) +
             FormattableString.Invariant($"keep labels: {_keepDimensions}\nAccepted points: {_draft.ClickedCount}") +
             "\n" + string.Join("\n", _draft.Points.Select((p, i) => FormattableString.Invariant($"{i}: {p.X:0.###}, {p.Y:0.###}, {p.Z:0.###} mm")));
         _commitFeedback.Reject(exception, context);
@@ -904,6 +945,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
 
     private void RefreshTypeFeasibility()
     {
+        // The native profile decides which dimensions matter. New Route supplies
+        // defaults for all three fields, even ones this profile doesn't use.
+        var shape = !_options.IsPipe && !_options.IsConduit && _document.GetElement(_options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType
+            ? ductType.Shape : ConnectorProfileType.Round;
+        if (!_options.IsPipe && !_options.IsConduit && _source is not null && _document.GetElement(_source.SourceId) is MEPCurve curve)
+            shape = curve.ConnectorManager.Connectors.Cast<Connector>().First(c => c.ConnectorType == ConnectorType.End).Shape;
+        _usesWidthAndHeight = shape is ConnectorProfileType.Rectangular or ConnectorProfileType.Oval;
         try
         {
             if (_options.IsConduit)
@@ -914,15 +962,6 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 _typeHasJunction = cap?.HasTee ?? true;
                 return;
             }
-            if (!_options.IsPipe && _document.GetElement(_options.TypeId) is Autodesk.Revit.DB.Mechanical.DuctType ductType)
-            {
-                var shape = ductType.Shape;
-                if (_source is not null && _document.GetElement(_source.SourceId) is MEPCurve curve)
-                    shape = curve.ConnectorManager.Connectors.Cast<Connector>().First(c => c.ConnectorType == ConnectorType.End).Shape;
-                _isRectangularDuct = shape != ConnectorProfileType.Round;
-            }
-            else _isRectangularDuct = false;
-
             var elbows = FittingContentReader.Read(_document, _options.TypeId, RoutingPreferenceRuleGroupType.Elbows);
             var unions = FittingContentReader.Read(_document, _options.TypeId, RoutingPreferenceRuleGroupType.Unions);
             var junctions = FittingContentReader.Read(_document, _options.TypeId, RoutingPreferenceRuleGroupType.Junctions);
@@ -966,7 +1005,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             CategoryName: _options.CategoryName,
             IsPipe: _options.IsPipe,
             IsConduit: _options.IsConduit,
-            IsRectangularDuct: _isRectangularDuct,
+            IsRectangularDuct: _usesWidthAndHeight,
             DiameterMm: _options.DiameterMm,
             WidthMm: _options.WidthMm,
             HeightMm: _options.HeightMm,
@@ -983,7 +1022,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             EndHasUnionRule: destination?.HasUnionRule ?? true,
             EndHasJunctionRule: destination?.HasJunctionRule ?? true,
             EndDuctFrame: destination?.TerminalFrame,
-            EndSizeTransitionMessage: destination?.SizeTransitionMessage);
+            EndSizeTransitionMessage: destination?.SizeTransitionMessage,
+            StartNeedsTransition: StartSizing?.RequiresTransition == true);
     }
 
     private RouteFeasibilityResult ValidateCandidate(RoutePoint candidate, RouteDestination? destination = null)
@@ -1002,11 +1042,12 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     {
         if (!RouteAnnotationDisplay.Visible || !_liveDimensions || _draft.AwaitingAnchor) return Array.Empty<AnnotationMeasure>();
         var result = new List<AnnotationMeasure>();
+        var radius = CurrentSize.AnnotationRadiusMm;
         // Cursor first so the unaccepted leg remains visible within the label budget.
         if (_destination is null && Highlighted is null && valid && cursor is { } p && RouteGeometry.Distance(_draft.Anchor, p) > 0.1)
-            result.Add(new(_draft.Anchor, p, _annotationRadiusMm, true));
+            result.Add(new(_draft.Anchor, p, radius, true));
         for (var i = 1; i < _draft.Points.Count; i++)
-            result.Add(new(_draft.Points[i - 1], _draft.Points[i], _annotationRadiusMm));
+            result.Add(new(_draft.Points[i - 1], _draft.Points[i], radius));
         return result;
     }
 
@@ -1046,13 +1087,14 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     (invalidSegs ??= new HashSet<int>()).Add(seg);
             }
 
+            var diameter = CurrentSize.GuideDiameterMm;
             var lines = ViewportGeometry.BuildPreview(_draft.Points, Highlighted is null ? cursor : null, valid,
-                _draft.Plane, _options.DiameterMm, step, candidateInk, warningSegs, invalidSegs,
+                _draft.Plane, diameter, step, candidateInk, warningSegs, invalidSegs,
                 _commitFeedback.FailedPointMm).ToList();
             if (_destination is { } target)
             {
                 lines.Add(new PreviewLine(Mm(target.MainStart), Mm(target.MainEnd), PreviewInk.Candidate));
-                var p = Mm(target.Point); var radius = Math.Max(100, _options.DiameterMm / 2);
+                var p = Mm(target.Point); var radius = Math.Max(100, diameter / 2);
                 foreach (var axis in new[] { new RoutePoint(radius, 0, 0), new RoutePoint(0, radius, 0), new RoutePoint(0, 0, radius) })
                     lines.Add(new PreviewLine(ViewportGeometry.Subtract(p, axis), ViewportGeometry.Add(p, axis), PreviewInk.Candidate));
             }
@@ -1068,7 +1110,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                     lines.Add(new(raw with { X = raw.X - r }, raw with { X = raw.X + r }, PreviewInk.Candidate));
                     lines.Add(new(raw with { Y = raw.Y - r }, raw with { Y = raw.Y + r }, PreviewInk.Candidate));
                 }
-                var p = Mm(near.Point); var radius = Math.Max(60, _options.DiameterMm / 2);
+                var p = Mm(near.Point); var radius = Math.Max(60, diameter / 2);
                 foreach (var axis in new[] { new RoutePoint(radius, 0, 0), new RoutePoint(0, radius, 0), new RoutePoint(0, 0, radius) })
                     lines.Add(new(ViewportGeometry.Subtract(p, axis), ViewportGeometry.Add(p, axis), ink));
             }

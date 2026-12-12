@@ -43,6 +43,16 @@ See [duct scope, setup and mandatory host tests](revit-duct-connections.md) for 
 6. Undo removes points; with only a standalone start left, Undo clears that start and returns to XY start placement at the same elevation. An existing extension's connector anchor remains protected.
 7. **Create real pipes / Create real ducts** commits the accepted route immediately in one transaction. Pipe diameter or duct type/profile dimensions are applied by the shared builder. Duct viewport guides remain circular and schematic. No actual pipe/duct/fitting is created until Create/Enter.
 
+## Change size while routing
+
+At the top of the **3D Routing** panel, **Pipe size** or **Duct size** shows the applied size. Edit **Diameter** for pipes and round ducts, or **Width** and **Height** for rectangular and oval ducts. Enter millimetres (1–10000, decimal point) and click **Apply size** or press **Enter in a size field**. For example, changing a rectangular duct from 400 × 200 to 600 × 250 updates both dimensions together.
+
+- This sets **one size for the entire uncommitted draft**, before or after placing points. It keeps the path, plane, snap, type, system, level and profile. It does not insert a change at an intermediate point or resize existing elements. The preview, fitting warnings, nearby guides and live label offsets use the applied size.
+- **Esc in the editor** discards unaccepted text. If an edit is pending or invalid, Create and finish snaps return you to the editor instead of using the previous size. **Enter in the model area** still commits; **Esc there** cancels the draft.
+- **Open pipe or duct end:** a different size requires a **straight first segment** and a compatible reducer or same-profile duct transition. Create makes a new segment and requests that fitting instead of lengthening the picked run. The fitting can trim the end but must preserve the original size and opposite connection. Return to the original size to start with an elbow or use normal straight extension.
+- **Pipe Tap:** the new branch may be no larger than the main. **Tee/wye, family connector, reroute and suggested routes** show their fixed size and the reason. Conduits are unchanged. If a manual finish is locked, use **Backspace** in the model area to remove just the finish, change size, then snap again.
+- No model change is made until **Create**. Actual sizes and fittings still depend on the project’s size table, routing preferences and available straight length. If Create fails, correct the size in the retained draft and retry.
+
 ## Orbit while holding Space
 
 With the model input area focused: **Space + middle-drag pans**, **Space + Shift + middle-drag orbits**, and **Space + wheel zooms** using native Revit navigation. Keep Space down, then add Shift for orbit. Shift is passed through unchanged; the add-in does not synthesize a Shift key, turn plain middle-drag into orbit, or intercept mouse messages. This applies to both new routes and extensions, before and after choosing a standalone start. Release Space and all mouse buttons to return to route input.
@@ -129,7 +139,7 @@ The old Free movement button is removed. The recovery palette is a safety mechan
 
 After choosing a standalone start and at least one following point (or one point beyond the existing source), choose **Create real pipes** or press **Enter in the model input surface**. That is the explicit commit action: it immediately runs validation and the shared transaction builder, without another preview/review/confirmation screen. There is no post-success dialog either. Duplicate queued Create requests are cleared before creation.
 
-Only accepted cyan points are normalized and committed. A gold cursor segment does not become a point merely because Create is clicked. Source type/system/diameter/level are inherited and the open connector is revalidated. Actual fitting creation still depends on routing preferences, loaded families, angles, sizes and sufficient adjacent lengths. No clash check or clearance solver is performed. The transaction can trim the source to accommodate the fitting.
+Only accepted cyan points are normalized and committed. A gold cursor segment does not become a point merely because Create is clicked. Source type/system/level are inherited, size defaults to the source, and the open connector is revalidated. Actual fitting creation still depends on routing preferences, loaded families, angles, sizes and sufficient adjacent lengths. No clash check or clearance solver is performed. The transaction can trim the source to accommodate the fitting.
 
 Failure rolls back all new route elements and source trimming; the draft stays available with the error in the HUD. Success removes temporary graphics/input windows. **Undo once** removes the committed route and restores the source changes. Original Create Route/Extend Pipe retain their previous confirmation and result dialogs via default builder options.
 
@@ -149,7 +159,7 @@ Cancel, switching view/document, closing the source document and shutdown end th
 
 ## Deliberate limits
 
-This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight pipe and round/rectangular duct **open-end extension** and explicit **same-size mid-run branching — 90° tee, or 45° wye/lateral on pipe mains when the pipe type has that junction content**. Reducing/cross branches, branches from fitting bodies and existing oval/flex/fabrication/linked duct connections are not implemented. Explicit end-of-route snaps now support an open-end join, split tee, or true duct takeoff; mere proximity still does not connect anything. Duct wireframes are nominal round guides based on the diameter input, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
+This is closer to Plant 3D routing, not full parity. Scope is standalone native pipe/duct routing, straight pipe and round/rectangular duct **open-end extension** and explicit **same-size mid-run branching — 90° tee, or 45° wye/lateral on pipe mains when the pipe type has that junction content**. Reducing/cross branches, branches from fitting bodies and existing oval/flex/fabrication/linked duct connections are not implemented. Explicit end-of-route snaps now support an open-end join, split tee, or true duct takeoff; mere proximity still does not connect anything. Duct wireframes are nominal round guides based on the diameter or larger of width and height, not true rectangular/oval profile or clearance envelopes; actual duct size/profile is set by the selected type and size fields on commit. Original commands remain available as fallbacks.
 
 Pipe-sized octagonal wireframes/centerlines are schematic, without actual elbow-family previews. No general hover/object snaps during ordinary route capture (use the explicit finish-snap action), obstacle avoidance, collision/slope/fitting-clearance validation, or fabrication logic. Maximum 200 accepted points, offsets within 100 m of the source, Revit short-curve and model-coordinate limits apply. Camera navigation temporarily suspends point placement; the two are not simultaneous input actions.
 
@@ -170,6 +180,13 @@ Perspective views, plans, sections and templates are not supported. Graphics fol
 11. Cancel/complete/restart sessions repeatedly, switch view/document, close source document, exit Revit, and change the source while navigation is released. Check cleanup of timer/events/windows/render server/native filter and no source work-plane change or saved draft. Confirm other DirectContext3D add-ins remain registered/visible.
 12. Repeat navigation, resize and alignment at 100/125/150% DPI and across mixed-DPI monitors. Do not commit if the overlay/projected cursor is misaligned with the native model area.
 13. Regression-test original Create Route pipe/duct and Extend Pipe pad/XYZ/horizontal workflows: their confirmation/result dialogs and single-transaction creation/rollback must remain intact. Browser controls are unchanged by this native-only update.
+
+## In-draft sizing smoke tests (Windows/Revit 2026, not yet executed)
+
+- In a disposable project, edit a standalone pipe, round duct, rectangular duct and supported oval duct before the first point and after turns. Check applied size, preview, label offset, retained points/plane/snap after navigation, actual dimensions on **every** created segment and one-step Undo.
+- Tab between fields and pause while typing. Test blank, negative, non-finite, over-limit and comma values, including just one bad duct dimension. No partial update, point undo, accidental Create or cancellation. Esc in the editor restores the applied values; Enter applies them and returns focus to drawing.
+- Start at a free pipe or duct end with its far end connected. Change size up/down, try a turning first leg (reject), then go straight. Inspect the transition, both physical openings, rectangular roll and unchanged source size/far end. Revert to the inherited size and verify ordinary extension. Force missing content and confirm rollback with a usable draft.
+- Test a smaller/equal and oversized pipe tap, fixed-size starts, nearby guide invalidation, finish lock and Backspace → resize → re-snap. Cancel after successful edits and confirm no model residue.
 
 ## Additional standalone-route smoke tests (not yet executed)
 

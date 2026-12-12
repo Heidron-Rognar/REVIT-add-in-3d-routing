@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SmoothRoute;
 
-internal enum ViewportOperation { Pick, NextSuggestion, PreviousSuggestion, SetFittings, SetBends, SetStartMode, SetEndMode, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, SetSlope, ToggleSlope, ToggleElevationSnap, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
+internal enum ViewportOperation { Pick, NextSuggestion, PreviousSuggestion, SetFittings, SetBends, SetStartMode, SetEndMode, Cycle, CycleDiagonal, SelectPlane, Letter, ClearPrefix, Undo, ToggleOrtho, Toggle45, Snap, FinishFamily, FinishSnap, FinishTakeoff, NearbyEnabled, NearbyTakeoff, UseNearby, NextNearby, LabelsVisible, LiveDimensions, KeepDimensions, LabelTextColor, SetSize, SetSlope, ToggleSlope, ToggleElevationSnap, Create, HoldNavigation, Suspend, ResumeAfterHold, Resume, Cancel }
 // Which connection type each side supports, and which one is active. A side with only one
 // option gets no combo, so the panel never offers something the geometry cannot do.
 internal sealed record ViewportSuggestionModes(bool StartCanEnd, bool StartCanMiddle,
@@ -13,7 +13,8 @@ internal sealed record ViewportSuggestionModes(bool StartCanEnd, bool StartCanMi
     IReadOnlyCollection<int>? AvailableElbows = null);
 
 internal sealed record ViewportRequest(ViewportOperation Operation, ScreenPosition? Screen = null, char Letter = '\0',
-    bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY, AnnotationTextColor TextColor = AnnotationTextColor.Default);
+    bool Reverse = false, double Value = 0, long TimeMs = 0, ViewportPlane Plane = ViewportPlane.XY, AnnotationTextColor TextColor = AnnotationTextColor.Default,
+    RouteSizeInput? Size = null);
 
 // Transparent input surface aligned to the native UIView. ROUTE/PLANE graphics are rendered
 // by DirectContext3D; only the nearby-target ring/leader is screen-space UI here.
@@ -36,6 +37,7 @@ internal sealed class ViewportRouteOverlay : Window
     private readonly Button _finish;
     private readonly Button _familyFinish;
     private readonly Button _takeoff;
+    private readonly ViewportSizeEditor? _sizeEditor;
     private readonly ComboBox _planes;
     private readonly ComboBox? _fittings;
     private readonly List<ComboBoxItem> _fittingItems = new();
@@ -72,10 +74,15 @@ internal sealed class ViewportRouteOverlay : Window
         panel.Children.Add(new TextBlock { Text = extending ? "3D ROUTING · EXISTING SOURCE" : "3D ROUTING · NEW ROUTE", Foreground = Brushes.MediumAquamarine, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 10) });
         // At the top of the scrolling panel, not hidden below the controls/cursor HUD.
         panel.Children.Add(_commitError);
+        if (!isConduit)
+        {
+            _sizeEditor = new ViewportSizeEditor(isPipe, size => _request(new(ViewportOperation.SetSize, Size: size)), () => _input.Focus());
+            panel.Children.Add(_sizeEditor);
+        }
         panel.Children.Add(new TextBlock { Text = "Hold SPACE + middle-drag → PAN. Hold SPACE + SHIFT + middle-drag → ORBIT. SPACE + wheel → ZOOM. Release Space AND mouse buttons → continue routing.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brushes.LightSteelBlue, FontSize = 12, Margin = new Thickness(0, 2, 0, 10) });
         panel.Children.Add(_plane);
-        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Q: 45° lock in this plane. Tab then Space: change to a 45° plane (within 1.2 s). Enter or Create commits accepted points immediately. Esc cancels; Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new TextBlock { Text = "Click to add a point. Tab: XY/XZ/YZ. Tab then Q: 45° lock in this plane. Tab then Space: change to a 45° plane (within 1.2 s). In the model area: Enter commits accepted points, Esc cancels and Backspace undoes a point.", TextWrapping = TextWrapping.Wrap });
         _planes = new ComboBox { ItemsSource = ViewportPlanes.All.Select(plane => new PlaneChoice(plane, ViewportPlanes.Label(plane))).ToArray(),
             DisplayMemberPath = nameof(PlaneChoice.Label), SelectedValuePath = nameof(PlaneChoice.Plane), SelectedValue = ViewportPlane.XY,
             Foreground = Brushes.Black, Margin = new Thickness(0, 4, 0, 6) };
@@ -326,6 +333,13 @@ internal sealed class ViewportRouteOverlay : Window
     private void Send(ViewportRequest request)
     {
         if (request.Operation != ViewportOperation.Cycle) _planePrefix.Cancel();
+        // Never commit or lock a finish against an old size while an edit is pending.
+        if (_sizeEditor?.Pending == true && request.Operation is (ViewportOperation.Create or ViewportOperation.FinishSnap or
+            ViewportOperation.FinishFamily or ViewportOperation.FinishTakeoff or ViewportOperation.UseNearby))
+        {
+            _sizeEditor.FocusEdit();
+            return;
+        }
         // Release only our WPF capture surface immediately. Revit/API state changes stay queued.
         _request(request with { TimeMs = request.TimeMs == 0 ? Environment.TickCount64 : request.TimeMs });
         if (request.Operation is not (ViewportOperation.Cancel or ViewportOperation.Create)) _input.Focus();
@@ -353,6 +367,12 @@ internal sealed class ViewportRouteOverlay : Window
     }
     public void StopNavigation() => _navigation.Stop();
     public bool CanResumeNavigation => _navigation.CanResume;
+    public void ShowSize(RouteSizeSpec size, string? lockReason, string hint, bool applied = false) =>
+        _sizeEditor?.ShowSize(size, lockReason, hint, applied);
+    // An ExternalEvent may arrive after Esc or another keystroke. Don't let an
+    // old submitted value overwrite newer input or a reverted edit.
+    public bool IsCurrentSizeEdit(RouteSizeInput input) => _sizeEditor?.Input == input;
+    public void RejectSize(string reason) => _sizeEditor?.Reject(reason);
     public void SetLabelVisibility(bool visible)
     {
         _updatingLabelVisibility = true;

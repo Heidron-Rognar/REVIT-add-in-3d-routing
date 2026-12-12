@@ -4,6 +4,11 @@ public enum SizeTransitionKind { None, Reducer, DuctTransition }
 
 public readonly record struct RouteSizeSpec(bool IsRound, double DiameterMm, double WidthMm, double HeightMm)
 {
+    // Non-round ducts still have a schematic circular guide. Never draw it
+    // with the unrelated diameter field from the New Route dialog.
+    public double GuideDiameterMm => IsRound ? DiameterMm : Math.Max(WidthMm, HeightMm);
+    public double AnnotationRadiusMm => IsRound ? DiameterMm / 2 : Math.Sqrt(WidthMm * WidthMm + HeightMm * HeightMm) / 2;
+
     public static RouteSizeSpec Round(double diameterMm) => new(true, diameterMm, 0, 0);
     public static RouteSizeSpec Rectangular(double widthMm, double heightMm) => new(false, 0, widthMm, heightMm);
 }
@@ -86,7 +91,7 @@ public static class SizeTransition
     private static SizeTransitionPlan Unsupported(RouteSizeSpec route, RouteSizeSpec target, string reason) =>
         new(SizeTransitionKind.None, false, $"Size transition not supported: {reason}", route, target);
 
-    private static void Validate(RouteSizeSpec size, string name)
+    internal static void Validate(RouteSizeSpec size, string name)
     {
         if (size.IsRound)
         {
