@@ -24,6 +24,8 @@ internal static class RouteBuilder
         if (source is not null)
         {
             if (options.IsPipe != source.IsPipe || options.IsConduit != source.IsConduit) throw new ArgumentException("The route category does not match its source.");
+            if (source is IExtendableRun { Sizing: { } sizing } && !SizeTransition.Same(options.SizeFor(sizing.Route.IsRound), sizing.Route))
+                throw new ArgumentException("The draft size no longer matches the planned source connection. Reapply the size before creating.");
             normalized[0] = source.Origin;
             source.Validate(document);
             source.ValidateDirection(normalized[1]); // Reject a reversal/non-perpendicular tee before a transaction.
@@ -86,11 +88,11 @@ internal static class RouteBuilder
         if (reroute is not null)
             reroute.DeleteOriginal(document);
 
-        // A first leg that continues straight out of an open pipe, duct or conduit end is not a
-        // connection: that element itself is lengthened to the point and the route continues from
-        // its new end, so no union, coupling or elbow is inserted there. Anything else is a turn.
+        // Only a same-size straight leg can be absorbed by the existing run.
+        // A size change needs a new first segment and a real transition at the picked end.
         var extendable = source as IExtendableRun;
-        var extendSource = extendable is not null && extendable.ContinuesStraight(normalized[1]) &&
+        var extendSource = extendable is not null && extendable.Sizing?.RequiresTransition != true &&
+            extendable.ContinuesStraight(normalized[1]) &&
             (destination is null || normalized.Count >= 3);
         var segments = new List<MEPCurve>();
         for (var i = extendSource ? 1 : 0; i < normalized.Count - 1; i++)

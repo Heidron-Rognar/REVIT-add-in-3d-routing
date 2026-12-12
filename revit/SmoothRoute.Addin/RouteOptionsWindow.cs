@@ -14,6 +14,11 @@ public sealed record RouteOptions(bool IsPipe, ElementId TypeId, ElementId Syste
     IReadOnlyList<RoutePoint>? Offsets, bool UsePlaneRouting = false, bool IsConduit = false)
 {
     public string CategoryName => IsConduit ? "conduit" : IsPipe ? "pipe" : "duct";
+    internal RouteSizeSpec SizeFor(bool round) => round
+        ? RouteSizeSpec.Round(DiameterMm) : RouteSizeSpec.Rectangular(WidthMm, HeightMm);
+    internal RouteOptions WithSize(RouteSizeSpec size) => size.IsRound
+        ? this with { DiameterMm = size.DiameterMm }
+        : this with { WidthMm = size.WidthMm, HeightMm = size.HeightMm };
 }
 
 internal sealed class RouteOptionsWindow : Window
@@ -186,9 +191,9 @@ internal sealed class RouteOptionsWindow : Window
             var conduit = _kind.SelectedIndex == 2;
             Options = new RouteOptions(pipe, type.Id, system.Id, level.Id,
                 _source?.ElevationMm ?? ReadNumber(_elevation, "Start elevation", -1_000_000, 1_000_000),
-                _source?.DiameterMm ?? ReadNumber(_diameter, "Diameter", 1, 10000),
-                pipe || conduit ? 400 : ReadNumber(_width, "Width", 1, 10000),
-                pipe || conduit ? 200 : ReadNumber(_height, "Height", 1, 10000),
+                _source?.DiameterMm ?? RouteSizeInput.ReadDimension(_diameter.Text, "Diameter"),
+                pipe || conduit ? 400 : RouteSizeInput.ReadDimension(_width.Text, "Width"),
+                pipe || conduit ? 200 : RouteSizeInput.ReadDimension(_height.Text, "Height"),
                 !_useViewport && _mode.SelectedIndex == 1 ? RouteGeometry.ParseOffsets(_offsets.Text) : null, !_useViewport && _mode.SelectedIndex == 2, IsConduit: conduit);
             if (_source is not null)
                 Options = Options with { IsPipe = true, TypeId = _source.TypeId, SystemTypeId = _source.SystemTypeId,

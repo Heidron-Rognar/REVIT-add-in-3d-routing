@@ -33,8 +33,12 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
     public XYZ? DraftOutward => _outward;
     public XYZ? PerpendicularAxis => IsBranch ? _axis : null;
     public bool Allows45Branch => false;
+    public OpenEndSizing? Sizing { get; }
+    private RouteSizeSpec OriginalSize => _shape == ConnectorProfileType.Round
+        ? RouteSizeSpec.Round(DiameterMm) : RouteSizeSpec.Rectangular(WidthMm, HeightMm);
     public DuctTerminalFrame? TerminalFrame => _shape == ConnectorProfileType.Rectangular
-        ? new DuctTerminalFrame(true, IsBranch, WidthMm, HeightMm, V(IsBranch ? _axis : _outward!), V(_sourceWidth))
+        ? new DuctTerminalFrame(true, IsBranch, Sizing?.Route.WidthMm ?? WidthMm, Sizing?.Route.HeightMm ?? HeightMm,
+            V(IsBranch ? _axis : _outward!), V(_sourceWidth))
         : null;
     public string Label => (IsBranch ? "MID-DUCT TEE" : "OPEN DUCT END") + $" · duct {SourceId} · " +
         (_shape == ConnectorProfileType.Round ? $"Ø{DiameterMm:0.##} mm" : $"{WidthMm:0.##} × {HeightMm:0.##} mm");
@@ -54,6 +58,7 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
         HeightMm = _shape == ConnectorProfileType.Rectangular ? profile.Height * 304.8 : 0;
         // Existing wireframe previews are nominal circular guides, not rectangular envelopes.
         DiameterMm = _shape == ConnectorProfileType.Round ? profile.Radius * 2 * 304.8 : Math.Max(WidthMm, HeightMm);
+        if (!IsBranch) Sizing = new OpenEndSizing(OriginalSize);
         ElevationMm = (origin.Z - level.ProjectElevation) * 304.8;
         _ends = ends.Select(c => new EndState(c.Id, c.Origin, c.CoordinateSystem.BasisX, Peers(c))).ToArray();
         foreach (var end in ends) CheckProfile(end);
@@ -118,7 +123,7 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
     public void ValidateDirection(XYZ nextPoint)
     {
         if (IsBranch) BranchGeometry.ValidatePerpendicular(V(_axis), V(nextPoint - Origin));
-        else DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin));
+        else Sizing!.ValidateDirection(DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin)));
     }
 
     public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment)
@@ -213,7 +218,8 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
     {
         // Name the empty routing-preference group before Revit fails with a bare
         // "failed to insert union/elbow".
-        if (!IsBranch && FinishContentAdvisor.MissingSourceFitting(
+        var transition = Sizing?.RequiresTransition == true;
+        if (!IsBranch && !transition && FinishContentAdvisor.MissingSourceFitting(
                 DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin)), "duct",
                 FittingContentReader.Read(document, TypeId, RoutingPreferenceRuleGroupType.Unions),
                 FittingContentReader.Read(document, TypeId, RoutingPreferenceRuleGroupType.Elbows)) is { } missing)
@@ -236,9 +242,11 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
             {
                 var source = Resolve(document, SourceId).ConnectorManager.Lookup(_selectedId)
                     ?? throw new InvalidOperationException("The source duct connector was lost.");
-                fitting = DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin)) == StartFittingKind.Union
-                    ? document.Create.NewUnionFitting(source, FreeAt(branch))
-                    : document.Create.NewElbowFitting(source, FreeAt(branch));
+                fitting = transition
+                    ? document.Create.NewTransitionFitting(source, FreeAt(branch))
+                    : DuctGeometry.ValidateEndDirection(V(_outward!), V(nextPoint - Origin)) == StartFittingKind.Union
+                        ? document.Create.NewUnionFitting(source, FreeAt(branch))
+                        : document.Create.NewElbowFitting(source, FreeAt(branch));
             }
             if (fitting is null) throw new InvalidOperationException("Revit did not return a duct connection fitting.");
             document.Regenerate(); VerifyConnection(document, firstSegment, fitting.Id);
@@ -246,6 +254,8 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
         }
         catch (Exception ex)
         {
+            if (transition)
+                throw new InvalidOperationException("Could not connect the duct transition. Check the family, dimensions, orientation and straight clearance. " + ex.Message, ex);
             throw new InvalidOperationException("Duct connection failed. Check same-profile union/elbow/tee routing rules, dimensions, rectangular connector orientation and fitting clearance. " +
                 "The complete route, any split and source edits will be rolled back. " + ex.Message, ex);
         }
@@ -259,6 +269,8 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
         var branchLine = (Line)((LocationCurve)branch.Location).Curve;
         if (_requestedDirection is null || branchLine.Direction.DotProduct(_requestedDirection) < 1 - 1e-8)
             throw new InvalidOperationException("The fitting changed the requested branch direction.");
+        if (Sizing?.RequiresTransition == true && (branchLine.GetEndPoint(0) - Origin).CrossProduct(_axis).GetLength() > 1e-6)
+            throw new InvalidOperationException("The transition moved the new duct off the source centreline.");
         var owners = new List<Duct> { source, branch };
         if (IsBranch)
         {
@@ -305,18 +317,20 @@ internal sealed class DuctConnection : IRouteSource, IExtendableRun
     }
     private void CheckProfile(Connector connector)
     {
+        // Never compare the existing duct to a newly requested route size.
+        var expected = connector.Owner.Id == SourceId || Sizing is null ? OriginalSize : Sizing.Route;
         if (connector.Domain != Domain.DomainHvac || connector.Shape != _shape ||
-            (_shape == ConnectorProfileType.Round
-                ? Math.Abs(connector.Radius * 2 * 304.8 - DiameterMm) > 0.001
-                : Math.Abs(connector.Width * 304.8 - WidthMm) > 0.001 || Math.Abs(connector.Height * 304.8 - HeightMm) > 0.001))
-            throw new InvalidOperationException(FormattableString.Invariant($"Native duct profile changed. Expected {_shape}, diameter={DiameterMm:0.######} mm, W/H={WidthMm:0.######}/{HeightMm:0.######} mm. Actual: ") + ConnectorProfiles.Describe(connector));
+            (expected.IsRound
+                ? Math.Abs(connector.Radius * 2 * 304.8 - expected.DiameterMm) > 0.001
+                : Math.Abs(connector.Width * 304.8 - expected.WidthMm) > 0.001 || Math.Abs(connector.Height * 304.8 - expected.HeightMm) > 0.001))
+            throw new InvalidOperationException($"Native duct profile changed. Expected {_shape} {SizeTransition.Describe(expected)} mm. Actual: " + ConnectorProfiles.Describe(connector));
     }
     private void CheckConnectedProfile(Connector duct, Connector fitting)
     {
-        CheckProfile(duct); // canonical inherited W/H on the actual duct stays strict
+        CheckProfile(duct); // canonical W/H on each side of a transition stays strict
         if (!ConnectorProfiles.SameOpening(duct, fitting))
             throw new InvalidOperationException("Duct/fitting openings differ in size, shape or physical orientation. " +
-                "A W/H swap is accepted only with matching exchanged world axes; no reducer or twisted duct is allowed. " +
+                "A W/H swap is accepted only with matching exchanged world axes; no mismatched opening or twisted duct is allowed. " +
                 "Duct: " + ConnectorProfiles.Describe(duct) + ". Fitting: " + ConnectorProfiles.Describe(fitting));
     }
     private void CheckSavedEnd(IReadOnlyList<Connector> ends, EndState saved)

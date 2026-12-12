@@ -13,17 +13,17 @@ The add-in reads the main's preference; it does not rewrite any type/rules. The 
 1. **3D Routing ▾ → Branch 45/90°** (or click the main **3D Routing** button and pick the pipe's interior). The Tee preference path accepts a 45° wye/lateral first segment; **taps stay 90°** (a tap is a perpendicular outlet, so it has no 45° form here).
 2. Pick an interior point on a native straight main pipe.
 3. If its Pipe Type prefers **Tap**, a branch diameter dialog opens. Choose a positive diameter **equal to or smaller than the main**. Branch type, piping system type and reference level remain inherited. Cancel exits without a draft or model changes.
-4. Draw the 90° branch from above, below or either side. The HUD says **PIPE TAP · preference: Tap · main not split**.
+4. Draw the 90° branch from above, below or either side. You can still change the branch diameter with [Pipe size → Apply size](revit-viewport.md#change-size-while-routing) up to the main diameter. The HUD says **PIPE TAP · preference: Tap · main not split**.
 5. **Create** requests a real pipe takeoff without breaking or resizing the main.
 
 If the main's preference is **Tee**, the existing same-size tee workflow is retained instead: no tap diameter dialog, and the main splits only at Create. Existing duct/conduit source branching is unchanged.
 
 ## Finish an already-running route on a main
 
-1. Draw the route and stop one point short of the main. For a smaller tap branch, use that smaller diameter in your route properties/start source.
+1. Draw the route and stop one point short of the main. For a smaller tap branch, set the branch diameter before snapping, using **Pipe size** if available.
 2. Click **Snap finish · pipe end / Tee–Tap**.
 3. Pick near a free main endpoint for the existing union/elbow behavior, or inside the main to use its **Tee/Tap preference**.
-4. Interior **Tap** snaps permit an equal or smaller pipe branch, with the same piping system type. The branch may have a different pipe type/reference level. No reducer or main resizing is added. Interior **Tee** and open-end snaps remain matching-size only.
+4. Interior **Tap** snaps permit an equal or smaller pipe branch, with the same piping system type. The branch may have a different pipe type/reference level. No reducer or main resizing is added. Interior **Tee** and turning end snaps remain matching-size only. A straight open-end snap can use a reducer.
 5. Inspect the highlighted target and **PIPE TAP (routing preference · main not split)** finish label. **Create** commits; **Backspace** removes the finish and restores the running draft. Esc during native target picking cancels only that pick.
 
 This is explicit destination picking, not proximity/hover auto-connect. The exact perpendicular centreline foot from the last point is used, bypassing grid/plane snapping only for the final object snap. There is no hidden dogleg. See [destination snapping](revit-destination-snapping.md).
