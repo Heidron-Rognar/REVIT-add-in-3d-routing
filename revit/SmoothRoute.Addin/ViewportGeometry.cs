@@ -94,7 +94,7 @@ public static class ViewportGeometry
     public static IReadOnlyList<PreviewLine> BuildPreview(IReadOnlyList<RoutePoint> points, RoutePoint? candidate,
         bool candidateValid, ViewportPlane plane, double diameterMm, double gridStepMm,
         PreviewInk? candidateInk = null, IReadOnlySet<int>? warningSegments = null,
-        IReadOnlySet<int>? invalidSegments = null, RoutePoint? failedCorner = null)
+        IReadOnlySet<int>? invalidSegments = null, RoutePoint? failedCorner = null, IReadOnlyList<double>? segmentDiameters = null)
     {
         if (points.Count == 0 || points.Count > RouteGeometry.MaxPoints || points.Any(p => !Finite(p)) ||
             !double.IsFinite(diameterMm) || diameterMm <= 0 || !double.IsFinite(gridStepMm) || gridStepMm <= 0)
@@ -109,14 +109,14 @@ public static class ViewportGeometry
             lines.Add(new PreviewLine(Add(shiftA, Scale(b, -extent)), Add(shiftA, Scale(b, extent)), i == 0 ? PreviewInk.AxisV : PreviewInk.Plane));
             lines.Add(new PreviewLine(Add(shiftB, Scale(a, -extent)), Add(shiftB, Scale(a, extent)), i == 0 ? PreviewInk.AxisU : PreviewInk.Plane));
         }
-        void Tube(RoutePoint start, RoutePoint end, PreviewInk ink)
+        void Tube(RoutePoint start, RoutePoint end, PreviewInk ink, double tubeDiameter)
         {
             if (RouteGeometry.Distance(start, end) < 1e-6) return;
             lines.Add(new PreviewLine(start, end, ink));
             var tangent = Unit(Subtract(end, start));
             var side = Unit(Cross(tangent, Math.Abs(tangent.Z) > 0.9 ? Basis(1) : Basis(2)));
             var other = Cross(tangent, side);
-            RoutePoint Ring(RoutePoint center, int i) => Add(center, Scale(Add(Scale(side, Math.Cos(i * Math.PI / 4)), Scale(other, Math.Sin(i * Math.PI / 4))), diameterMm / 2));
+            RoutePoint Ring(RoutePoint center, int i) => Add(center, Scale(Add(Scale(side, Math.Cos(i * Math.PI / 4)), Scale(other, Math.Sin(i * Math.PI / 4))), tubeDiameter / 2));
             for (var i = 0; i < 8; i++)
             {
                 lines.Add(new PreviewLine(Ring(start, i), Ring(start, i + 1), ink));
@@ -132,10 +132,10 @@ public static class ViewportGeometry
                 : warningSegments?.Contains(segIndex) == true
                     ? PreviewInk.Warning
                     : PreviewInk.Route;
-            Tube(points[i - 1], points[i], segInk);
+            Tube(points[i - 1], points[i], segInk, segmentDiameters is not null && segIndex < segmentDiameters.Count ? segmentDiameters[segIndex] : diameterMm);
         }
         if (candidate is { } cursor && Finite(cursor))
-            Tube(anchor, cursor, candidateInk ?? (candidateValid ? PreviewInk.Candidate : PreviewInk.Invalid));
+            Tube(anchor, cursor, candidateInk ?? (candidateValid ? PreviewInk.Candidate : PreviewInk.Invalid), diameterMm);
         if (failedCorner is { } corner && Finite(corner))
         {
             var marker = Math.Max(120.0, diameterMm * 1.25);

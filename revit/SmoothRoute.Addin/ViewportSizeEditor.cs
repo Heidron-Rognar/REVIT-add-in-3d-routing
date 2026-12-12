@@ -83,7 +83,7 @@ internal sealed class ViewportSizeEditor : StackPanel
     {
         _apply.IsEnabled = Pending;
         _note.Foreground = Pending ? Brushes.Gold : Brushes.LightSteelBlue;
-        _note.Text = Pending ? "Not applied. Enter updates the whole draft. Esc restores the size above." : _lockReason ?? _hint;
+        _note.Text = Pending ? "Not applied. Enter updates the next leg. Esc restores the size above." : _lockReason ?? _hint;
     }
 
     public void Reject(string reason)

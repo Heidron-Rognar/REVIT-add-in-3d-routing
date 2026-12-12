@@ -60,7 +60,7 @@ internal sealed class RouteOptionsWindow : Window
         content.Children.Add(new TextBlock
         {
             Text = familyPick is not null
-                ? $"Start the route directly from the free family connector on “{familyPick.FamilyName}”. Category, system and connector size are inherited and locked; the first segment leaves straight along the connector's outward arrow. No fitting, reducer, elbow or family move is added. Choose the segment type and reference level, then click the first route point beyond the connector."
+                ? $"Start the route directly from the free family connector on “{familyPick.FamilyName}”. Category, system and initial connector size are inherited. In the routing panel you can change the next leg size; a reducer requires a straight departure. Choose the segment type and reference level, then click the first route point beyond the connector."
                 : useViewport
                 ? "Start a new standalone 3D route directly in the Revit viewport. Choose its properties, then click the start on the horizontal plane at the selected level plus offset. No existing pipe is required; choose 3D Routing → Connect to an open pipe / duct / conduit end (or Mid-run branch — pipes follow Tee/Tap preference) for an existing connection."
                 : source is null
