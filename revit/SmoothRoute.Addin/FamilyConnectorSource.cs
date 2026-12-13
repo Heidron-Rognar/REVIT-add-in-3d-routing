@@ -144,11 +144,14 @@ internal sealed class FamilyConnectorSource : IRouteSource
             throw new ArgumentException("Select a native pipe/duct/conduit type before starting from a family.");
         if (!options.IsPipe && !options.IsConduit && document.GetElement(options.TypeId) is DuctType duct && duct.Shape != Shape)
             throw new ArgumentException("The duct type and family connector must have the same profile; no transition is added.");
-        var matches = Shape == ConnectorProfileType.Round
-            ? FamilyConnectorGeometry.SameRound(options.DiameterMm, DiameterMm)
-            : FamilyConnectorGeometry.SameRectangle(options.WidthMm, options.HeightMm, WidthMm, HeightMm);
-        if (!matches || ((options.IsPipe || options.IsConduit) && Shape != ConnectorProfileType.Round))
-            throw new ArgumentException("Match your route's diameter or duct W/H to the selected family connector first. No reducer or family resize is inserted.");
+        // The family opening remains immutable. A different route size is represented by
+        // a real transition fitting at the start; RouteBuilder only permits that fitting
+        // on the initial straight segment, before any direction change.
+        if ((options.IsPipe || options.IsConduit) && Shape != ConnectorProfileType.Round)
+            throw new ArgumentException("Pipe and conduit family starts require a round connector.");
+        if (Shape == ConnectorProfileType.Rectangular &&
+            (options.WidthMm <= 0 || options.HeightMm <= 0))
+            throw new ArgumentException("The route duct must have a valid rectangular size.");
     }
 
     public void Validate(Document document)

@@ -58,11 +58,15 @@ Check("sized routes preserve straight reducer locations and merge only equal siz
     var allSame = SizedRouteGeometry.Normalize(points, new[] { large, large, large }, 3);
     Assert(allSame.Points.Count == 2 && allSame.Sizes.Count == 1);
 });
-Check("sized routes reject changes at bends, missing sizes and short clicked legs", () =>
+Check("sized bend inserts reducer lead before elbow and rejects insufficient straight", () =>
 {
     var a = RouteSizeSpec.Rectangular(400, 200); var b = RouteSizeSpec.Rectangular(300, 200);
-    var bend = new[] { new RoutePoint(0, 0, 0), new RoutePoint(1000, 0, 0), new RoutePoint(1000, 1000, 0) };
-    Reject(() => SizedRouteGeometry.Normalize(bend, new[] { a, b }, 3));
+    var bend = new[] { new RoutePoint(0, 0, 0), new RoutePoint(2000, 0, 0), new RoutePoint(2000, 1000, 0) };
+    var changed = SizedRouteGeometry.Normalize(bend, new[] { a, b }, 3);
+    Assert(changed.Points.Count == 4 && changed.Sizes.Count == 3);
+    Assert(changed.Points[2] == bend[1]);
+    Assert(changed.Sizes[0] == a && changed.Sizes[1] == b && changed.Sizes[2] == b);
+    Reject(() => SizedRouteGeometry.Normalize(new[] { bend[0], new RoutePoint(500, 0, 0), new RoutePoint(500, 1000, 0) }, new[] { a, b }, 3));
     Reject(() => SizedRouteGeometry.Normalize(bend, new[] { a }, 3));
     Reject(() => SizedRouteGeometry.Normalize(new[] { bend[0], new RoutePoint(1, 0, 0), bend[1] }, new[] { a, b }, 3));
     Assert(SizedRouteGeometry.Normalize(bend, new[] { a, a }, 3).Points.Count == 3);

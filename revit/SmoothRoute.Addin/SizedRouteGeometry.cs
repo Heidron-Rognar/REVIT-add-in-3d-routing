@@ -1,8 +1,9 @@
 namespace SmoothRoute;
 
 // Revit-independent preparation for routes with a size captured for each clicked leg.
-// A change in size must survive straight-run normalization: it is a fitting location,
-// not a redundant collinear point. Changes at bends need a separate straight leg.
+// At a size-changing bend, insert a short straight reducer lead before the corner:
+// old-size run -> reducer -> new-size straight -> elbow. The elbow therefore always
+// sees equal sizes on its two sides.
 public sealed record SizedRoute(IReadOnlyList<RoutePoint> Points, IReadOnlyList<RouteSizeSpec> Sizes);
 
 public static class SizedRouteGeometry
@@ -11,7 +12,6 @@ public static class SizedRouteGeometry
     {
         if (points is null || sizes is null || sizes.Count != points.Count - 1)
             throw new ArgumentException("A size is required for each route segment.");
-        // Validate every original click, including short legs and reversals, before merging.
         _ = RouteGeometry.Normalize(points, minimumLength);
         foreach (var size in sizes) SizeTransition.Validate(size, "segment");
 
@@ -24,17 +24,36 @@ public static class SizedRouteGeometry
             var dot = ((b.X - a.X) / ab) * ((c.X - b.X) / bc) +
                       ((b.Y - a.Y) / ab) * ((c.Y - b.Y) / bc) +
                       ((b.Z - a.Z) / ab) * ((c.Z - b.Z) / bc);
-            var same = SizeTransition.Same(resultSizes[^1], sizes[i]);
-            if (!same && dot < 1 - 1e-10)
-                throw new ArgumentException("A size change needs a straight junction. Add a straight leg for the reducer before turning.");
-            if (same && dot >= 1 - 1e-10)
+            var previous = resultSizes[^1]; var next = sizes[i];
+            var changed = !SizeTransition.Same(previous, next);
+            if (changed && dot < 1 - 1e-10)
+            {
+                // Keep enough straight for Revit to seat a reducer before the elbow.
+                // This is a conservative planning clearance, not a guarantee: actual
+                // fitting content and routing preferences are still checked at Create.
+                var lead = Math.Max(minimumLength * 2, 2 * Math.Max(MaxDimension(previous), MaxDimension(next)));
+                if (ab - lead < minimumLength)
+                    throw new ArgumentException($"The size-change bend needs a reducer plus elbow, but its incoming straight is too short. Leave at least {lead + minimumLength:0.###} mm before the corner, or move the size change to a longer straight.");
+                var ux = (b.X - a.X) / ab; var uy = (b.Y - a.Y) / ab; var uz = (b.Z - a.Z) / ab;
+                resultPoints[^1] = new RoutePoint(b.X - ux * lead, b.Y - uy * lead, b.Z - uz * lead);
+                resultPoints.Add(b);
+                resultSizes.Add(next);
+                resultPoints.Add(c);
+                resultSizes.Add(next);
+                continue;
+            }
+            if (!changed && dot >= 1 - 1e-10)
                 resultPoints[^1] = c;
             else
             {
                 resultPoints.Add(c);
-                resultSizes.Add(sizes[i]);
+                resultSizes.Add(next);
             }
         }
         return new SizedRoute(resultPoints.AsReadOnly(), resultSizes.AsReadOnly());
     }
+
+    private static double MaxDimension(RouteSizeSpec size) => size.IsRound
+        ? size.DiameterMm
+        : Math.Max(size.WidthMm, size.HeightMm);
 }
