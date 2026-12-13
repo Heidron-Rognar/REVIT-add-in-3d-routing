@@ -18,7 +18,7 @@ internal static class RouteBuilder
         var rawPoints = points.Select(ToRoutePoint).ToList();
         var route = legSizes is null ? null : SizedRouteGeometry.Normalize(rawPoints, legSizes, minimumMm);
         var normalized = (route?.Points ?? RouteGeometry.Normalize(rawPoints, minimumMm)).Select(ToXyz).ToList();
-        var sizes = route?.Sizes;
+        var sizes = route?.Sizes.ToList();
         var firstOptions = sizes is null ? options : options.WithSize(sizes[0]);
         var lastOptions = sizes is null ? options : options.WithSize(sizes[^1]);
         if (normalized.Any(point => !XYZ.IsWithinLengthLimits(point)))
@@ -33,6 +33,24 @@ internal static class RouteBuilder
             normalized[0] = source.Origin;
             source.Validate(document);
             source.ValidateDirection(normalized[1]); // Reject a reversal/non-perpendicular tee before a transaction.
+            if (source is FamilyConnectorSource familySource && familySource.Sizing.RequiresTransition)
+            {
+                if (sizes is null || !SizeTransition.Same(sizes[0], familySource.Sizing.Route))
+                    throw new ArgumentException("The family-start route size no longer matches its planned reducer. Reapply the size before creating.");
+                var familySize = familySource.Sizing.Original;
+                var routeSize = sizes[0];
+                var lead = Math.Max(minimumMm * 2, 2 * Math.Max(MaxDimension(familySize), MaxDimension(routeSize)));
+                var firstLegMm = RouteGeometry.Distance(ToRoutePoint(normalized[0]), ToRoutePoint(normalized[1]));
+                if (firstLegMm < lead * 2 + minimumMm)
+                    throw new ArgumentException($"The family-start reducer needs a straight first leg of at least {lead * 2 + minimumMm:0.###} mm. Extend the first leg or match the family connector size.");
+                var direction = (normalized[1] - normalized[0]).Normalize();
+                normalized.Insert(1, normalized[0] + direction * UnitUtils.ConvertToInternalUnits(lead, UnitTypeId.Millimeters));
+                sizes.Insert(0, familySize);
+                // The original first leg is now split into a matching-size starter and
+                // a same-axis route-size lead. RouteBuilder inserts a real transition
+                // between these two MEPCurves; it never asks Revit to transition directly
+                // from a family connector.
+            }
         }
 
         if (destination is not null)
@@ -348,6 +366,10 @@ internal static class RouteBuilder
         .Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End && !c.IsConnected)
         .OrderBy(c => c.Origin.DistanceTo(junction)).FirstOrDefault()
         ?? throw new InvalidOperationException("No free end connector was found.");
+
+    private static double MaxDimension(RouteSizeSpec size) => size.IsRound
+        ? size.DiameterMm
+        : Math.Max(size.WidthMm, size.HeightMm);
 
     private static double ToInternal(double mm) => UnitUtils.ConvertToInternalUnits(mm, UnitTypeId.Millimeters);
     private static XYZ ToXyz(RoutePoint p) => new(ToInternal(p.X), ToInternal(p.Y), ToInternal(p.Z));

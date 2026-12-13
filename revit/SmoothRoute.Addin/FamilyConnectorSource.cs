@@ -228,18 +228,13 @@ internal sealed class FamilyConnectorSource : IRouteSource
             ?? throw new InvalidOperationException("The route has no free start connector at the family connector.");
         if (port.CoordinateSystem.BasisZ.DotProduct(end.CoordinateSystem.BasisZ) > -1 + 1e-6)
             throw new InvalidOperationException("Family and route connector directions do not align.");
-        ElementId token;
-        if (Sizing.RequiresTransition)
-        {
-            var fitting = document.Create.NewTransitionFitting(port, end)
-                ?? throw new InvalidOperationException("Revit could not create a family connector reducer. Check the transition family and clearance.");
-            token = fitting.Id;
-        }
-        else
-        {
-            if (!ConnectorProfiles.SameOpening(port, end)) throw new InvalidOperationException("Family and route openings do not match.");
-            end.ConnectTo(port); token = OwnerId;
-        }
+        // Revit's NewTransitionFitting requires two MEPCurve connectors; it rejects a
+        // native family connector here. For a size mismatch RouteBuilder inserts a
+        // matching-size starter segment and a route-side transition on the straight run.
+        if (!ConnectorProfiles.SameOpening(port, end))
+            throw new InvalidOperationException("The family connector must directly meet a matching-size starter segment before the route-side reducer.");
+        end.ConnectTo(port);
+        var token = OwnerId;
         document.Regenerate();
         VerifyConnection(document, firstSegment, token);
         return token;
@@ -247,28 +242,13 @@ internal sealed class FamilyConnectorSource : IRouteSource
 
     public void VerifyConnection(Document document, MEPCurve firstSegment, ElementId fittingId)
     {
+        if (fittingId != OwnerId)
+            throw new InvalidOperationException("A family-start reducer must be placed between route segments, never directly on the family connector.");
         var family = Resolve(document, OwnerId); var port = Port(family);
-        Connector connected;
-        if (fittingId == OwnerId)
-        {
-            connected = Ends(firstSegment).SingleOrDefault(c => c.IsConnectedTo(port))
-                ?? throw new InvalidOperationException("The family direct connection was lost.");
-            if (!ConnectorProfiles.SameOpening(port, connected) || connected.Origin.DistanceTo(Origin) > 1e-6)
-                throw new InvalidOperationException("The family direct connection changed.");
-        }
-        else
-        {
-            var fitting = document.GetElement(fittingId) as FamilyInstance;
-            var ports = fitting?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
-                .Where(c => c.ConnectorType == ConnectorType.End).ToList()
-                ?? throw new InvalidOperationException("The family reducer was lost.");
-            if (ports.Count != 2) throw new InvalidOperationException("The family reducer has unexpected ports.");
-            connected = ports.SingleOrDefault(c => c.IsConnectedTo(port))
-                ?? throw new InvalidOperationException("The reducer is not connected to the family.");
-            var routePort = ports.SingleOrDefault(c => Ends(firstSegment).Any(e => c.IsConnectedTo(e) && ConnectorProfiles.SameOpening(c, e)));
-            if (!ConnectorProfiles.SameOpening(port, connected) || routePort is null || routePort.Id == connected.Id)
-                throw new InvalidOperationException("The family reducer openings do not match the family and route.");
-        }
+        var connected = Ends(firstSegment).SingleOrDefault(c => c.IsConnectedTo(port))
+            ?? throw new InvalidOperationException("The family direct connection was lost.");
+        if (!ConnectorProfiles.SameOpening(port, connected) || connected.Origin.DistanceTo(Origin) > 1e-6)
+            throw new InvalidOperationException("The family direct connection changed.");
         ValidateSystem(port, document, _options);
         var expected = _before with { Connections = _before.Connections.Append(new BomTrimLink(connected.Owner.Id.Value, BomTrimStateReader.LinkPorts(port, connected))).ToArray() };
         CheckState(family, expected);
