@@ -1761,7 +1761,7 @@ Check("finite 2D cut stroke supports reversed drawing, endpoint hits and validat
     foreach (var stroke in new[] { new BomCutStroke(-30, -10, -30, 10), new BomCutStroke(-30, 10, -30, -10) })
     {
         Assert(stroke.Crosses(-50, 0, -10, 0, out var t) && t == 0.5);
-        Assert(stroke.Crosses(-30, -20, -30, 0, out t) && t == 1);
+        Assert(stroke.Crosses(-50, 0, -30, 0, out t) && t == 1); // endpoint of the projected run meets the stroke
     }
     Reject(() => new BomCutStroke(0, 0, 0, 0).Validate());
     Reject(() => new BomCutStroke(double.NaN, 0, 1, 1).Validate());
