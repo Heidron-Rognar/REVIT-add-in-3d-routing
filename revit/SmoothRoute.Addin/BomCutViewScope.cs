@@ -32,8 +32,9 @@ internal sealed class BomCutViewScope
         }
         else _regions = Array.Empty<RoutePoint[]>();
     }
-    public bool Crosses(Element element, Line line)
+    public bool Crosses(Element element, Line line, out double fraction)
     {
+        fraction = 0;
         if (element.IsHidden(View) || View.GetCategoryHidden(element.Category!.Id)) return false;
         if (View.IsInTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate) &&
             !View.IsElementVisibleInTemporaryViewMode(TemporaryViewMode.TemporaryHideIsolate, element.Id)) return false;
@@ -45,7 +46,7 @@ internal sealed class BomCutViewScope
             if (filter is SelectionFilterElement selectionFilter && selectionFilter.GetElementIds().Contains(element.Id)) return false;
         }
         var a = line.GetEndPoint(0); var b = line.GetEndPoint(1);
-        if (!Stroke.Crosses(a.Z, b.Z, a.DotProduct(_right), b.DotProduct(_right), out var fraction)) return false;
+        if (!Stroke.Crosses(a.DotProduct(_right), a.DotProduct(_up), b.DotProduct(_right), b.DotProduct(_up), out fraction)) return false;
         var hit = line.Evaluate(fraction, true);
         var local = _crop.Transform.Inverse.OfPoint(hit);
         if (!BomCutCrop.InDepth(local.Z, _crop.Min.Z, _crop.Max.Z, _farClip)) return false;

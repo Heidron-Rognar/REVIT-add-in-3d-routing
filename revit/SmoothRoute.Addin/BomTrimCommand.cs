@@ -24,11 +24,11 @@ public sealed class BomTrimCommand : IExternalCommand
             if (ui.ActiveView is not ViewSection view || view.IsTemplate ||
                 view.ViewType is not (ViewType.Section or ViewType.Elevation) || Math.Abs(view.ViewDirection.Z) > 1e-6 ||
                 Math.Abs(view.RightDirection.Z) > 1e-6)
-            { TaskDialog.Show(title, "Open a straight vertical elevation or section view first (not a 3D/perspective, plan, detail or tilted section). Draw a finite horizontal line across visible straight pipes, ducts and conduits. Only crossings inside its span are cut."); return Result.Cancelled; }
+            { TaskDialog.Show(title, "Open a straight vertical elevation or section view first (not a 3D/perspective, plan, detail or tilted section). Draw a finite line in any direction across visible straight pipes, ducts and conduits. Only centerlines with a unique projected crossing inside its span are cut."); return Result.Cancelled; }
             var document = ui.Document;
             BomCutStroke stroke;
-            // Native snaps choose the start. The live finite red stroke supplies
-            // the second click; restore the temporary work plane before cutting.
+            // Native snaps choose the anchor. The live arbitrary-direction stroke
+            // supplies the endpoint; restore the temporary work plane before cutting.
             using (var input = new TransactionGroup(document, "SmoothRoute — temporary cutting work plane"))
             {
                 if (input.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start temporary cut input.");
@@ -42,7 +42,7 @@ public sealed class BomTrimCommand : IExternalCommand
                         failures.Commit(setup);
                     }
                     const ObjectSnapTypes snaps = ObjectSnapTypes.Endpoints | ObjectSnapTypes.Midpoints | ObjectSnapTypes.Intersections | ObjectSnapTypes.Nearest | ObjectSnapTypes.Points;
-                    var first = ui.Selection.PickPoint(snaps, "Split with gap: pick the START of the cutting line (native snaps). Second click CUTS visible crossing straights. Use a project copy. Esc cancels.");
+                    var first = ui.Selection.PickPoint(snaps, "Split with gap: pick the START of the cutting line (native snaps). Draw in any direction; the endpoint click CUTS projected straight-run crossings. Use a project copy. Esc cancels.");
                     if (ui.ActiveView.Id != view.Id) throw new InvalidOperationException("The active view changed during the elevation pick. Restart the command.");
                     var uiView = ui.GetOpenUIViews().FirstOrDefault(v => v.ViewId == view.Id)
                         ?? throw new InvalidOperationException("The elevation/section viewport is no longer open.");
@@ -58,22 +58,17 @@ public sealed class BomTrimCommand : IExternalCommand
                     // A snapped 3D edge can be at another depth. Project only XY
                     // onto the view plane, preserving its exact chosen Z.
                     var normal = view.ViewDirection;
-                    var horizontalNormal = new XYZ(normal.X, normal.Y, 0);
-                    var depth = (first - view.Origin).DotProduct(normal) / horizontalNormal.DotProduct(normal);
-                    first = new XYZ(first.X - horizontalNormal.X * depth, first.Y - horizontalNormal.Y * depth, first.Z);
-                    var horizontalRight = new XYZ(normal.Y, -normal.X, 0).Normalize();
-                    if (horizontalRight.DotProduct(right) < 0) horizontalRight = -horizontalRight;
-                    var startScreen = new ScreenPosition(bounds.Left + (first.DotProduct(right) - u0) / (u1 - u0) * (bounds.Right - bounds.Left),
-                        bounds.Bottom - (first.DotProduct(up) - v0) / (v1 - v0) * (bounds.Bottom - bounds.Top));
-                    if (!bounds.Contains(startScreen)) throw new InvalidOperationException("The chosen elevation is outside the viewport. Zoom/pan to it and restart.");
-                    var lineInput = new BomTrimLineWindow(bounds, startScreen, (u1 - u0) / (bounds.Right - bounds.Left),
-                        document.Application.ShortCurveTolerance, "First-point elevation locked (native snaps enabled)");
+                    first -= normal * (first - view.Origin).DotProduct(normal);
+                    var anchorU = first.DotProduct(right); var anchorV = first.DotProduct(up);
+                    var startScreen = new ScreenPosition(bounds.Left + (anchorU - u0) / (u1 - u0) * (bounds.Right - bounds.Left),
+                        bounds.Bottom - (anchorV - v0) / (v1 - v0) * (bounds.Bottom - bounds.Top));
+                    if (!bounds.Contains(startScreen)) throw new InvalidOperationException("The chosen point is outside the viewport. Zoom/pan to it and restart.");
+                    var mapping = new BomTrimScreenMapping(startScreen.X, startScreen.Y,
+                        (u1 - u0) / (bounds.Right - bounds.Left), (v1 - v0) / (bounds.Bottom - bounds.Top));
+                    var lineInput = new BomTrimLineWindow(bounds, startScreen, mapping, anchorU, anchorV, document.Application.ShortCurveTolerance);
                     _ = new WindowInteropHelper(lineInput) { Owner = application.MainWindowHandle };
                     if (lineInput.ShowDialog() != true) return Result.Cancelled;
-                    var endpoint = BomTrimLineSpan.Endpoint(new(first.X * 304.8, first.Y * 304.8, first.Z * 304.8),
-                        new(horizontalRight.X, horizontalRight.Y, 0), lineInput.SignedWidth * 304.8);
-                    var second = new XYZ(endpoint.X / 304.8, endpoint.Y / 304.8, first.Z);
-                    stroke = new(first.Z, first.DotProduct(right), second.DotProduct(right));
+                    stroke = new(anchorU, anchorV, lineInput.EndU, lineInput.EndV);
                     stroke.Validate();
                 }
                 finally

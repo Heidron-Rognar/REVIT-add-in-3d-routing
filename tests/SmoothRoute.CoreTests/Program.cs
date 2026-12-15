@@ -1743,32 +1743,39 @@ Check("custom rectangular fitting comparison rejects invalid dimensions and fram
     Assert(!DuctGeometry.SameRectangularOpening(600, 500, x, y, 600, 500, x, y, double.NaN));
     Assert(!DuctGeometry.SameRectangularOpening(600, 500, x with { X = double.NaN }, y, 600, 500, x, y, 0.001));
 });
-Check("finite samurai stroke cuts only projected centerline hits within its drawn span", () =>
+Check("finite 2D cut stroke intersects horizontal, vertical and diagonal projected centerlines", () =>
 {
-    var stroke = new BomCutStroke(50, 10, 30);
-    Assert(stroke.Crosses(0, 100, 20, 20, out var t) && t == 0.5);
-    Assert(!stroke.Crosses(0, 100, 31, 31, out _));
-    Assert(!stroke.Crosses(0, 100, 9, 9, out _));
-    Assert(!stroke.Crosses(60, 100, 20, 20, out _));
-    Assert(!stroke.Crosses(50, 50, 0, 100, out _));
-    Assert(!stroke.Crosses(0, 0, 0, 100, out _));
-    Assert(stroke.Crosses(0, 100, -20, 60, out t) && t == 0.5); // use intersection, not endpoints/bounds
-    Assert(!stroke.Crosses(0, 100, -100, 110, out _)); // bounds overlap span, hit U=5 does not
+    // The previous elevation-plane cutter could not cut a horizontal pipe at all.
+    var verticalStroke = new BomCutStroke(5, -10, 5, 10);
+    Assert(verticalStroke.Crosses(0, 0, 10, 0, out var t) && t == 0.5);
+    Assert(verticalStroke.Crosses(10, 0, 0, 0, out t) && t == 0.5); // reversed run
+    Assert(!verticalStroke.Crosses(0, 1, 4, 1, out _)); // stroke does not reach run
+    Assert(!verticalStroke.Crosses(6, -2, 6, 2, out _)); // projected parallel line
+    Assert(!verticalStroke.Crosses(5, -3, 5, 3, out _)); // coincident/overlapping: no unique crossing
+    var diagonal = new BomCutStroke(0, 0, 10, 10);
+    Assert(diagonal.Crosses(0, 10, 10, 0, out t) && Math.Abs(t - 0.5) < 1e-12);
+    Assert(!diagonal.Crosses(-5, 15, -1, 11, out _)); // bounding boxes cannot substitute for a finite intersection
 });
-Check("finite samurai stroke supports reverse drawing, reverse runs, endpoints and rotated-view U coordinates", () =>
+Check("finite 2D cut stroke supports reversed drawing, endpoint hits and validation", () =>
 {
-    foreach (var stroke in new[] { new BomCutStroke(-50, -30, -10), new BomCutStroke(-50, -10, -30) })
+    foreach (var stroke in new[] { new BomCutStroke(-30, -10, -30, 10), new BomCutStroke(-30, 10, -30, -10) })
     {
-        Assert(stroke.Crosses(-100, 0, -60, 20, out var t) && t == 0.5);
-        Assert(stroke.Crosses(0, -100, 20, -60, out t) && t == 0.5);
-        Assert(stroke.Crosses(-100, 0, -30, -30, out _));
-        Assert(stroke.Crosses(-100, 0, -10, -10, out _));
-        Assert(stroke.Gap.GapLength == BomGapCut.GapFeet);
+        Assert(stroke.Crosses(-50, 0, -10, 0, out var t) && t == 0.5);
+        Assert(stroke.Crosses(-30, -20, -30, 0, out t) && t == 1);
     }
-    Reject(() => new BomCutStroke(0, 0, 0).Validate());
-    Reject(() => new BomCutStroke(double.NaN, 0, 1).Validate());
-    Reject(() => new BomCutStroke(0, 0, double.PositiveInfinity).Validate());
-    Reject(() => new BomCutStroke(0, 0, 1).Crosses(0, double.NaN, 0, 1, out _));
+    Reject(() => new BomCutStroke(0, 0, 0, 0).Validate());
+    Reject(() => new BomCutStroke(double.NaN, 0, 1, 1).Validate());
+    Reject(() => new BomCutStroke(0, 0, double.PositiveInfinity, 1).Validate());
+    Reject(() => new BomCutStroke(0, 0, 1, 1).Crosses(0, double.NaN, 0, 1, out _));
+});
+Check("finite screen mapping follows both axes and accounts for screen-down Y", () =>
+{
+    var mapping = new BomTrimScreenMapping(100, 200, 0.5, 0.25);
+    var point = mapping.ViewPointAt(120, 160, 10, 20);
+    Assert(point.X == 20 && point.Y == 30);
+    point = mapping.ViewPointAt(80, 240, 10, 20);
+    Assert(point.X == 0 && point.Y == 10);
+    Reject(() => new BomTrimScreenMapping(0, 0, 0, 1).ViewPointAt(1, 1, 0, 0));
 });
 Check("finite samurai stroke rejects off-crop hits including nonrectangular crop corners", () =>
 {
@@ -1792,12 +1799,13 @@ Check("finite samurai stroke respects near/far depth rather than an infinite cut
     Reject(() => BomCutCrop.InDepth(0, 1, -1, true));
     Reject(() => BomCutCrop.InDepth(double.NaN, -10, 0, true));
 });
-Check("BOM gap keeps two pieces with one millimetre centered on a vertical crossing", () =>
+Check("BOM gap keeps two pieces with one millimetre centered on a projected stroke crossing", () =>
 {
-    var plan = BomGapGeometry.Plan(new(50, 1), 0, 100, 100, 3);
+    var plan = BomGapGeometry.PlanAtFraction(0.5, BomGapCut.GapFeet, 100, 3);
     Assert(plan.Decision == BomGapDecision.Split);
-    Assert(Math.Abs(plan.FirstFraction - 0.495) < 1e-12 && Math.Abs(plan.SecondFraction - 0.505) < 1e-12);
-    Assert(Math.Abs((plan.SecondFraction - plan.FirstFraction) * 100 - 1) < 1e-12);
+    Assert(Math.Abs(plan.FirstFraction - (0.5 - BomGapCut.GapFeet / 200)) < 1e-12);
+    Assert(Math.Abs(plan.SecondFraction - (0.5 + BomGapCut.GapFeet / 200)) < 1e-12);
+    Assert(Math.Abs((plan.SecondFraction - plan.FirstFraction) * 100 - BomGapCut.GapFeet) < 1e-12);
 });
 Check("BOM gap is measured along sloped centerlines and supports reversed endpoint orientation", () =>
 {
@@ -1862,25 +1870,6 @@ Check("BOM straight-only scope excludes fittings, accessories and all other cate
         Assert(!BomTrimScope.Includes(category));
         Assert(!BomTrimScope.IncludesNativeStraight(category, true, true));
     }
-});
-Check("BOM live line span maps physical screen distance in both directions", () =>
-{
-    var mapping = new BomTrimLineSpan(250, 0.01);
-    Assert(mapping.WidthAt(250) == 0 && mapping.WidthAt(350) == 1 && mapping.WidthAt(150) == -1);
-    Assert(new BomTrimLineSpan(-100, 0.5).WidthAt(-120) == -10); // monitor left of origin
-    Reject(() => new BomTrimLineSpan(0, 0).WidthAt(100));
-    Reject(() => new BomTrimLineSpan(0, double.NaN).WidthAt(100));
-    Reject(() => mapping.WidthAt(double.PositiveInfinity));
-});
-Check("BOM line endpoint stays exactly horizontal at first snapped height in rotated elevations", () =>
-{
-    var first = new RoutePoint(100, -200, 3000.125);
-    var endpoint = BomTrimLineSpan.Endpoint(first, new RoutePoint(3, 4, 0.0000001), 1000);
-    Assert(endpoint == new RoutePoint(700, 600, 3000.125));
-    endpoint = BomTrimLineSpan.Endpoint(first, new RoutePoint(0, -1, 0), -500);
-    Assert(endpoint == new RoutePoint(100, 300, first.Z));
-    Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(0, 0, 1), 100));
-    Reject(() => BomTrimLineSpan.Endpoint(first, new RoutePoint(1, 0, 0), double.NaN));
 });
 Check("BOM notification does not reject a completely unchanged tracked fitting", () =>
 {
