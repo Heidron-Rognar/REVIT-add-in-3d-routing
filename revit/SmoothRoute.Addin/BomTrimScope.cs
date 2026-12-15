@@ -14,24 +14,16 @@ public static class BomTrimScope
         Includes(builtInCategory) && nativeRun && lineLocation;
 }
 
-// UI-independent line-span mapping. First/native-snap elevation is immutable;
-// cursor Y never participates, even if the pointer is far above/below the guide.
-public readonly record struct BomTrimLineSpan(double AnchorScreenX, double FeetPerPixel)
+// UI-independent screen-to-view-plane mapping for the arbitrary-direction stroke.
+public readonly record struct BomTrimScreenMapping(double AnchorScreenX, double AnchorScreenY, double FeetPerPixelX, double FeetPerPixelY)
 {
-    public double WidthAt(double screenX)
+    public RoutePoint ViewPointAt(double screenX, double screenY, double anchorU, double anchorV)
     {
-        if (!double.IsFinite(screenX) || !double.IsFinite(AnchorScreenX) || !double.IsFinite(FeetPerPixel) || FeetPerPixel <= 0)
+        if (!double.IsFinite(screenX) || !double.IsFinite(screenY) || !double.IsFinite(AnchorScreenX) || !double.IsFinite(AnchorScreenY) ||
+            !double.IsFinite(anchorU) || !double.IsFinite(anchorV) || !double.IsFinite(FeetPerPixelX) || !double.IsFinite(FeetPerPixelY) ||
+            FeetPerPixelX <= 0 || FeetPerPixelY <= 0)
             throw new ArgumentException("Invalid cut-line viewport mapping.");
-        var width = (screenX - AnchorScreenX) * FeetPerPixel;
-        if (!double.IsFinite(width)) throw new ArgumentException("Cut-line span exceeds the supported range.");
-        return width;
-    }
-    public static RoutePoint Endpoint(RoutePoint first, RoutePoint viewRight, double width)
-    {
-        var norm = Math.Sqrt(viewRight.X * viewRight.X + viewRight.Y * viewRight.Y);
-        if (!double.IsFinite(norm) || norm <= 1e-12 || !double.IsFinite(width) ||
-            !double.IsFinite(first.X) || !double.IsFinite(first.Y) || !double.IsFinite(first.Z))
-            throw new ArgumentException("Invalid horizontal cut-line geometry.");
-        return new(first.X + viewRight.X / norm * width, first.Y + viewRight.Y / norm * width, first.Z);
+        return new(anchorU + (screenX - AnchorScreenX) * FeetPerPixelX,
+            anchorV - (screenY - AnchorScreenY) * FeetPerPixelY, 0);
     }
 }

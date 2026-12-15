@@ -28,8 +28,8 @@ internal static class BomTrimReader
     {
         if (Protected(element)) return null;
         var line = (Line)((LocationCurve)element.Location).Curve;
-        if (!scope.Crosses(element, line)) return null;
-        var plan = BomGapGeometry.Plan(scope.Stroke.Gap, line.GetEndPoint(0).Z, line.GetEndPoint(1).Z, line.Length, document.Application.ShortCurveTolerance * 1.01);
+        if (!scope.Crosses(element, line, out var fraction)) return null;
+        var plan = BomGapGeometry.PlanAtFraction(fraction, BomGapCut.GapFeet, line.Length, document.Application.ShortCurveTolerance * 1.01);
         if (plan.Decision == BomGapDecision.Unchanged) return null;
         var blocked = EditBlock(element);
         var action = blocked is null && plan.Decision == BomGapDecision.Split ? BomTrimAction.SplitWithGap : BomTrimAction.Skip;

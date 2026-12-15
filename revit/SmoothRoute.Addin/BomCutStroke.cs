@@ -1,30 +1,41 @@
 namespace SmoothRoute;
 
-// A horizontal FINITE stroke in elevation/section coordinates. U is distance
-// along the view's right vector. Depth is deliberately not an all-project plane:
-// the Revit reader additionally enforces active-view visibility/crop/depth.
-public readonly record struct BomCutStroke(double Elevation, double StartU, double EndU)
+// A finite 2D stroke in elevation/section view coordinates. U follows view-right;
+// V follows view-up. Intersections are tested in projection, so horizontal,
+// vertical, diagonal and sloped visible run centerlines all behave like the drawn cut.
+public readonly record struct BomCutStroke(double StartU, double StartV, double EndU, double EndV)
 {
-    public BomGapCut Gap => new(Elevation, BomGapCut.GapFeet);
+    public double Length => Math.Sqrt((EndU - StartU) * (EndU - StartU) + (EndV - StartV) * (EndV - StartV));
     public void Validate()
     {
-        Gap.Validate();
-        if (!double.IsFinite(StartU) || !double.IsFinite(EndU) || Math.Abs(EndU - StartU) <= 1e-7)
+        if (!double.IsFinite(StartU) || !double.IsFinite(StartV) || !double.IsFinite(EndU) || !double.IsFinite(EndV) ||
+            !double.IsFinite(Length) || Length <= 1e-7)
             throw new ArgumentException("Draw a nonzero finite cutting line.");
     }
-    public bool Crosses(double startZ, double endZ, double startU, double endU, out double fraction)
+
+    // Returns the fraction along the projected run at the unique finite 2D
+    // intersection. Parallel/overlapping projections have no unique cut point.
+    public bool Crosses(double runStartU, double runStartV, double runEndU, double runEndV, out double fraction)
     {
         Validate(); fraction = 0;
-        if (!double.IsFinite(startZ) || !double.IsFinite(endZ) || !double.IsFinite(startU) || !double.IsFinite(endU))
+        if (!double.IsFinite(runStartU) || !double.IsFinite(runStartV) || !double.IsFinite(runEndU) || !double.IsFinite(runEndV))
             throw new ArgumentException("Invalid projected straight-run coordinates.");
-        // A coplanar/parallel run has no unique crossing; do not cut it arbitrarily.
-        if (startZ == endZ) return false;
-        fraction = (Elevation - startZ) / (endZ - startZ);
-        if (!double.IsFinite(fraction)) throw new ArgumentException("Invalid stroke intersection.");
-        if (fraction < 0 || fraction > 1) return false;
-        var u = startU * (1 - fraction) + endU * fraction;
-        return u >= Math.Min(StartU, EndU) - 1e-7 && u <= Math.Max(StartU, EndU) + 1e-7;
+        var rx = runEndU - runStartU; var ry = runEndV - runStartV;
+        var sx = EndU - StartU; var sy = EndV - StartV;
+        var denominator = Cross(rx, ry, sx, sy);
+        var scale = Math.Sqrt((rx * rx + ry * ry) * (sx * sx + sy * sy));
+        if (!double.IsFinite(denominator) || !double.IsFinite(scale)) throw new ArgumentException("Invalid projected stroke intersection.");
+        if (scale <= 1e-14 || Math.Abs(denominator) <= 1e-12 * scale) return false;
+        var qx = StartU - runStartU; var qy = StartV - runStartV;
+        var runFraction = Cross(qx, qy, sx, sy) / denominator;
+        var strokeFraction = Cross(qx, qy, rx, ry) / denominator;
+        const double tolerance = 1e-9;
+        if (!double.IsFinite(runFraction) || !double.IsFinite(strokeFraction)) throw new ArgumentException("Invalid projected stroke intersection.");
+        if (runFraction < -tolerance || runFraction > 1 + tolerance || strokeFraction < -tolerance || strokeFraction > 1 + tolerance) return false;
+        fraction = Math.Clamp(runFraction, 0, 1);
+        return true;
     }
+    private static double Cross(double ax, double ay, double bx, double by) => ax * by - ay * bx;
 }
 
 // View-local crop polygon and section/elevation depth interval.

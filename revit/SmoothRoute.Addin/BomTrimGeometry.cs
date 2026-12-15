@@ -15,8 +15,8 @@ public readonly record struct BomGapPlan(BomGapDecision Decision, double FirstFr
 
 public static class BomGapGeometry
 {
-    // All lengths/coordinates use the same units. Gap is along the centerline,
-    // NOT the vertical separation for a sloped run. Both outer pieces are kept.
+    // Legacy plane-based planner remains available for geometry checks. The live
+    // cutter uses projected stroke intersections and PlanAtFraction below.
     public static BomGapPlan Plan(BomGapCut cut, double startZ, double endZ, double length, double minimumSegment)
     {
         cut.Validate();
@@ -29,8 +29,19 @@ public static class BomGapGeometry
                 : new(BomGapDecision.Unchanged, 0, 0, "Run does not cross the plane.");
         var center = (cut.Elevation - startZ) / (endZ - startZ);
         if (!double.IsFinite(center)) throw new ArgumentException("Invalid plane intersection.");
-        if (center < 0 || center > 1) return new(BomGapDecision.Unchanged, 0, 0, "Run is wholly on one side of the plane.");
-        var half = cut.GapLength / length / 2;
+        return center < 0 || center > 1
+            ? new(BomGapDecision.Unchanged, 0, 0, "Run is wholly on one side of the plane.")
+            : PlanAtFraction(center, cut.GapLength, length, minimumSegment);
+    }
+
+    // Center a gap of the requested length at a 0..1 position along the actual
+    // straight. The position comes from the finite 2D stroke/run intersection.
+    public static BomGapPlan PlanAtFraction(double center, double gapLength, double length, double minimumSegment)
+    {
+        if (!double.IsFinite(center) || center < 0 || center > 1 || !double.IsFinite(gapLength) || gapLength <= 0 ||
+            !double.IsFinite(length) || length <= 0 || !double.IsFinite(minimumSegment) || minimumSegment <= 0)
+            throw new ArgumentException("Invalid straight-run intersection or minimum length.");
+        var half = gapLength / length / 2;
         var first = center - half; var second = center + half;
         if (half <= 0 || first >= second) return new(BomGapDecision.Review, first, second, "The requested gap is not numerically representable on this run.");
         if (first <= 0 || second >= 1 || length * first < minimumSegment || length * (1 - second) < minimumSegment)

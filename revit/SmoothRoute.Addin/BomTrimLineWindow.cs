@@ -1,15 +1,15 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
 namespace SmoothRoute;
 
-// Modal, viewport-aligned SECOND-point input over a camera snapshot. No Revit API
-// in mouse/key/paint callbacks and no hooks or synthetic input. Native snaps choose
-// the first point; only horizontal line span is chosen here. Owner is disabled, so
-// native pan/zoom cannot invalidate the fixed projection while this overlay is open.
+// Modal, viewport-aligned second-point input. The first point is Revit-snapped;
+// the endpoint is mapped from the live screen cursor into view-right/view-up.
+// No Revit API is called from mouse/key/paint callbacks.
 internal sealed class BomTrimLineWindow : Window
 {
     private readonly Canvas _canvas = new() { Background = new SolidColorBrush(Color.FromArgb(2, 0, 0, 0)), ClipToBounds = true, Focusable = true, Cursor = Cursors.Cross };
@@ -18,33 +18,36 @@ internal sealed class BomTrimLineWindow : Window
     private readonly TextBlock _span = new() { Foreground = Brushes.White, Margin = new Thickness(0, 6, 0, 0) };
     private readonly ScreenBounds _bounds;
     private readonly ScreenPosition _start;
-    private readonly BomTrimLineSpan _mapping;
-    private readonly double _minimum;
-    public double SignedWidth { get; private set; }
+    private readonly BomTrimScreenMapping _mapping;
+    private readonly double _anchorU, _anchorV, _minimum;
+    public double EndU { get; private set; }
+    public double EndV { get; private set; }
+    public double SpanFeet { get; private set; }
 
-    public BomTrimLineWindow(ScreenBounds bounds, ScreenPosition start, double feetPerPixel, double minimum, string elevationSource)
+    public BomTrimLineWindow(ScreenBounds bounds, ScreenPosition start, BomTrimScreenMapping mapping,
+        double anchorU, double anchorV, double minimum)
     {
-        _bounds = bounds; _start = start; _mapping = new(start.X, feetPerPixel); _minimum = minimum;
-        _ = _mapping.WidthAt(start.X);
-        if (!double.IsFinite(start.Y) || !bounds.Contains(start) || !double.IsFinite(minimum) || minimum <= 0)
-            throw new ArgumentException("Invalid horizontal line preview.");
-        Title = "SmoothRoute — Draw horizontal 1 mm gap center"; WindowStyle = WindowStyle.None;
+        _bounds = bounds; _start = start; _mapping = mapping; _anchorU = anchorU; _anchorV = anchorV; _minimum = minimum;
+        _ = mapping.ViewPointAt(start.X, start.Y, anchorU, anchorV);
+        if (!double.IsFinite(anchorU) || !double.IsFinite(anchorV) || !double.IsFinite(minimum) || minimum <= 0 || !bounds.Contains(start))
+            throw new ArgumentException("Invalid cut-line viewport mapping.");
+        Title = "SmoothRoute — Draw cut line"; WindowStyle = WindowStyle.None;
         AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
         Content = _canvas; _canvas.Children.Add(_line); _canvas.Children.Add(_anchor);
         var text = new StackPanel();
-        text.Children.Add(new TextBlock { Text = "1 mm GAP · VISIBLE STRAIGHTS · FINITE LINE", Foreground = Brushes.LightCyan, FontWeight = FontWeights.Bold });
-        text.Children.Add(new TextBlock { Text = elevationSource + "\nMove to extend the red line; CLICK TO CUT.\nHeight stays at the first snap. Esc/right-click cancels.\nOnly visible crossing straights inside this span are cut.\nBoth pieces stay. Zoom/pan before starting. Use a project copy.", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = "FINITE CUT LINE · 1 MM GAP", Foreground = Brushes.LightCyan, FontWeight = FontWeights.Bold });
+        text.Children.Add(new TextBlock { Text = "Move in any direction; CLICK to cut every visible straight centerline crossed by the red segment.\nBoth pieces stay with open gap ends. Esc/right-click cancels. Use a project copy.", Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
         text.Children.Add(_span);
-        var hud = new Border { Child = text, Background = new SolidColorBrush(Color.FromArgb(235, 22, 36, 51)), Padding = new Thickness(12), IsHitTestVisible = false, MaxWidth = 480 };
+        var hud = new Border { Child = text, Background = new SolidColorBrush(Color.FromArgb(235, 22, 36, 51)), Padding = new Thickness(12), IsHitTestVisible = false, MaxWidth = 520 };
         Canvas.SetLeft(hud, 12); Canvas.SetTop(hud, 12); _canvas.Children.Add(hud);
         SourceInitialized += (_, _) => Place();
-        Loaded += (_, _) => { Place(); _canvas.Focus(); Draw(_canvas.PointToScreen(Mouse.GetPosition(_canvas)).X); };
-        _canvas.MouseMove += (_, e) => Draw(_canvas.PointToScreen(e.GetPosition(_canvas)).X);
+        Loaded += (_, _) => { Place(); _canvas.Focus(); Draw(_canvas.PointToScreen(Mouse.GetPosition(_canvas))); };
+        _canvas.MouseMove += (_, e) => Draw(_canvas.PointToScreen(e.GetPosition(_canvas)));
         _canvas.MouseLeftButtonDown += (_, e) =>
         {
-            e.Handled = true; Draw(_canvas.PointToScreen(e.GetPosition(_canvas)).X);
-            if (Math.Abs(SignedWidth) > _minimum) DialogResult = true;
-            else _span.Text = "Line is too short. Move farther across the view, then click.";
+            e.Handled = true; Draw(_canvas.PointToScreen(e.GetPosition(_canvas)));
+            if (SpanFeet > _minimum) DialogResult = true;
+            else _span.Text = "Line is too short. Move farther, then click.";
         };
         _canvas.MouseRightButtonDown += (_, e) => { e.Handled = true; DialogResult = false; };
         _canvas.PreviewMouseWheel += (_, e) => e.Handled = true;
@@ -57,13 +60,16 @@ internal sealed class BomTrimLineWindow : Window
         var size = transform.Transform(new Vector(_bounds.Right - _bounds.Left, _bounds.Bottom - _bounds.Top));
         Left = corner.X; Top = corner.Y; Width = Math.Max(1, size.X); Height = Math.Max(1, size.Y);
     }
-    private void Draw(double screenX)
+    private void Draw(Point screen)
     {
-        SignedWidth = _mapping.WidthAt(screenX);
+        var endpoint = _mapping.ViewPointAt(screen.X, screen.Y, _anchorU, _anchorV);
+        EndU = endpoint.X; EndV = endpoint.Y;
+        var du = EndU - _anchorU; var dv = EndV - _anchorV;
+        SpanFeet = Math.Sqrt(du * du + dv * dv);
         var start = _canvas.PointFromScreen(new Point(_start.X, _start.Y));
-        var end = _canvas.PointFromScreen(new Point(screenX, _start.Y));
-        _line.X1 = start.X; _line.Y1 = _line.Y2 = start.Y; _line.X2 = end.X;
+        var end = _canvas.PointFromScreen(screen);
+        _line.X1 = start.X; _line.Y1 = start.Y; _line.X2 = end.X; _line.Y2 = end.Y;
         Canvas.SetLeft(_anchor, start.X - 5); Canvas.SetTop(_anchor, start.Y - 5);
-        _span.Text = $"Line span: {Math.Abs(SignedWidth) * 304.8:0.###} mm · elevation locked";
+        _span.Text = $"Line span: {SpanFeet * 304.8:0.###} mm · ΔU {((EndU - _anchorU) * 304.8):0.###}, ΔV {((EndV - _anchorV) * 304.8):0.###} mm";
     }
 }

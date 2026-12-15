@@ -74,7 +74,7 @@ internal static class BomTrimOperation
             {
                 if (transaction.Start() != TransactionStatus.Started) throw new InvalidOperationException("Could not start split-with-gap.");
                 var failures = BomTrimFailures.Configure(transaction);
-                result = Split(document, run, scope.Stroke.Gap, audit);
+                result = Split(document, run, scope, audit);
                 ValidateResult(document, result); // verify before AND after commit/updaters
                 audit.RequiresObservation = true;
                 failures.Commit(transaction);
@@ -82,7 +82,7 @@ internal static class BomTrimOperation
             ValidateResult(document, result);
             audit.Validate();
             if (group.Assimilate() != TransactionStatus.Committed) throw new InvalidOperationException("Could not finalize this gap split.");
-            return new(item.Id, item.Category, item.Name, "Split with 1 mm gap", $"Both pieces kept: IDs {result.First.Value} and {result.Second.Value}. Gap is 1 mm along the centerline, centered at the drawn elevation; both gap ends open. No outside-side deletion." + audit.AuxiliarySummary, result.First.Value == item.Id ? result.Second.Value : result.First.Value);
+            return new(item.Id, item.Category, item.Name, "Split with 1 mm gap", $"Both pieces kept: IDs {result.First.Value} and {result.Second.Value}. Gap is 1 mm along the centerline, centered at the drawn stroke intersection; both gap ends open. No outside-side deletion." + audit.AuxiliarySummary, result.First.Value == item.Id ? result.Second.Value : result.First.Value);
         }
         catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { throw; }
@@ -99,14 +99,15 @@ internal static class BomTrimOperation
                 throw new InvalidOperationException("Could not restore a gap-split check. Do not save; reopen the BOM copy.");
         }
     }
-    private static GapResult Split(Document document, MEPCurve run, BomGapCut cut, BomTrimAudit audit)
+    private static GapResult Split(Document document, MEPCurve run, BomCutViewScope scope, BomTrimAudit audit)
     {
         var line = (Line)((LocationCurve)run.Location).Curve;
-        var plan = BomGapGeometry.Plan(cut, line.GetEndPoint(0).Z, line.GetEndPoint(1).Z, line.Length, document.Application.ShortCurveTolerance * 1.01);
+        if (!scope.Crosses(run, line, out var centerFraction)) throw new InvalidOperationException("Run no longer intersects the finite cut stroke in the active view.");
+        var plan = BomGapGeometry.PlanAtFraction(centerFraction, BomGapCut.GapFeet, line.Length, document.Application.ShortCurveTolerance * 1.01);
         if (plan.Decision != BomGapDecision.Split) throw new InvalidOperationException(plan.Reason);
         var a = line.GetEndPoint(0); var b = line.GetEndPoint(1);
         var gapA = line.Evaluate(plan.FirstFraction, true); var gapB = line.Evaluate(plan.SecondFraction, true);
-        var center = line.Evaluate((plan.FirstFraction + plan.SecondFraction) / 2, true);
+        var center = line.Evaluate(centerFraction, true);
         var originalLength = line.Length; var oldType = run.GetTypeId(); var oldLevel = run.LevelId;
         var oldSystem = SystemType(run); var profile = Profiles(run);
         var outerFrameA = BomTrimStateReader.Port(EndAt(run, a)); var outerFrameB = BomTrimStateReader.Port(EndAt(run, b));
