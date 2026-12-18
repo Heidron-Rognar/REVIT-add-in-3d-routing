@@ -123,6 +123,47 @@ jobs:
             '{name:"table-scope-diagnostics",head_sha:$sha,status:"completed",conclusion:"success",output:{title:"Table scope diagnostics",summary:$body}}' > scope-payload.json
           gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input scope-payload.json > /dev/null
 
+  wpf-probe:
+    name: Temporary WPF table compile
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile WPF table sources
+        shell: bash
+        run: |
+          cat > /tmp/TableWpfProbe.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWPF>true</UseWPF>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="${{ github.workspace }}/revit/SmoothRoute.Addin/TableModel.cs" Link="TableModel.cs" />
+              <Compile Include="${{ github.workspace }}/revit/SmoothRoute.Addin/TableLayout.cs" Link="TableLayout.cs" />
+              <Compile Include="${{ github.workspace }}/revit/SmoothRoute.Addin/TableSerialization.cs" Link="TableSerialization.cs" />
+              <Compile Include="${{ github.workspace }}/revit/SmoothRoute.Addin/TableVectorText.cs" Link="TableVectorText.cs" />
+              <Compile Include="${{ github.workspace }}/revit/SmoothRoute.Addin/TableWindow.cs" Link="TableWindow.cs" />
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet build /tmp/TableWpfProbe.csproj --nologo > /tmp/table-wpf.log 2>&1
+      - name: Publish temporary WPF diagnostics
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '```'; tail -100 /tmp/table-wpf.log; echo '```'; } > wpf-detail.md
+          jq -n --arg sha "${GITHUB_SHA}" --rawfile body wpf-detail.md \
+            '{name:"table-wpf-diagnostics",head_sha:$sha,status:"completed",conclusion:"success",output:{title:"WPF table diagnostics",summary:$body}}' > wpf-payload.json
+          gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input wpf-payload.json > /dev/null
+
   browser-lab:
     name: Browser lab
     runs-on: ubuntu-latest
