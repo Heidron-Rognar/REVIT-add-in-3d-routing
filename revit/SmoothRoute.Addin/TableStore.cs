@@ -19,7 +19,8 @@ internal static class TableStore
     {
         if (ExistingSchema is { } existing) return existing;
         var builder = new SchemaBuilder(SchemaId);
-        builder.SetSchemaName("SmoothRoute.Tables");
+        // Revit storage names must be C++ identifiers; periods are not accepted.
+        builder.SetSchemaName("SmoothRouteTables");
         builder.SetDocumentation("Saved SmoothRoute table contents and native representation metadata.");
         builder.SetReadAccessLevel(AccessLevel.Public);
         builder.SetWriteAccessLevel(AccessLevel.Public);
