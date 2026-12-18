@@ -93,6 +93,27 @@ jobs:
             echo "their Revit namespace. Signatures and members still need the host build."
           } >> "$GITHUB_STEP_SUMMARY"
 
+  roslyn-scope-probe:
+    name: Temporary Roslyn scope probe
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile table sources for scope diagnostics
+        run: |
+          set -o pipefail
+          csc=$(find "$DOTNET_ROOT/sdk" -path '*/Roslyn/bincore/csc.dll' | sort -V | tail -n 1)
+          dotnet "$csc" -nologo -target:library -out:/tmp/table-scope.dll revit/SmoothRoute.Addin/Table*.cs > /tmp/table-scope.log 2>&1 || true
+          echo "Compiler diagnostics (scope errors and first other errors):"
+          grep -E 'error CS' /tmp/table-scope.log | head -40 || true
+          if grep -q 'error CS0136' /tmp/table-scope.log; then
+            echo 'Nested declaration scope errors found.'
+            exit 1
+          fi
+          echo 'No CS0136 diagnostics found.'
+
   browser-lab:
     name: Browser lab
     runs-on: ubuntu-latest

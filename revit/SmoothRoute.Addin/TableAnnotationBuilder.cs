@@ -199,17 +199,17 @@ internal static class TableAnnotationBuilder
                 var build = builds[row, column]!; var rectangle = rectangles[row * model.ColumnCount + column];
                 if (build.Note is { } note)
                 {
-                    var x = build.Cell.HorizontalAlignment switch
+                    var textX = build.Cell.HorizontalAlignment switch
                     {
                         TableHorizontalAlignment.Left => rectangle.Left + padding,
                         TableHorizontalAlignment.Center => rectangle.Left + rectangle.Width / 2,
                         TableHorizontalAlignment.Right => rectangle.Right - padding,
                         _ => throw new InvalidOperationException("Justified cells must use word layout.")
                     };
-                    var y = TableLayout.VerticalBlockTop(rectangle.Top, rectangle.Height, padding, note.Height, build.Cell.VerticalAlignment);
+                    var textY = TableLayout.VerticalBlockTop(rectangle.Top, rectangle.Height, padding, note.Height, build.Cell.VerticalAlignment);
                     note.HorizontalAlignment = RevitHorizontal(build.Cell.HorizontalAlignment);
                     note.VerticalAlignment = VerticalTextAlignment.Top;
-                    note.Coord = frame.PaperPoint(x, y);
+                    note.Coord = frame.PaperPoint(textX, textY);
                 }
                 else if (build.Lines is { } lines)
                 {
