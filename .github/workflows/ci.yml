@@ -3,7 +3,7 @@ name: CI
 # Headless pre-flight so a change can be sanity-checked without opening Revit.
 #
 # What this CAN prove on a hosted runner:
-#   * every Revit-free geometry/decision check passes (122+ checks, no Revit needed)
+#   * every Revit-free geometry/table/decision check passes (no Revit needed)
 #   * all C# sources still parse
 #   * the browser lab typechecks and its routing tests pass
 #
@@ -64,7 +64,7 @@ jobs:
             echo ""
             echo "Covers route normalisation, plane/Ortho/diagonal snapping, branch and wye angles,"
             echo "45 and 90 degree bend modes, the suggestion scoring engine, clash clearance,"
-            echo "source/finish pre-flight wording, pipe lengthening and BOM state."
+            echo "source/finish pre-flight wording, pipe lengthening, BOM state, and saved-table model/layout/persistence logic."
             echo "Cannot cover anything needing RevitAPI.dll, real fitting content or a transaction —"
             echo "those are the in-host smoke tests in docs/testing.md."
           } >> "$GITHUB_STEP_SUMMARY"
