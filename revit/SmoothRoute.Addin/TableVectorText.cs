@@ -27,14 +27,20 @@ internal static class TableVectorText
     private const double FlatteningTolerance = 0.15; // editor pixels
 
     public static TableVectorCellText Measure(string? text, double contentWidth,
-        TableHorizontalAlignment horizontalAlignment)
+        TableHorizontalAlignment horizontalAlignment, TableTextStyle? style = null)
     {
         if (!double.IsFinite(contentWidth) || contentWidth <= 0)
             throw new ArgumentException("Text needs a positive usable cell width.", nameof(contentWidth));
         var value = TableLayout.NormalizeLineBreaks(text);
         if (value.Length == 0) return new TableVectorCellText(WpfGeometry.Empty, 0, true);
+        var effectiveStyle = style is null || style.IsLegacyDefault ? new TableTextStyle() : style.Clone();
+        effectiveStyle.Validate();
+        var typeface = new Typeface(new FontFamily(effectiveStyle.FontFamily),
+            effectiveStyle.Italic ? FontStyles.Italic : FontStyles.Normal,
+            effectiveStyle.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
+        var brush = new SolidColorBrush(Color.FromRgb((byte)effectiveStyle.Red, (byte)effectiveStyle.Green, (byte)effectiveStyle.Blue));
         var formatted = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface("Segoe UI"), EditorFontSize, Brushes.Black, 1d)
+            typeface, EditorFontSize, brush, 1d)
         {
             // MaxTextWidth enables automatic wrapping for FormattedText.
             MaxTextWidth = contentWidth,

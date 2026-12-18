@@ -109,7 +109,7 @@ public sealed class TableCommand : IExternalCommand
         var controller = TableStore.ResolveController(ui.Document, selected);
         if (controller is null)
         {
-            TaskDialog.Show("SmoothRoute Tables", "That element is not a SmoothRoute table. Run the command again and select a table or its detail-group member.");
+            TaskDialog.Show("SmoothRoute Tables", "That element is not a SmoothRoute table. Run the command again and select a table or one of its group members.");
             return null;
         }
         var record = TableStore.Read(controller);
@@ -191,7 +191,7 @@ public sealed class TableCommand : IExternalCommand
             CommonButtons = TaskDialogCommonButtons.Cancel
         };
         dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Create table", "Choose the initial rows and columns, enter cell text and alignment, then pick a top-left point.");
-        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Edit existing table", "Select a saved table or one of its detail-group members, then revise its cells, sizes, rows, or columns.");
+        dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "Edit existing table", "Select a saved table or one of its group members, then revise its cells, text styles, sizes, rows, or columns.");
         dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink3, "Delete table", "Select a saved table or one of its detail-group members and delete it with one Undo step.");
         return dialog.Show() switch
         {

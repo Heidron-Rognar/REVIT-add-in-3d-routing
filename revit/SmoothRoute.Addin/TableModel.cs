@@ -3,23 +3,72 @@ namespace SmoothRoute;
 public enum TableHorizontalAlignment { Left, Center, Right, Justify }
 public enum TableVerticalAlignment { Top, Center, Bottom }
 
+// Text styling is kept independent of WPF and Revit. Color uses the familiar
+// 0xRRGGBB representation; Revit's packed color conversion is explicit below.
+// A null style on a TableCell means "use the existing project/table default".
+public sealed class TableTextStyle
+{
+    public const string DefaultFontFamily = "Segoe UI";
+    public const int DefaultColor = 0x000000;
+    public const int MaxFontFamilyLength = 256;
+
+    public string FontFamily { get; set; } = DefaultFontFamily;
+    public int Color { get; set; } = DefaultColor;
+    public bool Bold { get; set; }
+    public bool Italic { get; set; }
+    // True only for the explicit defaults materialized while migrating a
+    // version-1 payload. It preserves the old native representation until the
+    // user chooses a new style; it is not a general style override flag.
+    public bool IsLegacyDefault { get; set; }
+
+    public int Red => (Color >> 16) & 0xff;
+    public int Green => (Color >> 8) & 0xff;
+    public int Blue => Color & 0xff;
+
+    public TableTextStyle Clone() => new()
+    {
+        FontFamily = FontFamily, Color = Color, Bold = Bold, Italic = Italic, IsLegacyDefault = IsLegacyDefault
+    };
+
+    // A stable, delimiter-safe key lets the annotation builder reuse a duplicated
+    // TextNoteType without putting an arbitrary font name in a Revit type name.
+    public string CacheKey => FontFamily + "\u001f" + Color + "\u001f" + (Bold ? "1" : "0") + "\u001f" + (Italic ? "1" : "0") + "\u001f" + (IsLegacyDefault ? "L" : "C");
+
+    public int ToRevitColorParameterValue() => Red + (Green << 8) + (Blue << 16);
+
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(FontFamily))
+            throw new ArgumentException("A table cell font family cannot be empty.", nameof(FontFamily));
+        if (FontFamily.Length > MaxFontFamilyLength || FontFamily.Any(char.IsControl))
+            throw new ArgumentException("A table cell font family is not valid.", nameof(FontFamily));
+        if (Color < 0 || Color > 0xffffff)
+            throw new ArgumentException("A table cell color must be a 24-bit RGB value.", nameof(Color));
+        if (IsLegacyDefault && (FontFamily != DefaultFontFamily || Color != DefaultColor || Bold || Italic))
+            throw new ArgumentException("Legacy default styles must retain the original default font and color.", nameof(IsLegacyDefault));
+    }
+}
+
 // A cell is deliberately independent of WPF and Revit. The editor and the native
-// builder share the same values, so alignment and resizing survive the round trip.
+// builder share the same values, so alignment, styling and resizing survive the round trip.
 public sealed class TableCell
 {
     public string Text { get; set; } = "";
     public TableHorizontalAlignment HorizontalAlignment { get; set; } = TableHorizontalAlignment.Left;
     public TableVerticalAlignment VerticalAlignment { get; set; } = TableVerticalAlignment.Center;
+    public TableTextStyle? Style { get; set; }
 
     public TableCell() { }
     public TableCell(string text, TableHorizontalAlignment horizontal = TableHorizontalAlignment.Left,
-        TableVerticalAlignment vertical = TableVerticalAlignment.Center)
+        TableVerticalAlignment vertical = TableVerticalAlignment.Center, TableTextStyle? style = null)
     {
         Text = text ?? "";
         HorizontalAlignment = horizontal;
         VerticalAlignment = vertical;
+        Style = style?.Clone();
     }
-    public TableCell Clone() => new(Text, HorizontalAlignment, VerticalAlignment);
+    public TableTextStyle GetEffectiveStyle() => Style?.Clone() ?? new TableTextStyle();
+    public TableCell Clone() => new(Text, HorizontalAlignment, VerticalAlignment, Style);
 }
 
 public sealed class TableModel
@@ -143,6 +192,12 @@ public sealed class TableModel
         var cell = Cell(row, column); cell.HorizontalAlignment = horizontal; cell.VerticalAlignment = vertical;
     }
 
+    public void SetStyle(int row, int column, TableTextStyle? style)
+    {
+        style?.Validate();
+        Cell(row, column).Style = style?.Clone();
+    }
+
     public void Validate()
     {
         ValidateDimensions(RowCount, ColumnCount);
@@ -157,6 +212,7 @@ public sealed class TableModel
                 if (cell.Text.Length > MaxCellTextLength) throw new InvalidOperationException("A table cell is too long.");
                 if (!Enum.IsDefined(cell.HorizontalAlignment) || !Enum.IsDefined(cell.VerticalAlignment))
                     throw new InvalidOperationException("A table cell has an invalid alignment.");
+                cell.Style?.Validate();
             }
     }
 

@@ -58,9 +58,24 @@ internal sealed class TableWindow : Window
     private readonly Grid _grid = new() { Background = Brushes.White, ClipToBounds = true };
     private readonly List<List<TextBox>> _editors = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly ComboBox _fontFamily = new()
+    {
+        IsEditable = true, MinWidth = 170, MaxWidth = 250, VerticalContentAlignment = VerticalAlignment.Center,
+        Background = Brushes.White, Foreground = Brushes.Black
+    };
+    private readonly CheckBox _bold = new() { Content = "Bold", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly CheckBox _italic = new() { Content = "Italic", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly Button _colorButton = new()
+    {
+        Content = "Text color", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2)
+    };
+    private readonly TextBlock _styleStatus = new() { Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4) };
     private int _selectedRow;
     private int _selectedColumn;
+    private int _selectedColor = TableTextStyle.DefaultColor;
     private bool _rebuilding;
+    private bool _updatingStyleControls;
+    private bool _fontDirty;
 
     public TableModel Table => _model;
 
@@ -76,7 +91,7 @@ internal sealed class TableWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         heading.Children.Add(new TextBlock { Text = isEdit ? "Revise saved table" : "Table editor", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Type in any cell. Drag the narrow border between columns to make room for text. Alignment buttons apply to the focused cell. After saving, drag the table in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "Type in any cell. Drag the narrow border between columns to make room for text. Alignment and font controls apply to the focused cell only. After saving, drag the table in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
         var structure = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -97,6 +112,26 @@ internal sealed class TableWindow : Window
         alignment.Children.Add(Button("Center", () => AlignVertical(TableVerticalAlignment.Center)));
         alignment.Children.Add(Button("Bottom", () => AlignVertical(TableVerticalAlignment.Bottom)));
         DockPanel.SetDock(alignment, Dock.Top); root.Children.Add(alignment);
+
+        var formatting = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        formatting.Children.Add(Label("Font"));
+        foreach (var family in Fonts.SystemFontFamilies.OrderBy(family => family.Source, StringComparer.OrdinalIgnoreCase))
+            _fontFamily.Items.Add(family.Source);
+        if (!_fontFamily.Items.Contains(TableTextStyle.DefaultFontFamily))
+            _fontFamily.Items.Insert(0, TableTextStyle.DefaultFontFamily);
+        formatting.Children.Add(_fontFamily);
+        formatting.Children.Add(_bold);
+        formatting.Children.Add(_italic);
+        formatting.Children.Add(_colorButton);
+        formatting.Children.Add(Button("Use project default", ClearStyle));
+        formatting.Children.Add(_styleStatus);
+        DockPanel.SetDock(formatting, Dock.Top); root.Children.Add(formatting);
+        _fontFamily.SelectionChanged += (_, _) => ApplyTextStyle();
+        _fontFamily.LostKeyboardFocus += (_, _) => ApplyTextStyle();
+        _fontFamily.TextChanged += (_, _) => { if (!_updatingStyleControls && !_rebuilding) _fontDirty = true; };
+        _bold.Checked += (_, _) => ApplyTextStyle(); _bold.Unchecked += (_, _) => ApplyTextStyle();
+        _italic.Checked += (_, _) => ApplyTextStyle(); _italic.Unchecked += (_, _) => ApplyTextStyle();
+        _colorButton.Click += (_, _) => ChooseColor();
 
         var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -142,17 +177,21 @@ internal sealed class TableWindow : Window
                     var cellRow = row;
                     var cellColumn = column;
                     var cell = _model.Cell(cellRow, cellColumn);
+                    var style = cell.GetEffectiveStyle();
                     var editor = new TextBox
                     {
                         Text = cell.Text, AcceptsReturn = true, AcceptsTab = false, TextWrapping = TextWrapping.Wrap,
                         TextAlignment = Horizontal(cell.HorizontalAlignment), VerticalContentAlignment = Vertical(cell.VerticalAlignment),
                         Margin = new Thickness(2), Padding = new Thickness(5, 3, 5, 3), BorderThickness = new Thickness(1),
-                        BorderBrush = Brushes.LightGray, Background = Brushes.White, Foreground = Brushes.Black,
-                        FontFamily = new FontFamily("Segoe UI"), FontSize = 14, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        BorderBrush = Brushes.LightGray, Background = Brushes.White, Foreground = TextBrush(style.Color),
+                        FontFamily = new FontFamily(style.FontFamily),
+                        FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
+                        FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal,
+                        FontSize = 14, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                     };
                     Grid.SetRow(editor, row); Grid.SetColumn(editor, column); Panel.SetZIndex(editor, 1);
-                    editor.GotKeyboardFocus += (_, _) => { _selectedRow = cellRow; _selectedColumn = cellColumn; UpdateStatus(); };
+                    editor.GotKeyboardFocus += (_, _) => { _selectedRow = cellRow; _selectedColumn = cellColumn; UpdateStyleControls(); UpdateStatus(); };
                     editor.TextChanged += (_, _) =>
                     {
                         if (_rebuilding) return;
@@ -187,6 +226,7 @@ internal sealed class TableWindow : Window
             UpdateStatus();
         }
         finally { _rebuilding = false; }
+        UpdateStyleControls();
     }
 
     private void ReadColumnWidths()
@@ -202,7 +242,7 @@ internal sealed class TableWindow : Window
     private void SelectCell(int row, int column)
     {
         _selectedRow = Math.Clamp(row, 0, _model.RowCount - 1); _selectedColumn = Math.Clamp(column, 0, _model.ColumnCount - 1);
-        _editors[_selectedRow][_selectedColumn].Focus(); UpdateStatus();
+        _editors[_selectedRow][_selectedColumn].Focus(); UpdateStyleControls(); UpdateStatus();
     }
 
     private void AddRow()
@@ -255,8 +295,110 @@ internal sealed class TableWindow : Window
         _editors[_selectedRow][_selectedColumn].VerticalContentAlignment = Vertical(alignment); UpdateStatus();
     }
 
+    private bool ApplyTextStyle()
+    {
+        if (_rebuilding || _updatingStyleControls) return true;
+        try
+        {
+            var style = new TableTextStyle
+            {
+                FontFamily = _fontFamily.Text.Trim(), Color = _selectedColor,
+                Bold = _bold.IsChecked == true, Italic = _italic.IsChecked == true
+            };
+            style.Validate();
+            _ = new FontFamily(style.FontFamily); // Validate the WPF font name before changing the model.
+            _model.SetStyle(_selectedRow, _selectedColumn, style);
+            ApplyEditorStyle(_editors[_selectedRow][_selectedColumn], style);
+            _fontDirty = false;
+            UpdateStyleControls();
+            UpdateStatus();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Font style was not applied: " + ex.Message;
+            return false;
+        }
+    }
+
+    private void ChooseColor()
+    {
+        if (_fontDirty && !ApplyTextStyle()) return;
+        var cell = _model.Cell(_selectedRow, _selectedColumn);
+        var dialog = new TableColorWindow(this, RgbColor(cell.GetEffectiveStyle().Color));
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var style = cell.GetEffectiveStyle();
+            style.IsLegacyDefault = false;
+            style.Color = RgbValue(dialog.SelectedColor);
+            _model.SetStyle(_selectedRow, _selectedColumn, style);
+            ApplyEditorStyle(_editors[_selectedRow][_selectedColumn], style);
+            UpdateStyleControls(); UpdateStatus();
+        }
+        catch (Exception ex) { _status.Text = "Text color was not applied: " + ex.Message; }
+    }
+
+    private void ClearStyle()
+    {
+        if (_rebuilding || _updatingStyleControls) return;
+        try
+        {
+            _model.SetStyle(_selectedRow, _selectedColumn, null);
+            var style = new TableTextStyle();
+            ApplyEditorStyle(_editors[_selectedRow][_selectedColumn], style);
+            _fontDirty = false;
+            UpdateStyleControls(); UpdateStatus();
+        }
+        catch (Exception ex) { _status.Text = "Default style could not be restored: " + ex.Message; }
+    }
+
+    private static void ApplyEditorStyle(TextBox editor, TableTextStyle style)
+    {
+        editor.Foreground = TextBrush(style.Color);
+        editor.FontFamily = new FontFamily(style.FontFamily);
+        editor.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
+        editor.FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal;
+    }
+
+    private void UpdateStyleControls()
+    {
+        if (_rebuilding || _updatingStyleControls || _editors.Count == 0 ||
+            _selectedRow >= _model.RowCount || _selectedColumn >= _model.ColumnCount) return;
+        _updatingStyleControls = true;
+        try
+        {
+            var cell = _model.Cell(_selectedRow, _selectedColumn);
+            var style = cell.GetEffectiveStyle();
+            _selectedColor = style.Color;
+            _fontFamily.Text = style.FontFamily;
+            _bold.IsChecked = style.Bold;
+            _italic.IsChecked = style.Italic;
+            _colorButton.Content = $"Text color #{style.Color:X6}";
+            _colorButton.Background = new SolidColorBrush(RgbColor(style.Color));
+            _colorButton.Foreground = ContrastingBrush(RgbColor(style.Color));
+            _styleStatus.Text = cell.Style is null ? "Default / project style"
+                : cell.Style.IsLegacyDefault ? "Legacy default" : "Custom cell style";
+            _fontDirty = false;
+        }
+        finally { _updatingStyleControls = false; }
+    }
+
+    private static Brush TextBrush(int rgb) => new SolidColorBrush(RgbColor(rgb));
+
+    private static Color RgbColor(int rgb) => Color.FromRgb((byte)((rgb >> 16) & 0xff), (byte)((rgb >> 8) & 0xff), (byte)(rgb & 0xff));
+
+    private static int RgbValue(Color color) => (color.R << 16) | (color.G << 8) | color.B;
+
+    private static Brush ContrastingBrush(Color color)
+    {
+        var luminance = color.R * 0.299 + color.G * 0.587 + color.B * 0.114;
+        return luminance > 150 ? Brushes.Black : Brushes.White;
+    }
+
     private void Create()
     {
+        if (_fontDirty && !ApplyTextStyle()) return;
         ReadColumnWidths();
         try { _model.Validate(); DialogResult = true; }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
