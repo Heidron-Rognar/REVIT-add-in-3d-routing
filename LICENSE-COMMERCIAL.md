@@ -9,8 +9,8 @@ use or sell it commercially.
 
 - Reading, cloning, forking and modifying the source.
 - Running it for personal, hobby, study, research or testing purposes.
-- Use by a charitable organisation, school, university, public research body, public
-  safety/health body, environmental organisation or government institution (see the
+- Use by a charitable organization, school, university, public research body, public
+  safety/health body, environmental organization or government institution (see the
   "Noncommercial Organizations" section of the license).
 - Distributing your fork or your changes, provided every recipient also gets the license
   and the `Required Notice:` line.
