@@ -164,6 +164,46 @@ jobs:
             '{name:"table-wpf-diagnostics",head_sha:$sha,status:"completed",conclusion:"success",output:{title:"WPF table diagnostics",summary:$body}}' > wpf-payload.json
           gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input wpf-payload.json > /dev/null
 
+  revit-reference-probe:
+    name: Temporary Revit reference compile
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compile add-in against Revit 2026 references
+        shell: bash
+        run: |
+          cat > /tmp/TableRevitProbe.csproj <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWPF>true</UseWPF>
+              <PlatformTarget>x64</PlatformTarget>
+              <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+            </PropertyGroup>
+            <ItemGroup>
+              <Compile Include="${{ github.workspace }}/revit/SmoothRoute.Addin/**/*.cs" />
+              <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="2026.4.0" />
+              <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="2026.4.0" />
+            </ItemGroup>
+          </Project>
+          EOF
+          dotnet build /tmp/TableRevitProbe.csproj --nologo > /tmp/table-revit.log 2>&1
+      - name: Publish temporary Revit diagnostics
+        if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '```'; tail -160 /tmp/table-revit.log; echo '```'; } > revit-detail.md
+          jq -n --arg sha "${GITHUB_SHA}" --rawfile body revit-detail.md \
+            '{name:"table-revit-diagnostics",head_sha:$sha,status:"completed",conclusion:"success",output:{title:"Revit reference diagnostics",summary:$body}}' > revit-payload.json
+          gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input revit-payload.json > /dev/null
+
   browser-lab:
     name: Browser lab
     runs-on: ubuntu-latest
