@@ -90,6 +90,11 @@ public sealed class App : IExternalApplication
             "SmoothRoute.Toggle3DLabels", "Labels\nON", typeof(App).Assembly.Location, typeof(ToggleRouteLabelsCommand).FullName!));
         RibbonImages.Apply(labelsToggle, RibbonIcon.LabelsOn);
         labelsToggle.LongDescription = "Turns all SmoothRoute 3D labels on/off for this Revit session, including live routing measurements and saved labels. No elements or saved label memberships are deleted. The routing panel has the same Show 3D labels switch. Keep labels after Create controls saving, not visibility.";
+        var table = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.Table", "Table", typeof(App).Assembly.Location, typeof(TableCommand).FullName!));
+        RibbonImages.Apply(table, RibbonIcon.Table);
+        table.ToolTip = "Create, revise, or delete a draggable table in 3D, 2D, or on a sheet.";
+        table.LongDescription = "Choose rows and columns, type arbitrary cell text, drag column borders, and apply left/center/right/justify plus top/center/bottom alignment. Orthographic 3D tables use saved wireframe geometry and vector text; 2D and sheet tables use native text notes and detail curves in a draggable detail group. Saved data is stored in the Revit project for reopen/edit revisions. Native plotting and host behavior require validation in Revit.";
         var systemFamilies = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.SystemFamilies", "System\nFamilies", typeof(App).Assembly.Location, typeof(SystemFamilyCommand).FullName!));
         RibbonImages.Apply(systemFamilies, RibbonIcon.SystemFamilies);

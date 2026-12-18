@@ -1,0 +1,174 @@
+namespace SmoothRoute;
+
+public enum TableHorizontalAlignment { Left, Center, Right, Justify }
+public enum TableVerticalAlignment { Top, Center, Bottom }
+
+// A cell is deliberately independent of WPF and Revit. The editor and the native
+// builder share the same values, so alignment and resizing survive the round trip.
+public sealed class TableCell
+{
+    public string Text { get; set; } = "";
+    public TableHorizontalAlignment HorizontalAlignment { get; set; } = TableHorizontalAlignment.Left;
+    public TableVerticalAlignment VerticalAlignment { get; set; } = TableVerticalAlignment.Center;
+
+    public TableCell() { }
+    public TableCell(string text, TableHorizontalAlignment horizontal = TableHorizontalAlignment.Left,
+        TableVerticalAlignment vertical = TableVerticalAlignment.Center)
+    {
+        Text = text ?? "";
+        HorizontalAlignment = horizontal;
+        VerticalAlignment = vertical;
+    }
+    public TableCell Clone() => new(Text, HorizontalAlignment, VerticalAlignment);
+}
+
+public sealed class TableModel
+{
+    public const int DefaultRows = 3;
+    public const int DefaultColumns = 3;
+    public const int MaxRows = 100;
+    public const int MaxColumns = 20;
+    public const int MaxCells = 2000;
+    public const int MaxCellTextLength = 2000;
+    public const double DefaultColumnWidth = 160;
+    public const double DefaultRowHeight = 56;
+    public const double MinColumnWidth = 80;
+    public const double MaxColumnWidth = 1200;
+    public const double MinRowHeight = 36;
+    public const double MaxRowHeight = 400;
+
+    private readonly List<List<TableCell>> _rows = new();
+    private readonly List<double> _columnWidths = new();
+    private readonly List<double> _rowHeights = new();
+
+    private TableModel() { }
+
+    public int RowCount => _rows.Count;
+    public int ColumnCount => _rows[0].Count;
+    public int CellCount => RowCount * ColumnCount;
+    public IReadOnlyList<double> ColumnWidths => _columnWidths;
+    public IReadOnlyList<double> RowHeights => _rowHeights;
+    public IReadOnlyList<TableCell> this[int row] => _rows[row];
+    public TableCell Cell(int row, int column) => _rows[row][column];
+
+    public static TableModel Create(int rows, int columns)
+    {
+        ValidateDimensions(rows, columns);
+        var model = new TableModel();
+        for (var column = 0; column < columns; column++) model._columnWidths.Add(DefaultColumnWidth);
+        for (var row = 0; row < rows; row++)
+        {
+            model._rowHeights.Add(DefaultRowHeight);
+            var cells = new List<TableCell>(columns);
+            for (var column = 0; column < columns; column++) cells.Add(new TableCell());
+            model._rows.Add(cells);
+        }
+        return model;
+    }
+
+    public static void ValidateDimensions(int rows, int columns)
+    {
+        if (rows < 1 || rows > MaxRows) throw new ArgumentException($"Rows must be between 1 and {MaxRows}.", nameof(rows));
+        if (columns < 1 || columns > MaxColumns) throw new ArgumentException($"Columns must be between 1 and {MaxColumns}.", nameof(columns));
+        ValidateCapacity(rows, columns);
+    }
+
+    private static void ValidateCapacity(int rows, int columns)
+    {
+        if ((long)rows * columns > MaxCells)
+            throw new ArgumentException($"A table can contain at most {MaxCells} cells. Use fewer rows or columns.");
+    }
+
+    public void AddRow(int? index = null)
+    {
+        var at = index ?? RowCount;
+        if (at < 0 || at > RowCount) throw new ArgumentOutOfRangeException(nameof(index));
+        if (RowCount >= MaxRows) throw new InvalidOperationException($"A table can contain at most {MaxRows} rows.");
+        ValidateCapacity(RowCount + 1, ColumnCount);
+        _rows.Insert(at, Enumerable.Range(0, ColumnCount).Select(_ => new TableCell()).ToList());
+        _rowHeights.Insert(at, DefaultRowHeight);
+    }
+
+    public void AddColumn(int? index = null)
+    {
+        var at = index ?? ColumnCount;
+        if (at < 0 || at > ColumnCount) throw new ArgumentOutOfRangeException(nameof(index));
+        if (ColumnCount >= MaxColumns) throw new InvalidOperationException($"A table can contain at most {MaxColumns} columns.");
+        ValidateCapacity(RowCount, ColumnCount + 1);
+        foreach (var row in _rows) row.Insert(at, new TableCell());
+        _columnWidths.Insert(at, DefaultColumnWidth);
+    }
+
+    public void RemoveRow(int index)
+    {
+        if (RowCount <= 1) throw new InvalidOperationException("A table needs at least one row.");
+        if (index < 0 || index >= RowCount) throw new ArgumentOutOfRangeException(nameof(index));
+        _rows.RemoveAt(index); _rowHeights.RemoveAt(index);
+    }
+
+    public void RemoveColumn(int index)
+    {
+        if (ColumnCount <= 1) throw new InvalidOperationException("A table needs at least one column.");
+        if (index < 0 || index >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(index));
+        foreach (var row in _rows) row.RemoveAt(index);
+        _columnWidths.RemoveAt(index);
+    }
+
+    public void ResizeColumn(int index, double width)
+    {
+        if (index < 0 || index >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(index));
+        if (!double.IsFinite(width)) throw new ArgumentException("Column width must be finite.", nameof(width));
+        _columnWidths[index] = Math.Clamp(width, MinColumnWidth, MaxColumnWidth);
+    }
+
+    public void ResizeRow(int index, double height)
+    {
+        if (index < 0 || index >= RowCount) throw new ArgumentOutOfRangeException(nameof(index));
+        if (!double.IsFinite(height)) throw new ArgumentException("Row height must be finite.", nameof(height));
+        _rowHeights[index] = Math.Clamp(height, MinRowHeight, MaxRowHeight);
+    }
+
+    public void SetText(int row, int column, string? text)
+    {
+        var value = text ?? "";
+        if (value.Length > MaxCellTextLength)
+            throw new ArgumentException($"A cell can contain at most {MaxCellTextLength} characters.", nameof(text));
+        Cell(row, column).Text = value;
+    }
+
+    public void SetAlignment(int row, int column, TableHorizontalAlignment horizontal, TableVerticalAlignment vertical)
+    {
+        if (!Enum.IsDefined(horizontal)) throw new ArgumentOutOfRangeException(nameof(horizontal));
+        if (!Enum.IsDefined(vertical)) throw new ArgumentOutOfRangeException(nameof(vertical));
+        var cell = Cell(row, column); cell.HorizontalAlignment = horizontal; cell.VerticalAlignment = vertical;
+    }
+
+    public void Validate()
+    {
+        ValidateDimensions(RowCount, ColumnCount);
+        if (_columnWidths.Count != ColumnCount || _rowHeights.Count != RowCount || _rows.Any(row => row.Count != ColumnCount))
+            throw new InvalidOperationException("The table structure is inconsistent.");
+        if (_columnWidths.Any(width => !double.IsFinite(width) || width < MinColumnWidth || width > MaxColumnWidth) ||
+            _rowHeights.Any(height => !double.IsFinite(height) || height < MinRowHeight || height > MaxRowHeight))
+            throw new InvalidOperationException("A table row or column has an invalid size.");
+        foreach (var row in _rows)
+            foreach (var cell in row)
+            {
+                if (cell.Text.Length > MaxCellTextLength) throw new InvalidOperationException("A table cell is too long.");
+                if (!Enum.IsDefined(cell.HorizontalAlignment) || !Enum.IsDefined(cell.VerticalAlignment))
+                    throw new InvalidOperationException("A table cell has an invalid alignment.");
+            }
+    }
+
+    public TableModel Clone()
+    {
+        var copy = Create(RowCount, ColumnCount);
+        for (var column = 0; column < ColumnCount; column++) copy._columnWidths[column] = _columnWidths[column];
+        for (var row = 0; row < RowCount; row++)
+        {
+            copy._rowHeights[row] = _rowHeights[row];
+            for (var column = 0; column < ColumnCount; column++) copy._rows[row][column] = _rows[row][column].Clone();
+        }
+        return copy;
+    }
+}

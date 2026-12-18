@@ -45,5 +45,8 @@
     <Compile Include="../../revit/SmoothRoute.Addin/SizedRouteGeometry.cs" Link="SizedRouteGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/SlopeGeometry.cs" Link="SlopeGeometry.cs" />
     <Compile Include="../../revit/SmoothRoute.Addin/ElevationSnap.cs" Link="ElevationSnap.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/TableModel.cs" Link="TableModel.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/TableLayout.cs" Link="TableLayout.cs" />
+    <Compile Include="../../revit/SmoothRoute.Addin/TableSerialization.cs" Link="TableSerialization.cs" />
   </ItemGroup>
 </Project>

@@ -31,6 +31,7 @@ ART = {
     "labels-off": ("LABELS\nOFF", "Click to show enabled 3D labels"),
     "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
     "bom-trim": ("SPLIT WITH\nGAP", "Finite line; visible straights; 1 mm gap"),
+    "table": ("TABLE", "Editable cells; drag columns; use in 3D, 2D or sheets"),
 }
 
 
@@ -108,6 +109,17 @@ def artwork(key: str, size: int, *, supersample: int = SCALE) -> Image.Image:
         line([(2, 16), (30, 16)], RED, 2.2)
         line([(22, 29), (22, 23), (29, 23)], GRAY, 3)
         line([(6, 21), (9, 24), (14, 19)], TEAL, 2.0)
+    elif key == "table":
+        # A small editable grid with a draggable middle column boundary.
+        for x in (4, 16, 28):
+            line([(x, 4), (x, 28)], GRAY, 1.8)
+        for y in (4, 16, 28):
+            line([(4, y), (28, y)], GRAY, 1.8)
+        line([(7, 9), (13, 9)], PALE, 1.5)
+        line([(19, 9), (25, 9)], TEAL, 1.5)
+        line([(7, 22), (13, 22)], GOLD, 1.5)
+        line([(19, 22), (25, 22)], PALE, 1.5)
+        line([(16, 2), (16, 30)], BLUE, 2.4)
     elif key == "system-families":
         polygon([(3, 4), (29, 4), (20, 15), (20, 25), (12, 29), (12, 15)], BLUE)
         line([(7, 8), (25, 8)], PALE, 1.4, False)
