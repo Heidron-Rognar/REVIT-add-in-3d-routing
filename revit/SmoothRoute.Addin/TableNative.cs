@@ -91,8 +91,8 @@ internal static class TableNative
     {
         Element? element = null;
         if (!string.IsNullOrWhiteSpace(record.ViewUniqueId)) element = document.GetElement(record.ViewUniqueId);
-        if (element is not View && !string.IsNullOrWhiteSpace(record.ViewId)) element = document.GetElement(Id(record.ViewId));
-        return element as View
+        if (element is not Autodesk.Revit.DB.View && !string.IsNullOrWhiteSpace(record.ViewId)) element = document.GetElement(Id(record.ViewId));
+        return element as Autodesk.Revit.DB.View
             ?? throw new InvalidOperationException("The view that owns this table no longer exists. Open the original view and try again.");
     }
     public static string IdText(ElementId id) => id.Value.ToString(CultureInfo.InvariantCulture);

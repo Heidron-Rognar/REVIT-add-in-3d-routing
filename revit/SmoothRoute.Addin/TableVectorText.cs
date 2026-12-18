@@ -34,10 +34,10 @@ internal static class TableVectorText
         var value = TableLayout.NormalizeLineBreaks(text);
         if (value.Length == 0) return new TableVectorCellText(WpfGeometry.Empty, 0, true);
         var formatted = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(new FontFamily("Segoe UI")), EditorFontSize, Brushes.Black, 1d)
+            new Typeface("Segoe UI"), EditorFontSize, Brushes.Black, 1d)
         {
+            // MaxTextWidth enables automatic wrapping for FormattedText.
             MaxTextWidth = contentWidth,
-            TextWrapping = TextWrapping.Wrap,
             TextAlignment = horizontalAlignment switch
             {
                 TableHorizontalAlignment.Left => TextAlignment.Left,
