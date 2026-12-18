@@ -24,11 +24,21 @@ internal static class TableAnnotationBuilder
         public bool IsLastInParagraph { get; set; }
     }
 
+    private sealed class TextMetrics
+    {
+        public TextMetrics(double lineHeight, double spaceWidth) { LineHeight = lineHeight; SpaceWidth = spaceWidth; }
+        public double LineHeight { get; }
+        public double SpaceWidth { get; }
+    }
+
     private sealed class CellBuild
     {
         public CellBuild(TableCell cell, double contentWidth) { Cell = cell; ContentWidth = contentWidth; }
         public TableCell Cell { get; }
         public double ContentWidth { get; }
+        public ElementId TypeId { get; set; } = ElementId.InvalidElementId;
+        public double LineHeight { get; set; }
+        public double SpaceWidth { get; set; }
         public TextNote? Note { get; set; }
         public List<List<NativeWord>>? Paragraphs { get; set; }
         public List<JustifiedLine>? Lines { get; set; }
@@ -78,8 +88,7 @@ internal static class TableAnnotationBuilder
     {
         if (view is View3D) throw new InvalidOperationException("Use the model-table builder for 3D views.");
         var frame = new TableFrame(view, origin, false, record);
-        var typeId = document.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType);
-        if (typeId == ElementId.InvalidElementId) throw new InvalidOperationException("The project has no default text note type.");
+        var textTypes = new TableAnnotationTextTypes(document);
         var created = new List<Element>();
         var bounds = new TableBounds();
         var padding = TableNative.PixelsToPaperFeet(TableNative.CellPaddingEditorUnits);
@@ -87,19 +96,35 @@ internal static class TableAnnotationBuilder
         var minimumRowHeights = model.RowHeights.Select(TableNative.PixelsToPaperFeet).ToArray();
         var builds = new CellBuild?[model.RowCount, model.ColumnCount];
         var textNoteCount = 0;
+        var metrics = new Dictionary<long, TextMetrics>();
 
-        // Measure the actual project font. These temporary notes are removed before commit.
-        TextNote measureX, measureXX;
-        using (var options = Options(typeId, HorizontalTextAlignment.Left, VerticalTextAlignment.Top))
+        // Measure each actual text type. Temporary notes are removed before commit,
+        // and justified cells use their own font's line and space widths.
+        TextMetrics MetricsFor(ElementId typeId)
         {
-            measureX = TextNote.Create(document, view.Id, origin, "x", options);
-            measureXX = TextNote.Create(document, view.Id, origin, "x x", options);
+            if (metrics.TryGetValue(typeId.Value, out var cached)) return cached;
+            TextNote? measureX = null; TextNote? measureXX = null;
+            try
+            {
+                using (var options = Options(typeId, HorizontalTextAlignment.Left, VerticalTextAlignment.Top))
+                {
+                    measureX = TextNote.Create(document, view.Id, origin, "x", options);
+                    measureXX = TextNote.Create(document, view.Id, origin, "x x", options);
+                }
+                document.Regenerate();
+                var lineHeight = Positive(measureX.Height, "text line height");
+                var spaceWidth = measureXX.Width - 2 * measureX.Width;
+                if (!double.IsFinite(spaceWidth) || spaceWidth <= TableNative.Epsilon) spaceWidth = lineHeight * 0.35;
+                var result = new TextMetrics(lineHeight, spaceWidth);
+                metrics[typeId.Value] = result;
+                return result;
+            }
+            finally
+            {
+                if (measureX is not null && document.GetElement(measureX.Id) is not null) document.Delete(measureX.Id);
+                if (measureXX is not null && document.GetElement(measureXX.Id) is not null) document.Delete(measureXX.Id);
+            }
         }
-        document.Regenerate();
-        var defaultLineHeight = Positive(measureX.Height, "text line height");
-        var spaceWidth = measureXX.Width - 2 * measureX.Width;
-        if (!double.IsFinite(spaceWidth) || spaceWidth <= TableNative.Epsilon) spaceWidth = defaultLineHeight * 0.35;
-        document.Delete(measureX.Id); document.Delete(measureXX.Id);
 
         for (var row = 0; row < model.RowCount; row++)
         {
@@ -111,15 +136,18 @@ internal static class TableAnnotationBuilder
                     throw new InvalidOperationException($"Column {column + 1} is too narrow for cell padding. Drag it wider.");
                 var build = new CellBuild(cell, contentWidth); builds[row, column] = build;
                 if (cell.Text.Length == 0) continue;
+                build.TypeId = textTypes.GetTypeId(cell.Style);
                 if (cell.HorizontalAlignment == TableHorizontalAlignment.Justify)
                 {
+                    var cellMetrics = MetricsFor(build.TypeId);
+                    build.LineHeight = cellMetrics.LineHeight; build.SpaceWidth = cellMetrics.SpaceWidth;
                     build.Paragraphs = new List<List<NativeWord>>();
                     foreach (var paragraph in TableLayout.SplitParagraphs(cell.Text))
                     {
                         var words = new List<NativeWord>();
                         foreach (var word in TableLayout.Words(paragraph))
                         {
-                            using var options = Options(typeId, HorizontalTextAlignment.Left, VerticalTextAlignment.Top);
+                            using var options = Options(build.TypeId, HorizontalTextAlignment.Left, VerticalTextAlignment.Top);
                             var note = TextNote.Create(document, view.Id, origin, word, options);
                             words.Add(new NativeWord(note)); created.Add(note); textNoteCount++;
                         }
@@ -128,13 +156,13 @@ internal static class TableAnnotationBuilder
                 }
                 else
                 {
-                    var minimum = TextNote.GetMinimumAllowedWidth(document, typeId);
-                    var maximum = TextNote.GetMaximumAllowedWidth(document, typeId);
+                    var minimum = TextNote.GetMinimumAllowedWidth(document, build.TypeId);
+                    var maximum = TextNote.GetMaximumAllowedWidth(document, build.TypeId);
                     if (contentWidth < minimum - TableNative.Epsilon)
-                        throw new InvalidOperationException($"Column {column + 1} is too narrow for the project's text type. Drag it wider (minimum usable width {minimum * TableNative.MillimetersPerFoot:0.##} mm).");
+                        throw new InvalidOperationException($"Column {column + 1} is too narrow for the selected text style. Drag it wider (minimum usable width {minimum * TableNative.MillimetersPerFoot:0.##} mm).");
                     if (contentWidth > maximum + TableNative.Epsilon)
                         throw new InvalidOperationException($"Column {column + 1} is wider than Revit allows for text notes.");
-                    using var options = Options(typeId, RevitHorizontal(cell.HorizontalAlignment), VerticalTextAlignment.Top);
+                    using var options = Options(build.TypeId, RevitHorizontal(cell.HorizontalAlignment), VerticalTextAlignment.Top);
                     var note = TextNote.Create(document, view.Id, origin, contentWidth, RevitText(cell.Text), options);
                     build.Note = note; created.Add(note); textNoteCount++;
                 }
@@ -158,7 +186,7 @@ internal static class TableAnnotationBuilder
                 {
                     if (paragraph.Count == 0)
                     {
-                        lines.Add(new JustifiedLine { Height = defaultLineHeight, IsLastInParagraph = true });
+                        lines.Add(new JustifiedLine { Height = build.LineHeight, IsLastInParagraph = true });
                         continue;
                     }
                     foreach (var word in paragraph)
@@ -166,12 +194,12 @@ internal static class TableAnnotationBuilder
                         word.Width = Positive(word.Note.Width, "word width");
                         word.Height = Positive(word.Note.Height, "word height");
                     }
-                    var indices = TableLayout.WrapWordIndices(paragraph.Select(word => word.Width).ToArray(), build.ContentWidth, spaceWidth);
+                    var indices = TableLayout.WrapWordIndices(paragraph.Select(word => word.Width).ToArray(), build.ContentWidth, build.SpaceWidth);
                     for (var lineIndex = 0; lineIndex < indices.Count; lineIndex++)
                     {
                         var line = new JustifiedLine { IsLastInParagraph = lineIndex == indices.Count - 1 };
                         foreach (var index in indices[lineIndex]) line.Words.Add(paragraph[index]);
-                        line.Height = Math.Max(defaultLineHeight, line.Words.Max(word => word.Height)) + defaultLineHeight * 0.15;
+                        line.Height = Math.Max(build.LineHeight, line.Words.Max(word => word.Height)) + build.LineHeight * 0.15;
                         lines.Add(line);
                     }
                 }
@@ -217,11 +245,11 @@ internal static class TableAnnotationBuilder
                     var lineTop = TableLayout.VerticalBlockTop(rectangle.Top, rectangle.Height, padding, blockHeight, build.Cell.VerticalAlignment);
                     foreach (var line in lines)
                     {
-                        var naturalWidth = line.Words.Sum(word => word.Width) + spaceWidth * Math.Max(0, line.Words.Count - 1);
+                        var naturalWidth = line.Words.Sum(word => word.Width) + build.SpaceWidth * Math.Max(0, line.Words.Count - 1);
                         if (naturalWidth > build.ContentWidth + TableNative.Epsilon)
                             throw new InvalidOperationException($"Column {column + 1} is too narrow for a word in the justified cell. Drag it wider.");
                         var offsets = TableLayout.JustifiedOffsets(line.Words.Select(word => word.Width).ToArray(),
-                            build.ContentWidth, spaceWidth, justify: !line.IsLastInParagraph);
+                            build.ContentWidth, build.SpaceWidth, justify: !line.IsLastInParagraph);
                         for (var index = 0; index < line.Words.Count; index++)
                         {
                             var word = line.Words[index];

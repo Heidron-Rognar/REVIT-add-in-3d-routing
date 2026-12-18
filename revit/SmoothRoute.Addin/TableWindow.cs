@@ -58,9 +58,30 @@ internal sealed class TableWindow : Window
     private readonly Grid _grid = new() { Background = Brushes.White, ClipToBounds = true };
     private readonly List<List<TextBox>> _editors = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 8, 0, 0) };
+    private readonly ComboBox _fontFamily = new()
+    {
+        IsEditable = true, MinWidth = 170, MaxWidth = 250, VerticalContentAlignment = VerticalAlignment.Center,
+        Background = Brushes.White, Foreground = Brushes.Black
+    };
+    private readonly CheckBox _bold = new() { Content = "Bold", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly CheckBox _italic = new() { Content = "Italic", VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly Button _colorButton = new()
+    {
+        Content = "Text color", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2)
+    };
+    private readonly TextBlock _styleStatus = new() { Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4) };
     private int _selectedRow;
     private int _selectedColumn;
+    private int _selectedColor = TableTextStyle.DefaultColor;
     private bool _rebuilding;
+    private bool _updatingStyleControls;
+    private bool _fontDirty;
+    private bool _rangeSelecting;
+    private bool _hasRangeSelection;
+    private int _rangeAnchorRow;
+    private int _rangeAnchorColumn;
+    private int _rangeFocusRow;
+    private int _rangeFocusColumn;
 
     public TableModel Table => _model;
 
@@ -76,7 +97,7 @@ internal sealed class TableWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         heading.Children.Add(new TextBlock { Text = isEdit ? "Revise saved table" : "Table editor", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Type in any cell. Drag the narrow border between columns to make room for text. Alignment buttons apply to the focused cell. After saving, drag the table in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag to select a row, column, range, or the whole table. Alignment and font controls apply to the selection. Copy to row/column duplicates text and formatting. Drag the narrow border between columns to resize. After saving, drag the table in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
         var structure = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -85,6 +106,19 @@ internal sealed class TableWindow : Window
         structure.Children.Add(Button("− Remove row", RemoveRow));
         structure.Children.Add(Button("− Remove column", RemoveColumn));
         DockPanel.SetDock(structure, Dock.Top); root.Children.Add(structure);
+
+        var selectionTools = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        selectionTools.Children.Add(Button("Select all table", SelectEntireTable));
+        selectionTools.Children.Add(Button("Select row", SelectRow));
+        selectionTools.Children.Add(Button("Select column", SelectColumn));
+        selectionTools.Children.Add(Button("Copy to row", CopyToRow));
+        selectionTools.Children.Add(Button("Copy to column", CopyToColumn));
+        selectionTools.Children.Add(new TextBlock
+        {
+            Text = "Ctrl+drag selects cells; copy uses the focused cell and includes text + formatting.",
+            Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4)
+        });
+        DockPanel.SetDock(selectionTools, Dock.Top); root.Children.Add(selectionTools);
 
         var alignment = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         alignment.Children.Add(Label("Horizontal"));
@@ -98,6 +132,26 @@ internal sealed class TableWindow : Window
         alignment.Children.Add(Button("Bottom", () => AlignVertical(TableVerticalAlignment.Bottom)));
         DockPanel.SetDock(alignment, Dock.Top); root.Children.Add(alignment);
 
+        var formatting = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        formatting.Children.Add(Label("Font"));
+        foreach (var family in Fonts.SystemFontFamilies.OrderBy(family => family.Source, StringComparer.OrdinalIgnoreCase))
+            _fontFamily.Items.Add(family.Source);
+        if (!_fontFamily.Items.Contains(TableTextStyle.DefaultFontFamily))
+            _fontFamily.Items.Insert(0, TableTextStyle.DefaultFontFamily);
+        formatting.Children.Add(_fontFamily);
+        formatting.Children.Add(_bold);
+        formatting.Children.Add(_italic);
+        formatting.Children.Add(_colorButton);
+        formatting.Children.Add(Button("Use project default", ClearStyle));
+        formatting.Children.Add(_styleStatus);
+        DockPanel.SetDock(formatting, Dock.Top); root.Children.Add(formatting);
+        _fontFamily.SelectionChanged += (_, _) => ApplyTextStyle();
+        _fontFamily.LostKeyboardFocus += (_, _) => ApplyTextStyle();
+        _fontFamily.TextChanged += (_, _) => { if (!_updatingStyleControls && !_rebuilding) _fontDirty = true; };
+        _bold.Checked += (_, _) => ApplyTextStyle(); _bold.Unchecked += (_, _) => ApplyTextStyle();
+        _italic.Checked += (_, _) => ApplyTextStyle(); _italic.Unchecked += (_, _) => ApplyTextStyle();
+        _colorButton.Click += (_, _) => ChooseColor();
+
         var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var create = Button(isEdit ? "Save revisions" : "Create table", Create); create.IsDefault = true; create.Padding = new Thickness(14, 7, 14, 7);
@@ -109,7 +163,11 @@ internal sealed class TableWindow : Window
         var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, CanContentScroll = false };
         scroll.Content = new Border { Child = _grid, BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         root.Children.Add(scroll);
-        Closing += (_, _) => ReadColumnWidths();
+        _grid.PreviewMouseLeftButtonDown += GridMouseDown;
+        _grid.PreviewMouseMove += RangeMouseMove;
+        _grid.PreviewMouseLeftButtonUp += RangeMouseUp;
+        _grid.LostMouseCapture += (_, _) => { if (_rangeSelecting) EndRangeSelection(); };
+        Closing += (_, _) => { if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture(); ReadColumnWidths(); };
         Rebuild();
     }
 
@@ -125,6 +183,8 @@ internal sealed class TableWindow : Window
     private void Rebuild()
     {
         _rebuilding = true;
+        _rangeSelecting = false; _hasRangeSelection = false;
+        if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture();
         try
         {
             _grid.Children.Clear(); _grid.ColumnDefinitions.Clear(); _grid.RowDefinitions.Clear(); _editors.Clear();
@@ -142,17 +202,27 @@ internal sealed class TableWindow : Window
                     var cellRow = row;
                     var cellColumn = column;
                     var cell = _model.Cell(cellRow, cellColumn);
+                    var style = cell.GetEffectiveStyle();
                     var editor = new TextBox
                     {
                         Text = cell.Text, AcceptsReturn = true, AcceptsTab = false, TextWrapping = TextWrapping.Wrap,
                         TextAlignment = Horizontal(cell.HorizontalAlignment), VerticalContentAlignment = Vertical(cell.VerticalAlignment),
                         Margin = new Thickness(2), Padding = new Thickness(5, 3, 5, 3), BorderThickness = new Thickness(1),
-                        BorderBrush = Brushes.LightGray, Background = Brushes.White, Foreground = Brushes.Black,
-                        FontFamily = new FontFamily("Segoe UI"), FontSize = 14, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        BorderBrush = Brushes.LightGray, Background = Brushes.White, Foreground = TextBrush(style.Color),
+                        FontFamily = new FontFamily(style.FontFamily),
+                        FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
+                        FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal,
+                        FontSize = 14, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                     };
                     Grid.SetRow(editor, row); Grid.SetColumn(editor, column); Panel.SetZIndex(editor, 1);
-                    editor.GotKeyboardFocus += (_, _) => { _selectedRow = cellRow; _selectedColumn = cellColumn; UpdateStatus(); };
+                    editor.PreviewKeyDown += (_, e) => HandleEditorKey(e);
+                    editor.GotKeyboardFocus += (_, _) =>
+                    {
+                        if (_rangeSelecting || _hasRangeSelection) return;
+                        _selectedRow = cellRow; _selectedColumn = cellColumn;
+                        UpdateStyleControls(); UpdateStatus();
+                    };
                     editor.TextChanged += (_, _) =>
                     {
                         if (_rebuilding) return;
@@ -187,6 +257,8 @@ internal sealed class TableWindow : Window
             UpdateStatus();
         }
         finally { _rebuilding = false; }
+        UpdateSelectionVisuals();
+        UpdateStyleControls();
     }
 
     private void ReadColumnWidths()
@@ -201,8 +273,182 @@ internal sealed class TableWindow : Window
 
     private void SelectCell(int row, int column)
     {
+        _hasRangeSelection = false; _rangeSelecting = false;
         _selectedRow = Math.Clamp(row, 0, _model.RowCount - 1); _selectedColumn = Math.Clamp(column, 0, _model.ColumnCount - 1);
-        _editors[_selectedRow][_selectedColumn].Focus(); UpdateStatus();
+        UpdateSelectionVisuals();
+        _editors[_selectedRow][_selectedColumn].Focus(); UpdateStyleControls(); UpdateStatus();
+    }
+
+    private (int RowStart, int RowEnd, int ColumnStart, int ColumnEnd) SelectedBounds
+    {
+        get
+        {
+            if (!_hasRangeSelection)
+                return (_selectedRow, _selectedRow, _selectedColumn, _selectedColumn);
+            return (Math.Min(_rangeAnchorRow, _rangeFocusRow), Math.Max(_rangeAnchorRow, _rangeFocusRow),
+                Math.Min(_rangeAnchorColumn, _rangeFocusColumn), Math.Max(_rangeAnchorColumn, _rangeFocusColumn));
+        }
+    }
+
+    private void ForEachSelectedCell(Action<int, int> action)
+    {
+        var bounds = SelectedBounds;
+        for (var row = bounds.RowStart; row <= bounds.RowEnd; row++)
+            for (var column = bounds.ColumnStart; column <= bounds.ColumnEnd; column++)
+                action(row, column);
+    }
+
+    private void UpdateSelectionVisuals()
+    {
+        var bounds = SelectedBounds;
+        for (var row = 0; row < _editors.Count; row++)
+        for (var column = 0; column < _editors[row].Count; column++)
+        {
+            var selected = _hasRangeSelection && row >= bounds.RowStart && row <= bounds.RowEnd &&
+                column >= bounds.ColumnStart && column <= bounds.ColumnEnd;
+            var editor = _editors[row][column];
+            editor.Background = selected ? Brushes.AliceBlue : Brushes.White;
+            editor.BorderBrush = selected ? Brushes.DodgerBlue : Brushes.LightGray;
+            editor.BorderThickness = new Thickness(selected ? 2 : 1);
+        }
+    }
+
+    private void UpdateRangeSelection()
+    {
+        UpdateSelectionVisuals(); UpdateStyleControls(); UpdateStatus();
+    }
+
+    private void ClearRangeSelection()
+    {
+        _hasRangeSelection = false; _rangeSelecting = false;
+        if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture();
+        UpdateSelectionVisuals();
+        if (!_rebuilding) UpdateStatus();
+    }
+
+    private void SelectEntireTable()
+    {
+        _rangeAnchorRow = 0; _rangeAnchorColumn = 0;
+        _rangeFocusRow = _model.RowCount - 1; _rangeFocusColumn = _model.ColumnCount - 1;
+        _hasRangeSelection = true; _rangeSelecting = false;
+        UpdateRangeSelection();
+    }
+
+    private void SelectRow()
+    {
+        _rangeAnchorRow = _rangeFocusRow = _selectedRow;
+        _rangeAnchorColumn = 0; _rangeFocusColumn = _model.ColumnCount - 1;
+        _hasRangeSelection = true; _rangeSelecting = false;
+        UpdateRangeSelection();
+    }
+
+    private void SelectColumn()
+    {
+        _rangeAnchorColumn = _rangeFocusColumn = _selectedColumn;
+        _rangeAnchorRow = 0; _rangeFocusRow = _model.RowCount - 1;
+        _hasRangeSelection = true; _rangeSelecting = false;
+        UpdateRangeSelection();
+    }
+
+    private void GridMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled) return;
+        var cell = CellAtGridPoint(e.GetPosition(_grid));
+        BeginCellMouse(e, cell.Row, cell.Column);
+    }
+
+    private void BeginCellMouse(MouseButtonEventArgs e, int row, int column)
+    {
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0)
+        {
+            if (_hasRangeSelection) ClearRangeSelection();
+            return;
+        }
+        _rangeSelecting = true; _hasRangeSelection = true;
+        _rangeAnchorRow = row; _rangeAnchorColumn = column;
+        _rangeFocusRow = row; _rangeFocusColumn = column;
+        _selectedRow = row; _selectedColumn = column;
+        _grid.CaptureMouse();
+        UpdateRangeSelection();
+        e.Handled = true;
+    }
+
+    private void HandleEditorKey(KeyEventArgs e)
+    {
+        if (!_hasRangeSelection) return;
+        if (e.Key is Key.Tab or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End)
+            ClearRangeSelection();
+    }
+
+    private (int Row, int Column) CellAtGridPoint(Point point)
+    {
+        var x = Math.Max(0, point.X); var y = Math.Max(0, point.Y);
+        var column = _model.ColumnCount - 1; var edge = 0d;
+        for (var index = 0; index < _grid.ColumnDefinitions.Count; index++)
+        {
+            edge += _grid.ColumnDefinitions[index].ActualWidth;
+            if (x <= edge) { column = index; break; }
+        }
+        var row = _model.RowCount - 1; edge = 0d;
+        for (var index = 0; index < _grid.RowDefinitions.Count; index++)
+        {
+            edge += _grid.RowDefinitions[index].ActualHeight;
+            if (y <= edge) { row = index; break; }
+        }
+        return (row, column);
+    }
+
+    private void RangeMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_rangeSelecting) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            EndRangeSelection(); e.Handled = true; return;
+        }
+        var cell = CellAtGridPoint(e.GetPosition(_grid));
+        if (cell.Row != _rangeFocusRow || cell.Column != _rangeFocusColumn)
+        {
+            _rangeFocusRow = cell.Row; _rangeFocusColumn = cell.Column;
+            UpdateSelectionVisuals(); UpdateStatus();
+        }
+        e.Handled = true;
+    }
+
+    private void RangeMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_rangeSelecting) return;
+        EndRangeSelection(); e.Handled = true;
+    }
+
+    private void EndRangeSelection()
+    {
+        _rangeSelecting = false;
+        if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture();
+        UpdateSelectionVisuals(); UpdateStatus();
+    }
+
+    private void CopyToRow()
+    {
+        try
+        {
+            var sourceRow = _selectedRow; var sourceColumn = _selectedColumn;
+            _model.CopyCellToRow(sourceRow, sourceColumn);
+            Rebuild();
+            _status.Text = $"Copied cell {sourceRow + 1},{sourceColumn + 1} to row {sourceRow + 1} (text and formatting).";
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
+    }
+
+    private void CopyToColumn()
+    {
+        try
+        {
+            var sourceRow = _selectedRow; var sourceColumn = _selectedColumn;
+            _model.CopyCellToColumn(sourceRow, sourceColumn);
+            Rebuild();
+            _status.Text = $"Copied cell {sourceRow + 1},{sourceColumn + 1} to column {sourceColumn + 1} (text and formatting).";
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
     }
 
     private void AddRow()
@@ -245,24 +491,155 @@ internal sealed class TableWindow : Window
 
     private void AlignHorizontal(TableHorizontalAlignment alignment)
     {
-        _model.SetAlignment(_selectedRow, _selectedColumn, alignment, _model.Cell(_selectedRow, _selectedColumn).VerticalAlignment);
-        _editors[_selectedRow][_selectedColumn].TextAlignment = Horizontal(alignment); UpdateStatus();
+        ForEachSelectedCell((row, column) =>
+        {
+            var cell = _model.Cell(row, column);
+            _model.SetAlignment(row, column, alignment, cell.VerticalAlignment);
+            _editors[row][column].TextAlignment = Horizontal(alignment);
+        });
+        UpdateStatus();
     }
 
     private void AlignVertical(TableVerticalAlignment alignment)
     {
-        _model.SetAlignment(_selectedRow, _selectedColumn, _model.Cell(_selectedRow, _selectedColumn).HorizontalAlignment, alignment);
-        _editors[_selectedRow][_selectedColumn].VerticalContentAlignment = Vertical(alignment); UpdateStatus();
+        ForEachSelectedCell((row, column) =>
+        {
+            var cell = _model.Cell(row, column);
+            _model.SetAlignment(row, column, cell.HorizontalAlignment, alignment);
+            _editors[row][column].VerticalContentAlignment = Vertical(alignment);
+        });
+        UpdateStatus();
+    }
+
+    private bool ApplyTextStyle()
+    {
+        if (_rebuilding || _updatingStyleControls) return true;
+        try
+        {
+            var style = new TableTextStyle
+            {
+                FontFamily = _fontFamily.Text.Trim(), Color = _selectedColor,
+                Bold = _bold.IsChecked == true, Italic = _italic.IsChecked == true
+            };
+            style.Validate();
+            _ = new FontFamily(style.FontFamily); // Validate the WPF font name before changing the model.
+            ForEachSelectedCell((row, column) =>
+            {
+                _model.SetStyle(row, column, style);
+                ApplyEditorStyle(_editors[row][column], style);
+            });
+            _fontDirty = false;
+            UpdateStyleControls();
+            UpdateStatus();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Font style was not applied: " + ex.Message;
+            return false;
+        }
+    }
+
+    private void ChooseColor()
+    {
+        if (_fontDirty && !ApplyTextStyle()) return;
+        var cell = _model.Cell(_selectedRow, _selectedColumn);
+        var dialog = new TableColorWindow(this, RgbColor(cell.GetEffectiveStyle().Color));
+        if (dialog.ShowDialog() != true) return;
+        try
+        {
+            var color = RgbValue(dialog.SelectedColor);
+            ForEachSelectedCell((row, column) =>
+            {
+                var style = _model.Cell(row, column).GetEffectiveStyle();
+                style.IsLegacyDefault = false;
+                style.Color = color;
+                _model.SetStyle(row, column, style);
+                ApplyEditorStyle(_editors[row][column], style);
+            });
+            UpdateStyleControls(); UpdateStatus();
+        }
+        catch (Exception ex) { _status.Text = "Text color was not applied: " + ex.Message; }
+    }
+
+    private void ClearStyle()
+    {
+        if (_rebuilding || _updatingStyleControls) return;
+        try
+        {
+            var style = new TableTextStyle();
+            ForEachSelectedCell((row, column) =>
+            {
+                _model.SetStyle(row, column, null);
+                ApplyEditorStyle(_editors[row][column], style);
+            });
+            _fontDirty = false;
+            UpdateStyleControls(); UpdateStatus();
+        }
+        catch (Exception ex) { _status.Text = "Default style could not be restored: " + ex.Message; }
+    }
+
+    private static void ApplyEditorStyle(TextBox editor, TableTextStyle style)
+    {
+        editor.Foreground = TextBrush(style.Color);
+        editor.FontFamily = new FontFamily(style.FontFamily);
+        editor.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
+        editor.FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal;
+    }
+
+    private void UpdateStyleControls()
+    {
+        if (_rebuilding || _updatingStyleControls || _editors.Count == 0 ||
+            _selectedRow >= _model.RowCount || _selectedColumn >= _model.ColumnCount) return;
+        _updatingStyleControls = true;
+        try
+        {
+            var cell = _model.Cell(_selectedRow, _selectedColumn);
+            var style = cell.GetEffectiveStyle();
+            _selectedColor = style.Color;
+            _fontFamily.Text = style.FontFamily;
+            _bold.IsChecked = style.Bold;
+            _italic.IsChecked = style.Italic;
+            _colorButton.Content = $"Text color #{style.Color:X6}";
+            _colorButton.Background = new SolidColorBrush(RgbColor(style.Color));
+            _colorButton.Foreground = ContrastingBrush(RgbColor(style.Color));
+            _styleStatus.Text = cell.Style is null ? "Default / project style"
+                : cell.Style.IsLegacyDefault ? "Legacy default" : "Custom cell style";
+            _fontDirty = false;
+        }
+        finally { _updatingStyleControls = false; }
+    }
+
+    private static Brush TextBrush(int rgb) => new SolidColorBrush(RgbColor(rgb));
+
+    private static Color RgbColor(int rgb) => Color.FromRgb((byte)((rgb >> 16) & 0xff), (byte)((rgb >> 8) & 0xff), (byte)(rgb & 0xff));
+
+    private static int RgbValue(Color color) => (color.R << 16) | (color.G << 8) | color.B;
+
+    private static Brush ContrastingBrush(Color color)
+    {
+        var luminance = color.R * 0.299 + color.G * 0.587 + color.B * 0.114;
+        return luminance > 150 ? Brushes.Black : Brushes.White;
     }
 
     private void Create()
     {
+        if (_fontDirty && !ApplyTextStyle()) return;
         ReadColumnWidths();
         try { _model.Validate(); DialogResult = true; }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
-    private void UpdateStatus() => _status.Text = $"{_model.RowCount} rows × {_model.ColumnCount} columns · focused cell {_selectedRow + 1},{_selectedColumn + 1} · Enter adds a line within a cell; Tab moves to the next cell.";
+    private void UpdateStatus()
+    {
+        var selection = "";
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            selection = $" · selected {bounds.RowEnd - bounds.RowStart + 1}×{bounds.ColumnEnd - bounds.ColumnStart + 1} cells";
+        }
+        _status.Text = $"{_model.RowCount} rows × {_model.ColumnCount} columns · focused cell {_selectedRow + 1},{_selectedColumn + 1}{selection} · Ctrl+drag selects; copy buttons duplicate text + formatting.";
+    }
 
     private static TextAlignment Horizontal(TableHorizontalAlignment alignment) => alignment switch
     {

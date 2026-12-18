@@ -11,11 +11,24 @@ public sealed class TablePointData
     public double Z { get; set; }
 }
 
+public sealed class TableTextStyleData
+{
+    public string FontFamily { get; set; } = TableTextStyle.DefaultFontFamily;
+    public int Color { get; set; } = TableTextStyle.DefaultColor;
+    public bool Bold { get; set; }
+    public bool Italic { get; set; }
+    public bool IsLegacyDefault { get; set; }
+}
+
 public sealed class TableCellData
 {
     public string Text { get; set; } = "";
     public int Horizontal { get; set; } = (int)TableHorizontalAlignment.Left;
     public int Vertical { get; set; } = (int)TableVerticalAlignment.Center;
+    // Optional in version 2: an omitted style means no per-cell override. The
+    // deserializer explicitly materializes defaults when migrating a version-1
+    // payload, so older tables do not silently acquire a different implicit style.
+    public TableTextStyleData? Style { get; set; }
 }
 
 public sealed class TableModelData
@@ -27,7 +40,8 @@ public sealed class TableModelData
 
 public sealed class TableRecord
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
+    public const int LegacyVersion = 1;
     public int Version { get; set; } = CurrentVersion;
     public string Id { get; set; } = "";
     public string Kind { get; set; } = "Model";
@@ -69,7 +83,12 @@ public static class TableSerialization
                 {
                     Text = cell.Text,
                     Horizontal = (int)cell.HorizontalAlignment,
-                    Vertical = (int)cell.VerticalAlignment
+                    Vertical = (int)cell.VerticalAlignment,
+                    Style = cell.Style is { } style ? new TableTextStyleData
+                    {
+                        FontFamily = style.FontFamily, Color = style.Color, Bold = style.Bold, Italic = style.Italic,
+                        IsLegacyDefault = style.IsLegacyDefault
+                    } : null
                 });
             }
             snapshot.Rows.Add(cells);
@@ -107,6 +126,11 @@ public static class TableSerialization
                     throw new ArgumentException("The saved table contains an invalid alignment.", nameof(data));
                 model.SetText(row, column, cell.Text);
                 model.SetAlignment(row, column, (TableHorizontalAlignment)cell.Horizontal, (TableVerticalAlignment)cell.Vertical);
+                model.SetStyle(row, column, cell.Style is { } style ? new TableTextStyle
+                {
+                    FontFamily = style.FontFamily, Color = style.Color, Bold = style.Bold, Italic = style.Italic,
+                    IsLegacyDefault = style.IsLegacyDefault
+                } : null);
             }
         }
         model.Validate();
@@ -127,8 +151,28 @@ public static class TableSerialization
         try { record = JsonSerializer.Deserialize<TableRecord>(json, Options); }
         catch (JsonException ex) { throw new ArgumentException("The saved table payload is not valid JSON.", nameof(json), ex); }
         if (record is null) throw new ArgumentException("The saved table payload is invalid.", nameof(json));
+        if (record.Version == TableRecord.LegacyVersion)
+        {
+            MigrateLegacyStyles(record);
+            record.Version = TableRecord.CurrentVersion;
+        }
         ValidateRecord(record);
         return record;
+    }
+
+    private static void MigrateLegacyStyles(TableRecord record)
+    {
+        // Version 1 predates cell styles. Make the old editor/vector-text defaults
+        // explicit instead of leaving a null that could later mean project default.
+        // A null cell is left for the structural validator to report.
+        if (record.Table?.Rows is null) return;
+        foreach (var row in record.Table.Rows)
+        {
+            if (row is null) continue;
+            foreach (var cell in row)
+                if (cell is not null && cell.Style is null)
+                    cell.Style = new TableTextStyleData { IsLegacyDefault = true };
+        }
     }
 
     private static void ValidateRecord(TableRecord record)

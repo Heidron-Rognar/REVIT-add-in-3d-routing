@@ -2548,6 +2548,47 @@ Check("table model creates, edits and clones independent cells", () =>
     Assert(table.Cell(1, 2).Text == "Hello" && clone.Cell(1, 2).Text == "Changed");
     table.Validate(); clone.Validate();
 });
+Check("table text styles are independent, validated, and cloned", () =>
+{
+    var table = TableModel.Create(1, 2);
+    var style = new TableTextStyle { FontFamily = "Arial", Color = 0x123456, Bold = true, Italic = true };
+    table.SetStyle(0, 0, style);
+    style.FontFamily = "Changed after assignment";
+    Assert(table.Cell(0, 0).Style?.FontFamily == "Arial");
+    Assert(table.Cell(0, 1).Style is null);
+    Assert(table.Cell(0, 0).GetEffectiveStyle().ToRevitColorParameterValue() == 0x563412);
+    var clone = table.Clone();
+    clone.Cell(0, 0).Style!.Color = 0xffffff;
+    Assert(table.Cell(0, 0).Style.Color == 0x123456);
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontFamily = "" }));
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { Color = 0x1000000 }));
+});
+Check("table cells copy across a row or column with independent formatting", () =>
+{
+    var table = TableModel.Create(3, 3);
+    table.SetText(1, 1, "source");
+    table.SetAlignment(1, 1, TableHorizontalAlignment.Justify, TableVerticalAlignment.Bottom);
+    table.SetStyle(1, 1, new TableTextStyle { FontFamily = "Arial", Color = 0x123456, Bold = true, Italic = true });
+    table.CopyCellToRow(1, 1);
+    for (var column = 0; column < table.ColumnCount; column++)
+    {
+        Assert(table.Cell(1, column).Text == "source");
+        Assert(table.Cell(1, column).HorizontalAlignment == TableHorizontalAlignment.Justify);
+        Assert(table.Cell(1, column).VerticalAlignment == TableVerticalAlignment.Bottom);
+        Assert(table.Cell(1, column).Style?.Color == 0x123456 && table.Cell(1, column).Style.Bold);
+    }
+    table.Cell(1, 0).Style!.Color = 0xffffff;
+    Assert(table.Cell(1, 1).Style.Color == 0x123456 && table.Cell(1, 2).Style.Color == 0x123456);
+    Assert(table.Cell(0, 0).Text == "" && table.Cell(2, 2).Text == "");
+
+    table.CopyCellToColumn(1, 1);
+    for (var row = 0; row < table.RowCount; row++)
+    {
+        Assert(table.Cell(row, 1).Text == "source");
+        Assert(table.Cell(row, 1).Style?.FontFamily == "Arial");
+    }
+    Assert(table.Cell(0, 0).Text == "" && table.Cell(2, 2).Text == "");
+});
 Check("table rows and columns can be inserted and removed without losing peers", () =>
 {
     var table = TableModel.Create(2, 2);
@@ -2616,6 +2657,7 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
     table.ResizeColumn(0, 173.5); table.ResizeRow(1, 92.25);
     table.SetText(0, 0, "Revision ✅\nsecond line");
     table.SetAlignment(0, 0, TableHorizontalAlignment.Justify, TableVerticalAlignment.Bottom);
+    table.SetStyle(0, 0, new TableTextStyle { FontFamily = "Arial", Color = 0x123456, Bold = true, Italic = true });
     table.SetText(1, 1, " arbitrary text ");
     var record = new TableRecord
     {
@@ -2635,9 +2677,45 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
     Assert(restored.Cell(0, 0).Text == "Revision ✅\nsecond line");
     Assert(restored.Cell(0, 0).HorizontalAlignment == TableHorizontalAlignment.Justify);
     Assert(restored.Cell(0, 0).VerticalAlignment == TableVerticalAlignment.Bottom);
+    Assert(restored.Cell(0, 0).Style?.FontFamily == "Arial" && restored.Cell(0, 0).Style!.Color == 0x123456);
+    Assert(restored.Cell(0, 0).Style!.Bold && restored.Cell(0, 0).Style.Italic);
+    Assert(!restored.Cell(0, 0).Style.IsLegacyDefault);
+    Assert(restored.Cell(1, 1).Style is null);
     Assert(restored.Cell(1, 1).Text == " arbitrary text ");
     Assert(restoredRecord.ViewScale == 100 && restoredRecord.Origin.Z == 30);
     Assert(restoredRecord.ViewUniqueId == "view-unique" && restoredRecord.AnchorUniqueId == "anchor-unique");
+});
+Check("table persistence migrates legacy styles explicitly and preserves current omissions", () =>
+{
+    var table = TableModel.Create(1, 1);
+    var record = new TableRecord
+    {
+        Id = "legacy-table", Kind = "Model", ViewId = "123", ViewUniqueId = "view-unique",
+        Table = TableSerialization.Snapshot(table), Origin = new TablePointData(),
+        BoundsMin = new TablePointData(), BoundsMax = new TablePointData(),
+        RightDirection = new TablePointData { X = 1 }, UpDirection = new TablePointData { Y = 1 }, ViewScale = 100
+    };
+    var currentJson = TableSerialization.Serialize(record);
+    var legacyNode = System.Text.Json.Nodes.JsonNode.Parse(currentJson)!.AsObject();
+    legacyNode["Version"] = System.Text.Json.Nodes.JsonValue.Create(TableRecord.LegacyVersion);
+    var legacyRows = legacyNode["Table"]!.AsObject()["Rows"]!.AsArray();
+    foreach (var row in legacyRows)
+        foreach (var cell in row.AsArray()) cell.AsObject().Remove("Style");
+    var legacy = TableSerialization.Deserialize(legacyNode.ToJsonString());
+    Assert(legacy.Version == TableRecord.CurrentVersion);
+    var legacyModel = TableSerialization.Restore(legacy.Table);
+    Assert(legacyModel.Cell(0, 0).Style is not null);
+    var legacyStyle = legacyModel.Cell(0, 0).Style!;
+    Assert(legacyStyle.FontFamily == TableTextStyle.DefaultFontFamily);
+    Assert(legacyStyle.Color == TableTextStyle.DefaultColor);
+    Assert(!legacyStyle.Bold && !legacyStyle.Italic && legacyStyle.IsLegacyDefault);
+
+    var currentNode = System.Text.Json.Nodes.JsonNode.Parse(currentJson)!.AsObject();
+    var currentRows = currentNode["Table"]!.AsObject()["Rows"]!.AsArray();
+    foreach (var row in currentRows)
+        foreach (var cell in row.AsArray()) cell.AsObject().Remove("Style");
+    var current = TableSerialization.Deserialize(currentNode.ToJsonString());
+    Assert(current.Version == TableRecord.CurrentVersion && current.Table.Rows[0][0].Style is null);
 });
 Check("table persistence rejects malformed or unsafe saved data", () =>
 {
@@ -2650,7 +2728,7 @@ Check("table persistence rejects malformed or unsafe saved data", () =>
         RightDirection = new TablePointData { X = 1 }, UpDirection = new TablePointData { Y = 1 }, ViewScale = 100
     };
     var validJson = TableSerialization.Serialize(record);
-    record.Version = 99; RejectTable(() => TableSerialization.Serialize(record)); record.Version = 1;
+    record.Version = 99; RejectTable(() => TableSerialization.Serialize(record)); record.Version = TableRecord.CurrentVersion;
     record.Table.ColumnWidths[0] = -1; RejectTable(() => TableSerialization.Serialize(record)); record.Table.ColumnWidths[0] = TableModel.DefaultColumnWidth;
     record.Table.Rows[0][0].Horizontal = 99; RejectTable(() => TableSerialization.Serialize(record)); record.Table.Rows[0][0].Horizontal = 0;
     record.Origin.X = double.NaN; RejectTable(() => TableSerialization.Serialize(record)); record.Origin.X = 0;

@@ -67,8 +67,9 @@ internal static class TableStore
         }
     }
 
-    // A detail group is the draggable owner for 2D/sheet tables. Clicking a member
-    // resolves to that group; model tables use their DirectShape directly.
+    // A detail group is the draggable owner for 2D/sheet tables. Colored 3D tables
+    // use a model group; unstyled 3D tables use their DirectShape directly. Clicking
+    // a member resolves to the group that owns the saved table data.
     public static Element? ResolveController(Document document, Element? selected)
     {
         if (document is null || selected is null) return null;
