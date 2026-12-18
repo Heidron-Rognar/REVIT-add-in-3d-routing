@@ -198,6 +198,20 @@ public sealed class TableModel
         Cell(row, column).Style = style?.Clone();
     }
 
+    public void CopyCellToRow(int sourceRow, int sourceColumn)
+    {
+        var source = Cell(sourceRow, sourceColumn).Clone();
+        for (var column = 0; column < ColumnCount; column++)
+            _rows[sourceRow][column] = source.Clone();
+    }
+
+    public void CopyCellToColumn(int sourceRow, int sourceColumn)
+    {
+        var source = Cell(sourceRow, sourceColumn).Clone();
+        for (var row = 0; row < RowCount; row++)
+            _rows[row][sourceColumn] = source.Clone();
+    }
+
     public void Validate()
     {
         ValidateDimensions(RowCount, ColumnCount);

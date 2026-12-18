@@ -2563,6 +2563,32 @@ Check("table text styles are independent, validated, and cloned", () =>
     RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontFamily = "" }));
     RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { Color = 0x1000000 }));
 });
+Check("table cells copy across a row or column with independent formatting", () =>
+{
+    var table = TableModel.Create(3, 3);
+    table.SetText(1, 1, "source");
+    table.SetAlignment(1, 1, TableHorizontalAlignment.Justify, TableVerticalAlignment.Bottom);
+    table.SetStyle(1, 1, new TableTextStyle { FontFamily = "Arial", Color = 0x123456, Bold = true, Italic = true });
+    table.CopyCellToRow(1, 1);
+    for (var column = 0; column < table.ColumnCount; column++)
+    {
+        Assert(table.Cell(1, column).Text == "source");
+        Assert(table.Cell(1, column).HorizontalAlignment == TableHorizontalAlignment.Justify);
+        Assert(table.Cell(1, column).VerticalAlignment == TableVerticalAlignment.Bottom);
+        Assert(table.Cell(1, column).Style?.Color == 0x123456 && table.Cell(1, column).Style.Bold);
+    }
+    table.Cell(1, 0).Style!.Color = 0xffffff;
+    Assert(table.Cell(1, 1).Style.Color == 0x123456 && table.Cell(1, 2).Style.Color == 0x123456);
+    Assert(table.Cell(0, 0).Text == "" && table.Cell(2, 2).Text == "");
+
+    table.CopyCellToColumn(1, 1);
+    for (var row = 0; row < table.RowCount; row++)
+    {
+        Assert(table.Cell(row, 1).Text == "source");
+        Assert(table.Cell(row, 1).Style?.FontFamily == "Arial");
+    }
+    Assert(table.Cell(0, 0).Text == "" && table.Cell(2, 2).Text == "");
+});
 Check("table rows and columns can be inserted and removed without losing peers", () =>
 {
     var table = TableModel.Create(2, 2);
