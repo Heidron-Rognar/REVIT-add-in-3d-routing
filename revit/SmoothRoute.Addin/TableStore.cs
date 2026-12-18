@@ -1,3 +1,4 @@
+using System.Text;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.ExtensibleStorage;
 
@@ -8,7 +9,9 @@ namespace SmoothRoute;
 internal static class TableStore
 {
     internal static readonly Guid SchemaId = new("6f7d2f4a-5c51-4f4f-9f5f-3e6f0a2f8e17");
-    private const int MaximumPayloadCharacters = 12_000_000;
+    // Revit limits an extensible-storage string to 16 MB. Keep a safety margin
+    // for UTF-8 text, whose JSON representation can expand for Unicode/control chars.
+    private const int MaximumPayloadBytes = 12_000_000;
 
     private static Schema? ExistingSchema => Schema.Lookup(SchemaId);
 
@@ -33,7 +36,7 @@ internal static class TableStore
         if (!element.Document.IsModifiable)
             throw new InvalidOperationException("Table data must be written inside the table's transaction.");
         var payload = TableSerialization.Serialize(record);
-        if (payload.Length > MaximumPayloadCharacters)
+        if (Encoding.UTF8.GetByteCount(payload) > MaximumPayloadBytes)
             throw new InvalidOperationException("The table text is too large for Revit extensible storage. Shorten a cell or reduce the table size.");
         var schema = GetOrCreateSchema();
         var entity = new Entity(schema);
@@ -46,11 +49,21 @@ internal static class TableStore
     public static TableRecord? Read(Element? element)
     {
         if (element is null || ExistingSchema is not { } schema) return null;
-        var entity = element.GetEntity(schema);
-        if (!entity.IsValid()) return null;
-        var payload = entity.Get<string>(schema.GetField("Payload"));
-        if (string.IsNullOrWhiteSpace(payload)) return null;
-        return TableSerialization.Deserialize(payload);
+        try
+        {
+            var entity = element.GetEntity(schema);
+            if (!entity.IsValid()) return null;
+            var payloadField = schema.GetField("Payload");
+            if (payloadField is null) return null;
+            var payload = entity.Get<string>(payloadField);
+            if (string.IsNullOrWhiteSpace(payload)) return null;
+            return TableSerialization.Deserialize(payload);
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            // A damaged payload is not a table the editor can safely revise.
+            return null;
+        }
     }
 
     // A detail group is the draggable owner for 2D/sheet tables. Clicking a member

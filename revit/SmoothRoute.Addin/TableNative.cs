@@ -91,7 +91,7 @@ internal static class TableNative
     {
         Element? element = null;
         if (!string.IsNullOrWhiteSpace(record.ViewUniqueId)) element = document.GetElement(record.ViewUniqueId);
-        if (element is null && !string.IsNullOrWhiteSpace(record.ViewId)) element = document.GetElement(Id(record.ViewId));
+        if (element is not View && !string.IsNullOrWhiteSpace(record.ViewId)) element = document.GetElement(Id(record.ViewId));
         return element as View
             ?? throw new InvalidOperationException("The view that owns this table no longer exists. Open the original view and try again.");
     }
@@ -119,14 +119,16 @@ internal static class TableTransaction
     {
         if (document is null) throw new ArgumentNullException(nameof(document));
         if (action is null) throw new ArgumentNullException(nameof(action));
+        if (document.IsReadOnly || document.IsModifiable)
+            throw new InvalidOperationException("Finish the active edit or transaction before changing a table.");
         using var transaction = new Transaction(document, name);
         var failures = new TableFailures();
         if (transaction.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Could not start the table transaction. Finish any active edit mode and retry.");
-        transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions()
-            .SetFailuresPreprocessor(failures).SetClearAfterRollback(true).SetForcedModalHandling(true));
         try
         {
+            transaction.SetFailureHandlingOptions(transaction.GetFailureHandlingOptions()
+                .SetFailuresPreprocessor(failures).SetClearAfterRollback(true).SetForcedModalHandling(true));
             var result = action();
             document.Regenerate();
             if (transaction.Commit() != TransactionStatus.Committed)

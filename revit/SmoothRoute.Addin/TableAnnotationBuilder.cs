@@ -55,7 +55,8 @@ internal static class TableAnnotationBuilder
         TableRecord record, TableModel model)
     {
         if (controller is not Group group) throw new InvalidOperationException("The saved annotation table is not a detail group.");
-        var origin = CurrentOrigin(document, record);
+        var anchor = Anchor(document, group, record);
+        var origin = CurrentOrigin(anchor, record);
         var memberIds = group.UngroupMembers().ToList();
         DeleteMembers(document, memberIds);
         // Build uses the same ID and owner view, but a fresh group and fresh member IDs.
@@ -280,16 +281,23 @@ internal static class TableAnnotationBuilder
         return new BuiltAnnotation(group, textNoteCount);
     }
 
-    private static XYZ CurrentOrigin(Document document, TableRecord record)
+    private static DetailCurve Anchor(Document document, Group group, TableRecord record)
     {
-        if (string.IsNullOrWhiteSpace(record.AnchorElementId))
+        if (string.IsNullOrWhiteSpace(record.AnchorElementId) && string.IsNullOrWhiteSpace(record.AnchorUniqueId))
             throw new InvalidOperationException("The saved table has no draggable grid anchor.");
         Element? anchorElement = null;
         if (!string.IsNullOrWhiteSpace(record.AnchorUniqueId)) anchorElement = document.GetElement(record.AnchorUniqueId);
-        if (anchorElement is null && !string.IsNullOrWhiteSpace(record.AnchorElementId))
+        if (anchorElement is not DetailCurve && !string.IsNullOrWhiteSpace(record.AnchorElementId))
             anchorElement = document.GetElement(TableNative.Id(record.AnchorElementId));
         if (anchorElement is not DetailCurve anchor)
             throw new InvalidOperationException("The table's grid anchor is missing. Select another table member and retry.");
+        if (!group.GetMemberIds().Contains(anchor.Id))
+            throw new InvalidOperationException("This table appears to have been copied or damaged. Its saved anchor belongs to another group; create a new table instead of editing it.");
+        return anchor;
+    }
+
+    private static XYZ CurrentOrigin(DetailCurve anchor, TableRecord record)
+    {
         if (anchor.Location is not LocationCurve location)
             throw new InvalidOperationException("The table's grid anchor has no editable location curve.");
         var curve = location.Curve; var start = curve.GetEndPoint(0); var end = curve.GetEndPoint(1);
@@ -318,7 +326,7 @@ internal static class TableAnnotationBuilder
         _ => throw new ArgumentOutOfRangeException(nameof(alignment))
     };
 
-    private static string RevitText(string text) => TableLayout.NormalizeLineBreaks(text).Replace("\n", "\r");
+    private static string RevitText(string text) => TableLayout.TextNoteLineBreaks(text);
     private static double Positive(double value, string description) =>
         double.IsFinite(value) && value > TableNative.Epsilon ? value : throw new InvalidOperationException($"Revit returned an invalid {description}.");
 }

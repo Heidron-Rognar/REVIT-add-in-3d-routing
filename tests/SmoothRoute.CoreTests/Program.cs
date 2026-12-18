@@ -2606,6 +2606,8 @@ Check("table vertical alignment positions the whole text block", () =>
     Assert(TableLayout.VerticalBlockTop(10, 100, 5, 20, TableVerticalAlignment.Center) == 50);
     Assert(TableLayout.VerticalBlockTop(10, 100, 5, 20, TableVerticalAlignment.Bottom) == 85);
     Assert(TableLayout.SplitParagraphs("a\r\nb\vc").SequenceEqual(new[] { "a", "b", "c" }));
+    Assert(TableLayout.TextNoteLineBreaks("a\r\nb\rc\vd\ne") == "a\vb\vc\vd\ve");
+    Assert(!TableLayout.TextNoteLineBreaks("a\nb").Contains('\n'));
     Assert(TableLayout.Words(" one  two\tthree ").SequenceEqual(new[] { "one", "two", "three" }));
 });
 Check("table persistence round-trips text, alignment, sizes and placement", () =>
@@ -2617,7 +2619,8 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
     table.SetText(1, 1, " arbitrary text ");
     var record = new TableRecord
     {
-        Id = "table-test", Kind = "Model", ViewId = "123",
+        Id = "table-test", Kind = "Model", ViewId = "123", ViewUniqueId = "view-unique",
+        AnchorUniqueId = "anchor-unique",
         Table = TableSerialization.Snapshot(table),
         Origin = new TablePointData { X = 10, Y = 20, Z = 30 },
         BoundsMin = new TablePointData { X = 9, Y = 19, Z = 29 },
@@ -2634,6 +2637,7 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
     Assert(restored.Cell(0, 0).VerticalAlignment == TableVerticalAlignment.Bottom);
     Assert(restored.Cell(1, 1).Text == " arbitrary text ");
     Assert(restoredRecord.ViewScale == 100 && restoredRecord.Origin.Z == 30);
+    Assert(restoredRecord.ViewUniqueId == "view-unique" && restoredRecord.AnchorUniqueId == "anchor-unique");
 });
 Check("table persistence rejects malformed or unsafe saved data", () =>
 {
@@ -2651,5 +2655,10 @@ Check("table persistence rejects malformed or unsafe saved data", () =>
     record.Table.Rows[0][0].Horizontal = 99; RejectTable(() => TableSerialization.Serialize(record)); record.Table.Rows[0][0].Horizontal = 0;
     record.Origin.X = double.NaN; RejectTable(() => TableSerialization.Serialize(record)); record.Origin.X = 0;
     Assert(TableSerialization.Deserialize(validJson).Id == "table-test");
+    record.Kind = "Annotation"; record.ViewId = ""; record.ViewUniqueId = "view-unique";
+    record.AnchorUniqueId = "anchor-unique";
+    var uniqueOnly = TableSerialization.Deserialize(TableSerialization.Serialize(record));
+    Assert(uniqueOnly.ViewUniqueId == "view-unique" && uniqueOnly.AnchorUniqueId == "anchor-unique");
+    record.AnchorUniqueId = ""; RejectTable(() => TableSerialization.Serialize(record));
 });
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");

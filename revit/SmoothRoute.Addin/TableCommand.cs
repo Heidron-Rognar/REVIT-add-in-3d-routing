@@ -20,8 +20,10 @@ public sealed class TableCommand : IExternalCommand
             { TaskDialog.Show(title, "Finish or cancel the active 3D route before using tables."); return Result.Cancelled; }
             if (LabelSelectionSession.Current is not null)
             { TaskDialog.Show(title, "Finish or cancel the active 3D Labels panel before using tables."); return Result.Cancelled; }
-            if (ui.Document.IsReadOnly)
-            { TaskDialog.Show(title, "The project is read-only."); return Result.Cancelled; }
+            if (ui.Document.IsReadOnly || ui.Document.IsModifiable)
+            { TaskDialog.Show(title, "Open an editable project and finish any active transaction or edit mode first."); return Result.Cancelled; }
+            if (ui.Document.GetActiveEditMode() != EditModeType.None)
+            { TaskDialog.Show(title, "Finish the active Revit edit mode before using tables."); return Result.Cancelled; }
 
             var action = ChooseAction();
             if (action is TableAction.None) return Result.Cancelled;
@@ -62,7 +64,7 @@ public sealed class TableCommand : IExternalCommand
         var editor = new TableWindow(commandData.Application.MainWindowHandle, TableModel.Create(setup.Rows, setup.Columns));
         if (editor.ShowDialog() != true) return Result.Cancelled;
         XYZ origin;
-        try { origin = ui.Selection.PickPoint(ObjectSnapTypes.None, "Pick the table's top-left corner. Esc cancels."); }
+        try { origin = PickOrigin(ui, view); }
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return Result.Cancelled; }
         var result = TableRevitBuilder.Create(ui.Document, view, origin, editor.Table);
         SelectResult(ui, result);
@@ -117,6 +119,67 @@ public sealed class TableCommand : IExternalCommand
             return null;
         }
         return (controller, record);
+    }
+
+    private static XYZ PickOrigin(UIDocument ui, View view)
+    {
+        const string prompt = "Pick the table's top-left corner. Esc cancels.";
+        var document = ui.Document;
+        XYZ planeOrigin;
+        if (view is View3D)
+        {
+            var uiView = ui.GetOpenUIViews().FirstOrDefault(item => item.ViewId == view.Id)
+                ?? throw new InvalidOperationException("The active 3D viewport is no longer open.");
+            var corners = uiView.GetZoomCorners();
+            planeOrigin = new XYZ((corners[0].X + corners[1].X) / 2,
+                (corners[0].Y + corners[1].Y) / 2, (corners[0].Z + corners[1].Z) / 2);
+        }
+        else
+        {
+            planeOrigin = view.Origin ?? throw new InvalidOperationException("The view has no picking origin.");
+        }
+
+        // PickPoint uses the active work plane. Model views need a temporary
+        // view-aligned sketch plane. Sheets cannot have a sketch plane, so Revit's
+        // temporary-detail-curve workaround keeps a valid input guide during the
+        // pick. The whole group is rolled back after the point has been returned.
+        using var input = new TransactionGroup(document, "SmoothRoute — temporary table input plane");
+        if (input.Start() != TransactionStatus.Started)
+            throw new InvalidOperationException("Could not prepare the table pick. Finish the active edit and retry.");
+        try
+        {
+            using (var setup = new Transaction(document, "Temporary table input geometry"))
+            {
+                if (setup.Start() != TransactionStatus.Started)
+                    throw new InvalidOperationException("Could not create the temporary table input geometry.");
+                if (view is ViewSheet)
+                {
+                    var guide = document.Create.NewDetailCurve(view,
+                        Line.CreateBound(new XYZ(0, 0, 0), new XYZ(0.1, 0, 0)));
+                    if (guide is null) throw new InvalidOperationException("Revit could not create the temporary sheet pick guide.");
+                }
+                else
+                {
+                    view.SketchPlane = SketchPlane.Create(document,
+                        Plane.CreateByNormalAndOrigin(view.ViewDirection, planeOrigin));
+                }
+                if (setup.Commit() != TransactionStatus.Committed)
+                    throw new InvalidOperationException("Could not commit the temporary table input geometry.");
+            }
+            var picked = ui.Selection.PickPoint(ObjectSnapTypes.None, prompt);
+            if (ui.ActiveView.Id != view.Id)
+                throw new InvalidOperationException("The active view changed during the table pick. Restart the command.");
+            var normal = view.ViewDirection.Normalize();
+            // Keep the table in the view plane even if an old work plane had a
+            // different orientation or a snapped element supplied another depth.
+            return picked - normal * (picked - planeOrigin).DotProduct(normal);
+        }
+        finally
+        {
+            if (input.GetStatus() == TransactionStatus.Started &&
+                input.RollBack() != TransactionStatus.RolledBack)
+                throw new InvalidOperationException("Could not restore the original view input state. Do not save the project; reopen it and retry.");
+        }
     }
 
     private static TableAction ChooseAction()

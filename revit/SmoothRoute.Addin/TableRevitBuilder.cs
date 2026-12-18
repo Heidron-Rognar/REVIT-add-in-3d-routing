@@ -60,6 +60,7 @@ internal static class TableRevitBuilder
         if (document is null) throw new ArgumentNullException(nameof(document));
         if (controller is null) throw new ArgumentNullException(nameof(controller));
         if (record is null) throw new ArgumentNullException(nameof(record));
+        if (!controller.Document.Equals(document)) throw new ArgumentException("The table belongs to another document.", nameof(controller));
         TableTransaction.Run(document, "SmoothRoute — Delete table", () =>
         {
             if (record.Kind == "Model")
@@ -102,8 +103,8 @@ internal static class TableRevitBuilder
     {
         var frame = new TableFrame(view, origin, true);
         var built = BuildModelGeometry(document, frame, model);
-        var shape = DirectShape.CreateElement(document, new ElementId(BuiltInCategory.OST_GenericModel),
-            "SmoothRoute.Table", record.Id);
+        var shape = DirectShape.CreateElement(document, new ElementId(BuiltInCategory.OST_GenericModel));
+        shape.Name = "SmoothRoute Table " + record.Id.Substring(0, Math.Min(8, record.Id.Length));
         SetModelShape(shape, built);
         record.Origin = TableNative.PointData(origin);
         record.BoundsMin = built.Bounds.MinData; record.BoundsMax = built.Bounds.MaxData;

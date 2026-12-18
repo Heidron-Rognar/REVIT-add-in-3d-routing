@@ -106,6 +106,12 @@ public static class TableLayout
 
     public static IReadOnlyList<string> SplitParagraphs(string? text) => NormalizeLineBreaks(text).Split('\n');
 
+    // Revit TextNote accepts carriage-return paragraph breaks and vertical-tab
+    // soft line breaks, but rejects a literal LF. An editor Enter is a soft line
+    // break here; preserve an explicitly supplied vertical tab as well.
+    public static string TextNoteLineBreaks(string? text) => (text ?? "")
+        .Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\v");
+
     public static IReadOnlyList<string> Words(string paragraph) => paragraph
         .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 }
