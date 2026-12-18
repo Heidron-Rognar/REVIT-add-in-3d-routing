@@ -163,6 +163,7 @@ internal sealed class TableWindow : Window
         var scroll = new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, CanContentScroll = false };
         scroll.Content = new Border { Child = _grid, BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         root.Children.Add(scroll);
+        _grid.PreviewMouseLeftButtonDown += GridMouseDown;
         _grid.PreviewMouseMove += RangeMouseMove;
         _grid.PreviewMouseLeftButtonUp += RangeMouseUp;
         _grid.LostMouseCapture += (_, _) => { if (_rangeSelecting) EndRangeSelection(); };
@@ -215,7 +216,6 @@ internal sealed class TableWindow : Window
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                     };
                     Grid.SetRow(editor, row); Grid.SetColumn(editor, column); Panel.SetZIndex(editor, 1);
-                    editor.PreviewMouseLeftButtonDown += (_, e) => BeginCellMouse(e, cellRow, cellColumn);
                     editor.PreviewKeyDown += (_, e) => HandleEditorKey(e);
                     editor.GotKeyboardFocus += (_, _) =>
                     {
@@ -348,6 +348,13 @@ internal sealed class TableWindow : Window
         _rangeAnchorRow = 0; _rangeFocusRow = _model.RowCount - 1;
         _hasRangeSelection = true; _rangeSelecting = false;
         UpdateRangeSelection();
+    }
+
+    private void GridMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled) return;
+        var cell = CellAtGridPoint(e.GetPosition(_grid));
+        BeginCellMouse(e, cell.Row, cell.Column);
     }
 
     private void BeginCellMouse(MouseButtonEventArgs e, int row, int column)
