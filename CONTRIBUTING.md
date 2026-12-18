@@ -108,7 +108,7 @@ ways to *see* a contribution, in order of effort:
 
    ```bash
    git fetch origin pull/<PR-number>/head:pr-<PR-number>
-   git switch pr-<PR-number>          # detached review branch, own name, no remote
+   git switch pr-<PR-number>          # switch the named local review branch
    npm ci && npm run typecheck && npm test
    git switch main && git branch -D pr-<PR-number>   # discard when done
    ```
@@ -162,7 +162,7 @@ Welcome: bug fixes with a failing check that now passes, new Revit-free geometry
 corrections, browser-lab usability fixes, and narrow additions that follow the existing
 "experimental, host-test required" framing.
 
-Open an issue first: new ribbon commands, new fitting/junction behaviour, anything that changes
+Open an issue first: new ribbon commands, new fitting/junction behavior, anything that changes
 file layout or the updater, anything that adds a dependency, and any change to `ci.yml` or the
 release/install scripts. Those affect the update path for people who already installed the add-in,
 so they need design agreement before code review.
