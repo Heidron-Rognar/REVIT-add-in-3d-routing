@@ -113,6 +113,15 @@ jobs:
             exit 1
           fi
           echo 'No CS0136 diagnostics found.'
+      - name: Publish temporary compiler diagnostics
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          { echo '```'; grep -E 'error CS' /tmp/table-scope.log | head -100 || true; echo '```'; } > scope-detail.md
+          jq -n --arg sha "${GITHUB_SHA}" --rawfile body scope-detail.md \
+            '{name:"table-scope-diagnostics",head_sha:$sha,status:"completed",conclusion:"success",output:{title:"Table scope diagnostics",summary:$body}}' > scope-payload.json
+          gh api "repos/${GITHUB_REPOSITORY}/check-runs" --input scope-payload.json > /dev/null
 
   browser-lab:
     name: Browser lab
