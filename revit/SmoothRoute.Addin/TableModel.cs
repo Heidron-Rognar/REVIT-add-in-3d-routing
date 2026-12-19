@@ -81,10 +81,10 @@ public sealed class TableModel
     public const int MaxCellTextLength = 2000;
     public const double DefaultColumnWidth = 160;
     public const double DefaultRowHeight = 56;
-    public const double MinColumnWidth = 80;
-    public const double MaxColumnWidth = 1200;
-    public const double MinRowHeight = 36;
-    public const double MaxRowHeight = 400;
+    public const double MinColumnWidth = 24;
+    public const double MaxColumnWidth = 2400;
+    public const double MinRowHeight = 16;
+    public const double MaxRowHeight = 1000;
     public const double MinScaleFactor = 0.5;
     public const double MaxScaleFactor = 2.0;
 
@@ -100,6 +100,9 @@ public sealed class TableModel
     public int CellCount => RowCount * ColumnCount;
     public IReadOnlyList<double> ColumnWidths => _columnWidths;
     public IReadOnlyList<double> RowHeights => _rowHeights;
+    // Normally native layout grows a row when wrapped content needs more room.
+    // Set this after a user manually resizes rows to honor those sizes exactly.
+    public bool FixedRowHeights { get; set; }
     public double ScaleFactor
     {
         get => _scaleFactor;
@@ -272,6 +275,7 @@ public sealed class TableModel
     {
         var copy = Create(RowCount, ColumnCount);
         copy.ScaleFactor = ScaleFactor;
+        copy.FixedRowHeights = FixedRowHeights;
         for (var column = 0; column < ColumnCount; column++) copy._columnWidths[column] = _columnWidths[column];
         for (var row = 0; row < RowCount; row++)
         {
