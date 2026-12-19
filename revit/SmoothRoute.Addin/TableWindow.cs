@@ -177,7 +177,10 @@ internal sealed class TableWindow : Window
         DockPanel.SetDock(formatting, Dock.Top); root.Children.Add(formatting);
         _fontFamily.SelectionChanged += (_, _) => ApplyTextStyle();
         _fontFamily.LostKeyboardFocus += (_, _) => ApplyTextStyle();
-        _fontFamily.TextChanged += (_, _) => { if (!_updatingStyleControls && !_rebuilding) _fontDirty = true; };
+        _fontFamily.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
+        {
+            if (!_updatingStyleControls && !_rebuilding) _fontDirty = true;
+        }), true);
         _bold.Checked += (_, _) => ApplyTextStyle(); _bold.Unchecked += (_, _) => ApplyTextStyle();
         _italic.Checked += (_, _) => ApplyTextStyle(); _italic.Unchecked += (_, _) => ApplyTextStyle();
         _colorButton.Click += (_, _) => ChooseColor();
