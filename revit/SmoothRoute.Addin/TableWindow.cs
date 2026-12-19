@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -70,6 +71,15 @@ internal sealed class TableWindow : Window
         Content = "Text color", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2)
     };
     private readonly TextBlock _styleStatus = new() { Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4) };
+    private readonly Slider _scaleSlider = new() { Minimum = 50, Maximum = 200, Width = 170, TickFrequency = 10, IsSnapToTickEnabled = true, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _scaleStatus = new() { MinWidth = 48, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 2, 6, 2) };
+    private const double RowHeaderWidth = 42;
+    private const double ColumnHeaderHeight = 28;
+    private Point _headerDragStart;
+    private int _headerDragIndex = -1;
+    private bool _headerDragIsRow;
+    private bool _headerDragArmed;
+    private bool _headerDragStarted;
     private int _selectedRow;
     private int _selectedColumn;
     private int _selectedColor = TableTextStyle.DefaultColor;
@@ -97,7 +107,7 @@ internal sealed class TableWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         heading.Children.Add(new TextBlock { Text = isEdit ? "Revise saved table" : "Table editor", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag to select a row, column, range, or the whole table. Alignment and font controls apply to the selection. Copy to row/column duplicates text and formatting. Drag the narrow border between columns to resize. After saving, drag the table in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag the row and column headers to reorder them. Resize columns with the narrow dividers, or scale the whole table below. After saving, drag the table in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
         var structure = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -106,6 +116,26 @@ internal sealed class TableWindow : Window
         structure.Children.Add(Button("− Remove row", RemoveRow));
         structure.Children.Add(Button("− Remove column", RemoveColumn));
         DockPanel.SetDock(structure, Dock.Top); root.Children.Add(structure);
+
+        var sizing = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        sizing.Children.Add(Label("Whole table scale"));
+        _scaleSlider.Value = _model.ScaleFactor * 100;
+        sizing.Children.Add(_scaleSlider);
+        _scaleStatus.Text = $"{_model.ScaleFactor:P0}";
+        sizing.Children.Add(_scaleStatus);
+        _scaleSlider.ValueChanged += (_, _) =>
+        {
+            if (_rebuilding) return;
+            try
+            {
+                ReadColumnWidths();
+                _model.ScaleFactor = _scaleSlider.Value / 100.0;
+                _scaleStatus.Text = $"{_model.ScaleFactor:P0}";
+                Rebuild();
+            }
+            catch (Exception ex) { _status.Text = "Scale was not applied: " + ex.Message; }
+        };
+        DockPanel.SetDock(sizing, Dock.Top); root.Children.Add(sizing);
 
         var selectionTools = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         selectionTools.Children.Add(Button("Select all table", SelectEntireTable));
@@ -188,10 +218,18 @@ internal sealed class TableWindow : Window
         try
         {
             _grid.Children.Clear(); _grid.ColumnDefinitions.Clear(); _grid.RowDefinitions.Clear(); _editors.Clear();
+            var scale = _model.ScaleFactor;
+            _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(RowHeaderWidth, GridUnitType.Pixel), MinWidth = RowHeaderWidth });
             foreach (var width in _model.ColumnWidths)
-                _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width, GridUnitType.Pixel), MinWidth = TableModel.MinColumnWidth });
+                _grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width * scale, GridUnitType.Pixel), MinWidth = TableModel.MinColumnWidth * scale });
+            _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(ColumnHeaderHeight, GridUnitType.Pixel), MinHeight = ColumnHeaderHeight });
             foreach (var height in _model.RowHeights)
-                _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height, GridUnitType.Pixel), MinHeight = TableModel.MinRowHeight });
+                _grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(height * scale, GridUnitType.Pixel), MinHeight = TableModel.MinRowHeight * scale });
+            AddHeaderCell("", 0, 0, isRow: true, index: -1);
+            for (var column = 0; column < _model.ColumnCount; column++)
+                AddHeaderCell(ColumnLabel(column), 0, column + 1, isRow: false, index: column);
+            for (var row = 0; row < _model.RowCount; row++)
+                AddHeaderCell((row + 1).ToString(CultureInfo.InvariantCulture), row + 1, 0, isRow: true, index: row);
             _selectedRow = Math.Clamp(_selectedRow, 0, _model.RowCount - 1);
             _selectedColumn = Math.Clamp(_selectedColumn, 0, _model.ColumnCount - 1);
             for (var row = 0; row < _model.RowCount; row++)
@@ -207,15 +245,15 @@ internal sealed class TableWindow : Window
                     {
                         Text = cell.Text, AcceptsReturn = true, AcceptsTab = false, TextWrapping = TextWrapping.Wrap,
                         TextAlignment = Horizontal(cell.HorizontalAlignment), VerticalContentAlignment = Vertical(cell.VerticalAlignment),
-                        Margin = new Thickness(2), Padding = new Thickness(5, 3, 5, 3), BorderThickness = new Thickness(1),
+                        Margin = new Thickness(2 * scale), Padding = new Thickness(5 * scale, 3 * scale, 5 * scale, 3 * scale), BorderThickness = new Thickness(1),
                         BorderBrush = Brushes.LightGray, Background = Brushes.White, Foreground = TextBrush(style.Color),
                         FontFamily = new FontFamily(style.FontFamily),
                         FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                         FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal,
-                        FontSize = 14, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        FontSize = 14 * scale, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                     };
-                    Grid.SetRow(editor, row); Grid.SetColumn(editor, column); Panel.SetZIndex(editor, 1);
+                    Grid.SetRow(editor, row + 1); Grid.SetColumn(editor, column + 1); Panel.SetZIndex(editor, 1);
                     editor.PreviewKeyDown += (_, e) => HandleEditorKey(e);
                     editor.GotKeyboardFocus += (_, _) =>
                     {
@@ -250,7 +288,7 @@ internal sealed class TableWindow : Window
                     ShowsPreview = true, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize this column and the next one",
                     Background = new SolidColorBrush(Color.FromArgb(45, 100, 120, 140))
                 };
-                Grid.SetRow(splitter, 0); Grid.SetRowSpan(splitter, _model.RowCount); Grid.SetColumn(splitter, column); Panel.SetZIndex(splitter, 10);
+                Grid.SetRow(splitter, 1); Grid.SetRowSpan(splitter, _model.RowCount); Grid.SetColumn(splitter, column + 1); Panel.SetZIndex(splitter, 10);
                 splitter.DragCompleted += (_, _) => { ReadColumnWidths(); UpdateStatus(); };
                 _grid.Children.Add(splitter);
             }
@@ -261,12 +299,113 @@ internal sealed class TableWindow : Window
         UpdateStyleControls();
     }
 
+    private static string ColumnLabel(int index)
+    {
+        var label = "";
+        for (var value = index + 1; value > 0; value = (value - 1) / 26)
+            label = (char)('A' + (value - 1) % 26) + label;
+        return label;
+    }
+
+    private void AddHeaderCell(string text, int row, int column, bool isRow, int index)
+    {
+        var label = new TextBlock
+        {
+            Text = text, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        var header = new Border
+        {
+            Child = label, Background = Brushes.Gainsboro, BorderBrush = Brushes.Gray,
+            BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(4),
+            Cursor = index < 0 ? Cursors.Arrow : Cursors.SizeAll, AllowDrop = index >= 0,
+            ToolTip = index < 0 ? null : $"Drag to move {(isRow ? "row" : "column")}"
+        };
+        Grid.SetRow(header, row); Grid.SetColumn(header, column); Panel.SetZIndex(header, 5);
+        if (index >= 0)
+        {
+            header.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                _headerDragIndex = index; _headerDragIsRow = isRow;
+                _headerDragStart = e.GetPosition(header); _headerDragArmed = true; _headerDragStarted = false;
+            };
+            header.PreviewMouseMove += (_, e) =>
+            {
+                if (!_headerDragArmed || !_headerDragIsRow.Equals(isRow) || _headerDragIndex != index ||
+                    e.LeftButton != MouseButtonState.Pressed || _headerDragStarted) return;
+                var point = e.GetPosition(header);
+                if (Math.Abs(point.X - _headerDragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(point.Y - _headerDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                _headerDragStarted = true;
+                var data = new DataObject(isRow ? "SmoothRoute.Table.Row" : "SmoothRoute.Table.Column", index);
+                DragDrop.DoDragDrop(header, data, DragDropEffects.Move);
+                _headerDragArmed = false;
+            };
+            header.PreviewMouseLeftButtonUp += (_, e) =>
+            {
+                if (_headerDragArmed && !_headerDragStarted)
+                {
+                    if (isRow) SelectWholeRow(index); else SelectWholeColumn(index);
+                }
+                _headerDragArmed = false; _headerDragIndex = -1;
+                e.Handled = true;
+            };
+            header.DragOver += (_, e) =>
+            {
+                var format = isRow ? "SmoothRoute.Table.Row" : "SmoothRoute.Table.Column";
+                e.Effects = e.Data.GetDataPresent(format) ? DragDropEffects.Move : DragDropEffects.None;
+                e.Handled = true;
+            };
+            header.Drop += (_, e) =>
+            {
+                var format = isRow ? "SmoothRoute.Table.Row" : "SmoothRoute.Table.Column";
+                if (!e.Data.GetDataPresent(format)) return;
+                var source = (int)e.Data.GetData(format)!;
+                try
+                {
+                    if (isRow)
+                    {
+                        _model.MoveRow(source, index); _selectedRow = index;
+                    }
+                    else
+                    {
+                        _model.MoveColumn(source, index); _selectedColumn = index;
+                    }
+                    _headerDragArmed = false;
+                    Rebuild();
+                    if (isRow) SelectWholeRow(index); else SelectWholeColumn(index);
+                }
+                catch (Exception ex) { _status.Text = "Could not move table item: " + ex.Message; }
+                e.Handled = true;
+            };
+        }
+        _grid.Children.Add(header);
+    }
+
+    private void SelectWholeRow(int row)
+    {
+        _selectedRow = Math.Clamp(row, 0, _model.RowCount - 1);
+        _rangeAnchorRow = _rangeFocusRow = _selectedRow;
+        _rangeAnchorColumn = 0; _rangeFocusColumn = _model.ColumnCount - 1;
+        _hasRangeSelection = true; _rangeSelecting = false;
+        UpdateRangeSelection();
+    }
+
+    private void SelectWholeColumn(int column)
+    {
+        _selectedColumn = Math.Clamp(column, 0, _model.ColumnCount - 1);
+        _rangeAnchorColumn = _rangeFocusColumn = _selectedColumn;
+        _rangeAnchorRow = 0; _rangeFocusRow = _model.RowCount - 1;
+        _hasRangeSelection = true; _rangeSelecting = false;
+        UpdateRangeSelection();
+    }
+
     private void ReadColumnWidths()
     {
         if (!IsLoaded) return;
-        for (var column = 0; column < _grid.ColumnDefinitions.Count; column++)
+        for (var column = 0; column < _model.ColumnCount; column++)
         {
-            var actual = _grid.ColumnDefinitions[column].ActualWidth;
+            var actual = _grid.ColumnDefinitions[column + 1].ActualWidth / _model.ScaleFactor;
             if (actual > 0) _model.ResizeColumn(column, actual);
         }
     }
@@ -353,7 +492,9 @@ internal sealed class TableWindow : Window
     private void GridMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.Handled) return;
-        var cell = CellAtGridPoint(e.GetPosition(_grid));
+        var point = e.GetPosition(_grid);
+        if (point.X < RowHeaderWidth || point.Y < ColumnHeaderHeight) return;
+        var cell = CellAtGridPoint(point);
         BeginCellMouse(e, cell.Row, cell.Column);
     }
 
@@ -382,18 +523,18 @@ internal sealed class TableWindow : Window
 
     private (int Row, int Column) CellAtGridPoint(Point point)
     {
-        var x = Math.Max(0, point.X); var y = Math.Max(0, point.Y);
+        var x = Math.Max(0, point.X - RowHeaderWidth); var y = Math.Max(0, point.Y - ColumnHeaderHeight);
         var column = _model.ColumnCount - 1; var edge = 0d;
-        for (var index = 0; index < _grid.ColumnDefinitions.Count; index++)
+        for (var index = 1; index < _grid.ColumnDefinitions.Count; index++)
         {
             edge += _grid.ColumnDefinitions[index].ActualWidth;
-            if (x <= edge) { column = index; break; }
+            if (x <= edge) { column = index - 1; break; }
         }
         var row = _model.RowCount - 1; edge = 0d;
-        for (var index = 0; index < _grid.RowDefinitions.Count; index++)
+        for (var index = 1; index < _grid.RowDefinitions.Count; index++)
         {
             edge += _grid.RowDefinitions[index].ActualHeight;
-            if (y <= edge) { row = index; break; }
+            if (y <= edge) { row = index - 1; break; }
         }
         return (row, column);
     }
@@ -405,7 +546,8 @@ internal sealed class TableWindow : Window
         {
             EndRangeSelection(); e.Handled = true; return;
         }
-        var cell = CellAtGridPoint(e.GetPosition(_grid));
+        var point = e.GetPosition(_grid);
+        var cell = CellAtGridPoint(point);
         if (cell.Row != _rangeFocusRow || cell.Column != _rangeFocusColumn)
         {
             _rangeFocusRow = cell.Row; _rangeFocusColumn = cell.Column;

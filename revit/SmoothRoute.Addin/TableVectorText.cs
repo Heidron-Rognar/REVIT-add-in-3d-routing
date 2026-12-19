@@ -27,10 +27,12 @@ internal static class TableVectorText
     private const double FlatteningTolerance = 0.15; // editor pixels
 
     public static TableVectorCellText Measure(string? text, double contentWidth,
-        TableHorizontalAlignment horizontalAlignment, TableTextStyle? style = null)
+        TableHorizontalAlignment horizontalAlignment, TableTextStyle? style = null, double fontSize = EditorFontSize)
     {
         if (!double.IsFinite(contentWidth) || contentWidth <= 0)
             throw new ArgumentException("Text needs a positive usable cell width.", nameof(contentWidth));
+        if (!double.IsFinite(fontSize) || fontSize <= 0)
+            throw new ArgumentOutOfRangeException(nameof(fontSize));
         var value = TableLayout.NormalizeLineBreaks(text);
         if (value.Length == 0) return new TableVectorCellText(WpfGeometry.Empty, 0, true);
         var effectiveStyle = style is null || style.IsLegacyDefault ? new TableTextStyle() : style.Clone();
@@ -40,7 +42,7 @@ internal static class TableVectorText
             effectiveStyle.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
         var brush = new SolidColorBrush(Color.FromRgb((byte)effectiveStyle.Red, (byte)effectiveStyle.Green, (byte)effectiveStyle.Blue));
         var formatted = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            typeface, EditorFontSize, brush, 1d)
+            typeface, fontSize, brush, 1d)
         {
             // MaxTextWidth enables automatic wrapping for FormattedText.
             MaxTextWidth = contentWidth,
@@ -52,9 +54,9 @@ internal static class TableVectorText
                 TableHorizontalAlignment.Justify => TextAlignment.Justify,
                 _ => throw new ArgumentOutOfRangeException(nameof(horizontalAlignment))
             },
-            LineHeight = EditorFontSize * 1.25
+            LineHeight = fontSize * 1.25
         };
-        var height = double.IsFinite(formatted.Height) ? Math.Max(0, formatted.Height) : EditorFontSize * 1.25;
+        var height = double.IsFinite(formatted.Height) ? Math.Max(0, formatted.Height) : fontSize * 1.25;
         var geometry = formatted.BuildGeometry(new WpfPoint(0, 0));
         return new TableVectorCellText(geometry, height, geometry.IsEmpty());
     }

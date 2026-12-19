@@ -8,9 +8,10 @@ internal static class TableRevitBuilder
 
     private sealed class VectorCellBuild
     {
-        public VectorCellBuild(TableVectorCellText? text) { Text = text; }
+        public VectorCellBuild(TableVectorCellText? text, double padding) { Text = text; Padding = padding; }
         public TableVectorCellText? Text { get; }
-        public double RequiredHeight => (Text?.Height ?? 0) + 2 * TableNative.CellPaddingEditorUnits;
+        private double Padding { get; }
+        public double RequiredHeight => (Text?.Height ?? 0) + 2 * Padding;
     }
 
     private sealed class ModelGeometryPart
@@ -332,23 +333,24 @@ internal static class TableRevitBuilder
 
     private static ModelGeometry BuildModelGeometry(Document document, TableFrame frame, TableModel model)
     {
-        var padding = TableNative.CellPaddingEditorUnits;
+        var padding = TableNative.CellPaddingEditorUnits * model.ScaleFactor;
+        var columnWidths = model.ColumnWidths.Select(width => width * model.ScaleFactor).ToArray();
         var builds = new VectorCellBuild?[model.RowCount, model.ColumnCount];
         for (var row = 0; row < model.RowCount; row++)
         {
             for (var column = 0; column < model.ColumnCount; column++)
             {
                 var cell = model.Cell(row, column);
-                var contentWidth = model.ColumnWidths[column] - 2 * padding;
+                var contentWidth = columnWidths[column] - 2 * padding;
                 if (contentWidth <= TableNative.Epsilon)
                     throw new InvalidOperationException($"Column {column + 1} is too narrow for cell padding. Drag it wider.");
                 builds[row, column] = new VectorCellBuild(cell.Text.Length == 0
-                    ? null : TableVectorText.Measure(cell.Text, contentWidth, cell.HorizontalAlignment, cell.Style));
+                    ? null : TableVectorText.Measure(cell.Text, contentWidth, cell.HorizontalAlignment, cell.Style, TableVectorText.EditorFontSize * model.ScaleFactor), padding);
             }
         }
 
         // Editor row heights are minimums. Wrapped vector text can make a native row taller.
-        var rowHeights = model.RowHeights.ToArray();
+        var rowHeights = model.RowHeights.Select(height => height * model.ScaleFactor).ToArray();
         for (var row = 0; row < model.RowCount; row++)
         {
             var required = 0d;
@@ -358,7 +360,7 @@ internal static class TableRevitBuilder
             if (!double.IsFinite(rowHeights[row]) || rowHeights[row] * TableNative.PixelsToPaperFeet(1) > MaximumPaperRowHeight)
                 throw new InvalidOperationException($"Row {row + 1} is too tall for Revit. Shorten its text or widen its columns.");
         }
-        var rectangles = TableLayout.CellRectangles(model.ColumnWidths, rowHeights);
+        var rectangles = TableLayout.CellRectangles(columnWidths, rowHeights);
         var parts = new List<ModelGeometryPart>();
         var gridPart = new ModelGeometryPart(isGrid: true); parts.Add(gridPart);
         ModelGeometryPart? defaultTextPart = null;
@@ -384,7 +386,7 @@ internal static class TableRevitBuilder
             return part;
         }
         var bounds = new TableBounds();
-        var totalWidth = model.ColumnWidths.Sum(); var totalHeight = rowHeights.Sum();
+        var totalWidth = columnWidths.Sum(); var totalHeight = rowHeights.Sum();
         var shortTolerance = Math.Max(document.Application.ShortCurveTolerance, TableNative.Epsilon);
         var curveCount = 0;
         void AddCurve(Curve curve, ModelGeometryPart part)
@@ -403,7 +405,7 @@ internal static class TableRevitBuilder
         for (var column = 0; column <= model.ColumnCount; column++)
         {
             AddLine(x, 0, x, totalHeight, gridPart);
-            if (column < model.ColumnCount) x += model.ColumnWidths[column];
+            if (column < model.ColumnCount) x += columnWidths[column];
         }
         var y = 0d;
         for (var row = 0; row <= model.RowCount; row++)

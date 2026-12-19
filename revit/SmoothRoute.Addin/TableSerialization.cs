@@ -33,6 +33,7 @@ public sealed class TableCellData
 
 public sealed class TableModelData
 {
+    public double ScaleFactor { get; set; } = 1.0;
     public List<double> ColumnWidths { get; set; } = new();
     public List<double> RowHeights { get; set; } = new();
     public List<List<TableCellData>> Rows { get; set; } = new();
@@ -70,6 +71,7 @@ public static class TableSerialization
         model.Validate();
         var snapshot = new TableModelData
         {
+            ScaleFactor = model.ScaleFactor,
             ColumnWidths = model.ColumnWidths.ToList(),
             RowHeights = model.RowHeights.ToList()
         };
@@ -106,6 +108,7 @@ public static class TableSerialization
         if (data.Rows.Any(row => row is null || row.Count != columns))
             throw new ArgumentException("The saved table rows have inconsistent column counts.", nameof(data));
         var model = TableModel.Create(data.Rows.Count, columns);
+        model.ScaleFactor = data.ScaleFactor;
         for (var column = 0; column < columns; column++)
         {
             var width = data.ColumnWidths[column];

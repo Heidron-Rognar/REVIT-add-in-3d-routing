@@ -2603,6 +2603,20 @@ Check("table rows and columns can be inserted and removed without losing peers",
     Assert(table.RowCount == 1);
     RejectTable(() => table.RemoveRow(0));
 });
+Check("table rows and columns can be reordered with their sizes and cell data", () =>
+{
+    var table = TableModel.Create(3, 3);
+    table.ResizeRow(0, 70); table.ResizeColumn(0, 190);
+    table.SetText(0, 0, "first row and column");
+    table.SetText(2, 2, "last");
+    table.MoveRow(0, 2);
+    Assert(table.Cell(2, 0).Text == "first row and column" && table.RowHeights[2] == 70);
+    table.MoveColumn(0, 2);
+    Assert(table.Cell(2, 2).Text == "first row and column" && table.ColumnWidths[2] == 190);
+    Assert(table.Cell(1, 1).Text == "last");
+    RejectTable(() => table.MoveRow(-1, 0));
+    RejectTable(() => table.MoveColumn(0, 3));
+});
 Check("table dimensions, text and sizes are bounded", () =>
 {
     Reject(() => TableModel.Create(0, 2));
@@ -2612,6 +2626,8 @@ Check("table dimensions, text and sizes are bounded", () =>
     table.ResizeColumn(0, -100); Assert(table.ColumnWidths[0] == TableModel.MinColumnWidth);
     table.ResizeColumn(0, 100000); Assert(table.ColumnWidths[0] == TableModel.MaxColumnWidth);
     Reject(() => table.ResizeRow(0, double.NaN));
+    RejectTable(() => table.ScaleFactor = double.NaN);
+    RejectTable(() => table.ScaleFactor = TableModel.MaxScaleFactor + 1);
     Reject(() => table.SetText(0, 0, new string('x', TableModel.MaxCellTextLength + 1)));
 });
 Check("table layout calculates cumulative cell rectangles", () =>
@@ -2654,6 +2670,7 @@ Check("table vertical alignment positions the whole text block", () =>
 Check("table persistence round-trips text, alignment, sizes and placement", () =>
 {
     var table = TableModel.Create(2, 2);
+    table.ScaleFactor = 1.5;
     table.ResizeColumn(0, 173.5); table.ResizeRow(1, 92.25);
     table.SetText(0, 0, "Revision ✅\nsecond line");
     table.SetAlignment(0, 0, TableHorizontalAlignment.Justify, TableVerticalAlignment.Bottom);
@@ -2673,7 +2690,7 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
     var restoredRecord = TableSerialization.Deserialize(TableSerialization.Serialize(record));
     var restored = TableSerialization.Restore(restoredRecord.Table);
     Assert(restored.RowCount == 2 && restored.ColumnCount == 2);
-    Assert(restored.ColumnWidths[0] == 173.5 && restored.RowHeights[1] == 92.25);
+    Assert(restored.ColumnWidths[0] == 173.5 && restored.RowHeights[1] == 92.25 && restored.ScaleFactor == 1.5);
     Assert(restored.Cell(0, 0).Text == "Revision ✅\nsecond line");
     Assert(restored.Cell(0, 0).HorizontalAlignment == TableHorizontalAlignment.Justify);
     Assert(restored.Cell(0, 0).VerticalAlignment == TableVerticalAlignment.Bottom);
@@ -2698,12 +2715,15 @@ Check("table persistence migrates legacy styles explicitly and preserves current
     var currentJson = TableSerialization.Serialize(record);
     var legacyNode = System.Text.Json.Nodes.JsonNode.Parse(currentJson)!.AsObject();
     legacyNode["Version"] = System.Text.Json.Nodes.JsonValue.Create(TableRecord.LegacyVersion);
-    var legacyRows = legacyNode["Table"]!.AsObject()["Rows"]!.AsArray();
+    var legacyTable = legacyNode["Table"]!.AsObject();
+    legacyTable.Remove("ScaleFactor"); // pre-scale payloads default to 100%
+    var legacyRows = legacyTable["Rows"]!.AsArray();
     foreach (var row in legacyRows)
         foreach (var cell in row.AsArray()) cell.AsObject().Remove("Style");
     var legacy = TableSerialization.Deserialize(legacyNode.ToJsonString());
     Assert(legacy.Version == TableRecord.CurrentVersion);
     var legacyModel = TableSerialization.Restore(legacy.Table);
+    Assert(legacyModel.ScaleFactor == 1.0);
     Assert(legacyModel.Cell(0, 0).Style is not null);
     var legacyStyle = legacyModel.Cell(0, 0).Style!;
     Assert(legacyStyle.FontFamily == TableTextStyle.DefaultFontFamily);
