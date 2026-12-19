@@ -2613,7 +2613,7 @@ Check("table rows and columns can be reordered with their sizes and cell data", 
     Assert(table.Cell(2, 0).Text == "first row and column" && table.RowHeights[2] == 70);
     table.MoveColumn(0, 2);
     Assert(table.Cell(2, 2).Text == "first row and column" && table.ColumnWidths[2] == 190);
-    Assert(table.Cell(0, 1).Text == "last");
+    Assert(table.Cell(1, 1).Text == "last");
     RejectTable(() => table.MoveRow(-1, 0));
     RejectTable(() => table.MoveColumn(0, 3));
 });
