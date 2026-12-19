@@ -88,12 +88,12 @@ internal static class TableAnnotationBuilder
     {
         if (view is View3D) throw new InvalidOperationException("Use the model-table builder for 3D views.");
         var frame = new TableFrame(view, origin, false, record);
-        var textTypes = new TableAnnotationTextTypes(document);
+        var textTypes = new TableAnnotationTextTypes(document, model.ScaleFactor);
         var created = new List<Element>();
         var bounds = new TableBounds();
-        var padding = TableNative.PixelsToPaperFeet(TableNative.CellPaddingEditorUnits);
-        var columnWidths = model.ColumnWidths.Select(TableNative.PixelsToPaperFeet).ToArray();
-        var minimumRowHeights = model.RowHeights.Select(TableNative.PixelsToPaperFeet).ToArray();
+        var padding = TableNative.PixelsToPaperFeet(TableNative.CellPaddingEditorUnits * model.ScaleFactor);
+        var columnWidths = model.ColumnWidths.Select(width => TableNative.PixelsToPaperFeet(width * model.ScaleFactor)).ToArray();
+        var minimumRowHeights = model.RowHeights.Select(height => TableNative.PixelsToPaperFeet(height * model.ScaleFactor)).ToArray();
         var builds = new CellBuild?[model.RowCount, model.ColumnCount];
         var textNoteCount = 0;
         var metrics = new Dictionary<long, TextMetrics>();

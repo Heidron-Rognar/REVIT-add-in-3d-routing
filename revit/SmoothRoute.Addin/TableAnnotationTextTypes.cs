@@ -12,11 +12,15 @@ internal sealed class TableAnnotationTextTypes
     private const string TypeNamePrefix = "SmoothRoute Table Text ";
     private readonly Document _document;
     private readonly TextNoteType _defaultType;
+    private readonly double _scaleFactor;
     private readonly Dictionary<string, ElementId> _cache = new(StringComparer.Ordinal);
 
-    public TableAnnotationTextTypes(Document document)
+    public TableAnnotationTextTypes(Document document, double scaleFactor = 1.0)
     {
         _document = document ?? throw new ArgumentNullException(nameof(document));
+        if (!double.IsFinite(scaleFactor) || scaleFactor < TableModel.MinScaleFactor || scaleFactor > TableModel.MaxScaleFactor)
+            throw new ArgumentOutOfRangeException(nameof(scaleFactor));
+        _scaleFactor = scaleFactor;
         DefaultTypeId = document.GetDefaultElementTypeId(ElementTypeGroup.TextNoteType);
         if (DefaultTypeId == ElementId.InvalidElementId)
             throw new InvalidOperationException("The project has no default text note type.");
@@ -28,12 +32,31 @@ internal sealed class TableAnnotationTextTypes
 
     public ElementId GetTypeId(TableTextStyle? style)
     {
-        if (style is null || style.IsLegacyDefault) return DefaultTypeId;
+        if (style is null || style.IsLegacyDefault)
+        {
+            if (Math.Abs(_scaleFactor - 1.0) < 1e-9) return DefaultTypeId;
+            const string defaultKey = "PROJECT_DEFAULT";
+            if (_cache.TryGetValue(defaultKey, out var defaultCached)) return defaultCached;
+            var defaultName = TypeNamePrefix + "Default Scale " + _scaleFactor.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            var defaultExisting = FindNamed(defaultName);
+            if (defaultExisting is not null && MatchesScaledDefault(defaultExisting))
+            {
+                _cache[defaultKey] = defaultExisting.Id;
+                return defaultExisting.Id;
+            }
+            var defaultType = _defaultType.Duplicate(UniqueName(defaultName)) as TextNoteType
+                ?? throw new InvalidOperationException("Revit could not duplicate the project text type for table scaling.");
+            SetScaledTextSize(defaultType);
+            if (!MatchesScaledDefault(defaultType))
+                throw new InvalidOperationException("Revit did not retain the scaled project text size.");
+            _cache[defaultKey] = defaultType.Id;
+            return defaultType.Id;
+        }
         style.Validate();
         var key = style.CacheKey;
         if (_cache.TryGetValue(key, out var cached)) return cached;
 
-        var baseName = TypeName(style);
+        var baseName = TypeName(style, _scaleFactor);
         var existing = FindMatching(baseName, style);
         // Reuse only an exact match. A user type that happens to have the same
         // name is left untouched; a new unique duplicate is created instead.
@@ -73,9 +96,9 @@ internal sealed class TableAnnotationTextTypes
         }
     }
 
-    private static string TypeName(TableTextStyle style)
+    private static string TypeName(TableTextStyle style, double scaleFactor)
     {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(style.CacheKey));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(style.CacheKey + "\u001f" + scaleFactor.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
         return TypeNamePrefix + Convert.ToHexString(hash)[..16];
     }
 
@@ -86,14 +109,40 @@ internal sealed class TableAnnotationTextTypes
         SetFlag(type, BuiltInParameter.TEXT_STYLE_BOLD, style.Bold);
         SetFlag(type, BuiltInParameter.TEXT_STYLE_ITALIC, style.Italic);
 
-        // Font size was deliberately not added to the cell style. Keep the size
-        // inherited from the project default even when a cached type is reused.
+        // Font size is a table-wide scale, not a per-cell style. Keep each
+        // generated type proportional to the current project's default size.
+        SetScaledTextSize(type);
+    }
+
+    private bool MatchesScaledDefault(TextNoteType type)
+    {
+        try
+        {
+            var font = RequiredParameter(type, BuiltInParameter.TEXT_FONT);
+            var color = RequiredParameter(type, BuiltInParameter.LINE_COLOR);
+            var bold = RequiredParameter(type, BuiltInParameter.TEXT_STYLE_BOLD);
+            var italic = RequiredParameter(type, BuiltInParameter.TEXT_STYLE_ITALIC);
+            var size = RequiredParameter(type, BuiltInParameter.TEXT_SIZE);
+            var defaultSize = RequiredParameter(_defaultType, BuiltInParameter.TEXT_SIZE);
+            var defaultFont = RequiredParameter(_defaultType, BuiltInParameter.TEXT_FONT);
+            var defaultColor = RequiredParameter(_defaultType, BuiltInParameter.LINE_COLOR);
+            var defaultBold = RequiredParameter(_defaultType, BuiltInParameter.TEXT_STYLE_BOLD);
+            var defaultItalic = RequiredParameter(_defaultType, BuiltInParameter.TEXT_STYLE_ITALIC);
+            return font.AsString() == defaultFont.AsString() && color.AsInteger() == defaultColor.AsInteger()
+                && ReadFlag(bold) == ReadFlag(defaultBold) && ReadFlag(italic) == ReadFlag(defaultItalic)
+                && size.StorageType == StorageType.Double && defaultSize.StorageType == StorageType.Double
+                && Math.Abs(size.AsDouble() - defaultSize.AsDouble() * _scaleFactor) < 1e-9;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private void SetScaledTextSize(ElementType type)
+    {
         var defaultSize = RequiredParameter(_defaultType, BuiltInParameter.TEXT_SIZE);
         var targetSize = RequiredParameter(type, BuiltInParameter.TEXT_SIZE);
-        if (defaultSize.StorageType != StorageType.Double || targetSize.StorageType != StorageType.Double)
-            throw new InvalidOperationException("Revit text size is not a numeric parameter.");
-        if (!targetSize.Set(defaultSize.AsDouble()))
-            throw new InvalidOperationException("Revit could not preserve the project text size for a cell style.");
+        if (defaultSize.StorageType != StorageType.Double || targetSize.StorageType != StorageType.Double ||
+            !targetSize.Set(defaultSize.AsDouble() * _scaleFactor))
+            throw new InvalidOperationException("Revit could not set the scaled project text size.");
     }
 
     private bool Matches(TextNoteType type, TableTextStyle style)
@@ -111,7 +160,7 @@ internal sealed class TableAnnotationTextTypes
                 && color.AsInteger() == style.ToRevitColorParameterValue()
                 && ReadFlag(bold) == style.Bold && ReadFlag(italic) == style.Italic
                 && size.StorageType == StorageType.Double && defaultSize.StorageType == StorageType.Double
-                && Math.Abs(size.AsDouble() - defaultSize.AsDouble()) < 1e-9;
+                && Math.Abs(size.AsDouble() - defaultSize.AsDouble() * _scaleFactor) < 1e-9;
         }
         catch (Exception)
         {

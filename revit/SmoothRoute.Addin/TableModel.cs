@@ -85,7 +85,10 @@ public sealed class TableModel
     public const double MaxColumnWidth = 1200;
     public const double MinRowHeight = 36;
     public const double MaxRowHeight = 400;
+    public const double MinScaleFactor = 0.5;
+    public const double MaxScaleFactor = 2.0;
 
+    private double _scaleFactor = 1.0;
     private readonly List<List<TableCell>> _rows = new();
     private readonly List<double> _columnWidths = new();
     private readonly List<double> _rowHeights = new();
@@ -97,6 +100,16 @@ public sealed class TableModel
     public int CellCount => RowCount * ColumnCount;
     public IReadOnlyList<double> ColumnWidths => _columnWidths;
     public IReadOnlyList<double> RowHeights => _rowHeights;
+    public double ScaleFactor
+    {
+        get => _scaleFactor;
+        set
+        {
+            if (!double.IsFinite(value) || value < MinScaleFactor || value > MaxScaleFactor)
+                throw new ArgumentOutOfRangeException(nameof(value), $"Table scale must be between {MinScaleFactor:P0} and {MaxScaleFactor:P0}.");
+            _scaleFactor = value;
+        }
+    }
     public IReadOnlyList<TableCell> this[int row] => _rows[row];
     public TableCell Cell(int row, int column) => _rows[row][column];
 
@@ -163,6 +176,29 @@ public sealed class TableModel
         _columnWidths.RemoveAt(index);
     }
 
+    public void MoveRow(int fromIndex, int toIndex)
+    {
+        if (fromIndex < 0 || fromIndex >= RowCount) throw new ArgumentOutOfRangeException(nameof(fromIndex));
+        if (toIndex < 0 || toIndex >= RowCount) throw new ArgumentOutOfRangeException(nameof(toIndex));
+        if (fromIndex == toIndex) return;
+        var row = _rows[fromIndex]; var height = _rowHeights[fromIndex];
+        _rows.RemoveAt(fromIndex); _rowHeights.RemoveAt(fromIndex);
+        _rows.Insert(toIndex, row); _rowHeights.Insert(toIndex, height);
+    }
+
+    public void MoveColumn(int fromIndex, int toIndex)
+    {
+        if (fromIndex < 0 || fromIndex >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(fromIndex));
+        if (toIndex < 0 || toIndex >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(toIndex));
+        if (fromIndex == toIndex) return;
+        var width = _columnWidths[fromIndex];
+        _columnWidths.RemoveAt(fromIndex); _columnWidths.Insert(toIndex, width);
+        foreach (var row in _rows)
+        {
+            var cell = row[fromIndex]; row.RemoveAt(fromIndex); row.Insert(toIndex, cell);
+        }
+    }
+
     public void ResizeColumn(int index, double width)
     {
         if (index < 0 || index >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(index));
@@ -215,6 +251,8 @@ public sealed class TableModel
     public void Validate()
     {
         ValidateDimensions(RowCount, ColumnCount);
+        if (!double.IsFinite(ScaleFactor) || ScaleFactor < MinScaleFactor || ScaleFactor > MaxScaleFactor)
+            throw new InvalidOperationException("The table scale is invalid.");
         if (_columnWidths.Count != ColumnCount || _rowHeights.Count != RowCount || _rows.Any(row => row.Count != ColumnCount))
             throw new InvalidOperationException("The table structure is inconsistent.");
         if (_columnWidths.Any(width => !double.IsFinite(width) || width < MinColumnWidth || width > MaxColumnWidth) ||
@@ -233,6 +271,7 @@ public sealed class TableModel
     public TableModel Clone()
     {
         var copy = Create(RowCount, ColumnCount);
+        copy.ScaleFactor = ScaleFactor;
         for (var column = 0; column < ColumnCount; column++) copy._columnWidths[column] = _columnWidths[column];
         for (var row = 0; row < RowCount; row++)
         {
