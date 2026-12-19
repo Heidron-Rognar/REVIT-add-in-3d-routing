@@ -158,12 +158,14 @@ internal static class TableAnnotationBuilder
                 {
                     var minimum = TextNote.GetMinimumAllowedWidth(document, build.TypeId);
                     var maximum = TextNote.GetMaximumAllowedWidth(document, build.TypeId);
-                    if (contentWidth < minimum - TableNative.Epsilon)
-                        throw new InvalidOperationException($"Column {column + 1} is too narrow for the selected text style. Drag it wider (minimum usable width {minimum * TableNative.MillimetersPerFoot:0.##} mm).");
                     if (contentWidth > maximum + TableNative.Epsilon)
                         throw new InvalidOperationException($"Column {column + 1} is wider than Revit allows for text notes.");
+                    // Revit enforces a minimum TextNote width. If the user makes a
+                    // narrower cell, keep the cell grid narrow and let text overflow
+                    // rather than rejecting the revision or shrinking the font.
+                    var noteWidth = Math.Max(contentWidth, minimum);
                     using var options = Options(build.TypeId, RevitHorizontal(cell.HorizontalAlignment), VerticalTextAlignment.Top);
-                    var note = TextNote.Create(document, view.Id, origin, contentWidth, RevitText(cell.Text), options);
+                    var note = TextNote.Create(document, view.Id, origin, noteWidth, RevitText(cell.Text), options);
                     build.Note = note; created.Add(note); textNoteCount++;
                 }
             }
@@ -214,7 +216,7 @@ internal static class TableAnnotationBuilder
             var required = 0d;
             for (var column = 0; column < model.ColumnCount; column++)
                 required = Math.Max(required, builds[row, column]!.RequiredHeight);
-            rowHeights[row] = Math.Max(rowHeights[row], required);
+            if (!model.FixedRowHeights) rowHeights[row] = Math.Max(rowHeights[row], required);
             if (!double.IsFinite(rowHeights[row]) || rowHeights[row] > MaximumPaperRowHeight)
                 throw new InvalidOperationException($"Row {row + 1} is too tall for Revit. Shorten its text or widen its columns.");
         }
@@ -246,8 +248,8 @@ internal static class TableAnnotationBuilder
                     foreach (var line in lines)
                     {
                         var naturalWidth = line.Words.Sum(word => word.Width) + build.SpaceWidth * Math.Max(0, line.Words.Count - 1);
-                        if (naturalWidth > build.ContentWidth + TableNative.Epsilon)
-                            throw new InvalidOperationException($"Column {column + 1} is too narrow for a word in the justified cell. Drag it wider.");
+                        // Very narrow cells may not contain an indivisible word.
+                        // Keep its original font size and let it extend past the grid.
                         var offsets = TableLayout.JustifiedOffsets(line.Words.Select(word => word.Width).ToArray(),
                             build.ContentWidth, build.SpaceWidth, justify: !line.IsLastInParagraph);
                         for (var index = 0; index < line.Words.Count; index++)

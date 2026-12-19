@@ -356,7 +356,7 @@ internal static class TableRevitBuilder
             var required = 0d;
             for (var column = 0; column < model.ColumnCount; column++)
                 required = Math.Max(required, builds[row, column]!.RequiredHeight);
-            rowHeights[row] = Math.Max(rowHeights[row], required);
+            if (!model.FixedRowHeights) rowHeights[row] = Math.Max(rowHeights[row], required);
             if (!double.IsFinite(rowHeights[row]) || rowHeights[row] * TableNative.PixelsToPaperFeet(1) > MaximumPaperRowHeight)
                 throw new InvalidOperationException($"Row {row + 1} is too tall for Revit. Shorten its text or widen its columns.");
         }

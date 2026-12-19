@@ -2671,6 +2671,7 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
 {
     var table = TableModel.Create(2, 2);
     table.ScaleFactor = 1.5;
+    table.FixedRowHeights = true;
     table.ResizeColumn(0, 173.5); table.ResizeRow(1, 92.25);
     table.SetText(0, 0, "Revision ✅\nsecond line");
     table.SetAlignment(0, 0, TableHorizontalAlignment.Justify, TableVerticalAlignment.Bottom);
@@ -2690,7 +2691,7 @@ Check("table persistence round-trips text, alignment, sizes and placement", () =
     var restoredRecord = TableSerialization.Deserialize(TableSerialization.Serialize(record));
     var restored = TableSerialization.Restore(restoredRecord.Table);
     Assert(restored.RowCount == 2 && restored.ColumnCount == 2);
-    Assert(restored.ColumnWidths[0] == 173.5 && restored.RowHeights[1] == 92.25 && restored.ScaleFactor == 1.5);
+    Assert(restored.ColumnWidths[0] == 173.5 && restored.RowHeights[1] == 92.25 && restored.ScaleFactor == 1.5 && restored.FixedRowHeights);
     Assert(restored.Cell(0, 0).Text == "Revision ✅\nsecond line");
     Assert(restored.Cell(0, 0).HorizontalAlignment == TableHorizontalAlignment.Justify);
     Assert(restored.Cell(0, 0).VerticalAlignment == TableVerticalAlignment.Bottom);
@@ -2717,13 +2718,14 @@ Check("table persistence migrates legacy styles explicitly and preserves current
     legacyNode["Version"] = System.Text.Json.Nodes.JsonValue.Create(TableRecord.LegacyVersion);
     var legacyTable = legacyNode["Table"]!.AsObject();
     legacyTable.Remove("ScaleFactor"); // pre-scale payloads default to 100%
+    legacyTable.Remove("FixedRowHeights"); // old tables retain automatic row fitting
     var legacyRows = legacyTable["Rows"]!.AsArray();
     foreach (var row in legacyRows)
         foreach (var cell in row.AsArray()) cell.AsObject().Remove("Style");
     var legacy = TableSerialization.Deserialize(legacyNode.ToJsonString());
     Assert(legacy.Version == TableRecord.CurrentVersion);
     var legacyModel = TableSerialization.Restore(legacy.Table);
-    Assert(legacyModel.ScaleFactor == 1.0);
+    Assert(legacyModel.ScaleFactor == 1.0 && !legacyModel.FixedRowHeights);
     Assert(legacyModel.Cell(0, 0).Style is not null);
     var legacyStyle = legacyModel.Cell(0, 0).Style!;
     Assert(legacyStyle.FontFamily == TableTextStyle.DefaultFontFamily);
