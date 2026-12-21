@@ -2652,6 +2652,35 @@ Check("table grid is emitted as explicit cell-edge segments", () =>
     Assert(TableLayout.GridSegments(new[] { 10d, 10d, 10d }, new[] { 5d, 5d, 5d }).Count == 24);
     RejectTable(() => TableLayout.GridSegments(new[] { 10d, 0d }, new[] { 5d }));
 });
+Check("table annotation placement scales paper offsets by the view scale", () =>
+{
+    // Regression: in a scaled view the grid and TextNote.Coord positions are
+    // model coordinates, while layout and TextNote sizes are paper feet.
+    // Placing paper offsets unscaled collapsed the grid to 1:1 model size
+    // and piled every cell's (correctly scaled) text around the origin.
+    Assert(TableLayout.PaperToModelScale(100, isSheetView: false) == 100);
+    Assert(TableLayout.PaperToModelScale(48, isSheetView: false) == 48);
+    Assert(TableLayout.PaperToModelScale(1, isSheetView: false) == 1);
+    Assert(TableLayout.PaperToModelScale(0, isSheetView: false) == 1);
+    Assert(TableLayout.PaperToModelScale(100, isSheetView: true) == 1);
+    // Default 3x3 table: 160-unit columns and 56-unit rows at 96 dpi.
+    var paperFeetPerUnit = 25.4 / 96 / 304.8;
+    var columnWidths = new[] { 160d, 160d, 160d }.Select(width => width * paperFeetPerUnit).ToArray();
+    var rowHeights = new[] { 56d, 56d, 56d }.Select(height => height * paperFeetPerUnit).ToArray();
+    var segments = TableLayout.GridSegments(columnWidths, rowHeights);
+    var planScale = TableLayout.PaperToModelScale(100, isSheetView: false);
+    var modelWidth = segments.Max(segment => Math.Max(
+        TableLayout.PaperToModelFeet(segment.X1, planScale), TableLayout.PaperToModelFeet(segment.X2, planScale)));
+    var modelHeight = segments.Max(segment => Math.Max(
+        TableLayout.PaperToModelFeet(segment.Y1, planScale), TableLayout.PaperToModelFeet(segment.Y2, planScale)));
+    Assert(Math.Abs(modelWidth - 480 * paperFeetPerUnit * 100) < 1e-9);
+    Assert(Math.Abs(modelHeight - 168 * paperFeetPerUnit * 100) < 1e-9);
+    Assert(modelWidth > 40 && modelHeight > 10);
+    var sheetScale = TableLayout.PaperToModelScale(100, isSheetView: true);
+    Assert(Math.Abs(TableLayout.PaperToModelFeet(480 * paperFeetPerUnit, sheetScale) - 480 * paperFeetPerUnit) < 1e-12);
+    RejectTable(() => TableLayout.PaperToModelFeet(1, 0));
+    RejectTable(() => TableLayout.PaperToModelFeet(double.NaN, 100));
+});
 Check("table wrapping keeps words together and retains long words", () =>
 {
     var lines = TableLayout.WrapWordIndices(new[] { 4d, 4d, 4d }, 9, 1);
