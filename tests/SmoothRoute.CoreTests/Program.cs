@@ -2589,6 +2589,67 @@ Check("table cells copy across a row or column with independent formatting", () 
     }
     Assert(table.Cell(0, 0).Text == "" && table.Cell(2, 2).Text == "");
 });
+Check("table fill handle copies a cell across a dragged rectangle with independent formatting", () =>
+{
+    var table = TableModel.Create(3, 3);
+    table.SetText(0, 0, "fill me");
+    table.SetAlignment(0, 0, TableHorizontalAlignment.Right, TableVerticalAlignment.Top);
+    table.SetStyle(0, 0, new TableTextStyle { FontFamily = "Consolas", Color = 0x00aa00, Bold = true });
+    var changed = table.FillCells(0, 0, 1, 1, 0, 0, 3, 3);
+    Assert(changed == 8);
+    for (var row = 0; row < 3; row++)
+        for (var column = 0; column < 3; column++)
+        {
+            Assert(table.Cell(row, column).Text == "fill me");
+            Assert(table.Cell(row, column).HorizontalAlignment == TableHorizontalAlignment.Right);
+            Assert(table.Cell(row, column).VerticalAlignment == TableVerticalAlignment.Top);
+            Assert(table.Cell(row, column).Style?.FontFamily == "Consolas" && table.Cell(row, column).Style.Bold);
+        }
+    table.Cell(2, 2).Style!.Color = 0xffffff;
+    Assert(table.Cell(0, 0).Style!.Color == 0x00aa00 && table.Cell(0, 1).Style!.Color == 0x00aa00);
+    // Filling only inside the source changes nothing.
+    Assert(table.FillCells(0, 0, 1, 1, 0, 0, 1, 1) == 0);
+});
+Check("table fill tiles multi-cell sources backwards and forwards without overwriting the source", () =>
+{
+    var table = TableModel.Create(2, 4);
+    table.SetText(0, 1, "A"); table.SetText(0, 2, "B");
+    table.SetStyle(0, 2, new TableTextStyle { Color = 0xff0000 });
+    var changed = table.FillCells(0, 1, 1, 2, 0, 0, 1, 4);
+    Assert(changed == 2);
+    Assert(table.Cell(0, 0).Text == "B" && table.Cell(0, 1).Text == "A" &&
+        table.Cell(0, 2).Text == "B" && table.Cell(0, 3).Text == "A");
+    Assert(table.Cell(0, 0).Style?.Color == 0xff0000 && table.Cell(0, 2).Style?.Color == 0xff0000);
+    Assert(table.Cell(0, 1).Style is null && table.Cell(0, 3).Style is null);
+    Assert(table.Cell(1, 0).Text == "" && table.Cell(1, 3).Text == "");
+    // Downward fill of a two-row source pattern.
+    table.SetText(1, 1, "C");
+    Assert(table.FillCells(0, 1, 2, 1, 0, 1, 2, 3) == 4);
+    Assert(table.Cell(0, 3).Text == "A" && table.Cell(1, 3).Text == "C");
+});
+Check("table paste tiles a cloned pattern and rejects invalid blocks", () =>
+{
+    var table = TableModel.Create(3, 3);
+    var pattern = new List<List<TableCell>>
+    {
+        new() { new TableCell("x"), new TableCell("y") },
+        new() { new TableCell("z"), new TableCell("w") }
+    };
+    pattern[0][1].Style = new TableTextStyle { Color = 0x0000ff, Italic = true };
+    Assert(table.PasteCells(pattern, 0, 0, 3, 3) == 9);
+    Assert(table.Cell(0, 0).Text == "x" && table.Cell(0, 1).Text == "y" &&
+        table.Cell(1, 0).Text == "z" && table.Cell(2, 2).Text == "x");
+    Assert(table.Cell(0, 1).Style?.Italic == true && table.Cell(2, 1).Style?.Color == 0x0000ff);
+    pattern[0][0].Text = "changed after paste";
+    table.Cell(2, 1).Style!.Color = 0xffffff;
+    Assert(table.Cell(0, 0).Text == "x" && table.Cell(0, 1).Style!.Color == 0x0000ff);
+    RejectTable(() => table.PasteCells(pattern, 2, 2, 2, 1));
+    RejectTable(() => table.PasteCells(new List<List<TableCell>>(), 0, 0, 1, 1));
+    RejectTable(() => table.PasteCells(new List<List<TableCell>> { new() { new TableCell("a"), new TableCell("b") }, new() { new TableCell("c") } }, 0, 0, 1, 1));
+    RejectTable(() => table.FillCells(0, 0, 0, 1, 0, 0, 1, 1));
+    RejectTable(() => table.FillCells(2, 2, 2, 1, 0, 0, 1, 1));
+    RejectTable(() => table.FillCells(0, 0, 1, 1, 0, 2, 1, 2));
+});
 Check("table rows and columns can be inserted and removed without losing peers", () =>
 {
     var table = TableModel.Create(2, 2);
