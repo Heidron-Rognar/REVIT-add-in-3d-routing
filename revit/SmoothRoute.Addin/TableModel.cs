@@ -293,6 +293,82 @@ public sealed class TableModel
             _rows[row][sourceColumn] = source.Clone();
     }
 
+    // Excel-style fill: tile a snapshot of the source block over the target
+    // block, like dragging the fill handle in a spreadsheet. Cells inside
+    // the source block are left untouched, the pattern is anchored at the
+    // source's top-left corner (so filling up/left continues the pattern
+    // backwards), and every written cell is an independent clone. Returns
+    // how many cells outside the source were filled.
+    public int FillCells(int sourceRow, int sourceColumn, int sourceRows, int sourceColumns,
+        int targetRow, int targetColumn, int targetRows, int targetColumns)
+    {
+        ValidateBlock(sourceRow, sourceColumn, sourceRows, sourceColumns, nameof(sourceRow), nameof(sourceColumn), nameof(sourceRows), nameof(sourceColumns));
+        ValidateBlock(targetRow, targetColumn, targetRows, targetColumns, nameof(targetRow), nameof(targetColumn), nameof(targetRows), nameof(targetColumns));
+        var pattern = SnapshotCells(sourceRow, sourceColumn, sourceRows, sourceColumns);
+        var changed = 0;
+        for (var row = targetRow; row < targetRow + targetRows; row++)
+        {
+            for (var column = targetColumn; column < targetColumn + targetColumns; column++)
+            {
+                if (row >= sourceRow && row < sourceRow + sourceRows &&
+                    column >= sourceColumn && column < sourceColumn + sourceColumns) continue;
+                _rows[row][column] = pattern[PositiveMod(row - sourceRow, sourceRows)][PositiveMod(column - sourceColumn, sourceColumns)].Clone();
+                changed++;
+            }
+        }
+        return changed;
+    }
+
+    // Paste a rectangular pattern (a clipboard snapshot, not necessarily
+    // cells from this table) tiled over the target block. The pattern is
+    // cloned first, so later edits to the caller's cells cannot affect the
+    // table (and vice versa). Returns how many cells were pasted; callers
+    // clip the target to the table edge when a paste would overflow.
+    public int PasteCells(IReadOnlyList<IReadOnlyList<TableCell>> pattern,
+        int targetRow, int targetColumn, int targetRows, int targetColumns)
+    {
+        if (pattern is null) throw new ArgumentNullException(nameof(pattern));
+        if (pattern.Count == 0) throw new ArgumentException("The pasted block needs at least one row.", nameof(pattern));
+        var patternColumns = pattern[0]?.Count ?? 0;
+        if (patternColumns == 0) throw new ArgumentException("The pasted block needs at least one column.", nameof(pattern));
+        var snapshot = new List<List<TableCell>>(pattern.Count);
+        foreach (var patternRow in pattern)
+        {
+            if (patternRow is null || patternRow.Count != patternColumns || patternRow.Any(cell => cell is null))
+                throw new ArgumentException("The pasted block must be rectangular with no empty cells.", nameof(pattern));
+            snapshot.Add(patternRow.Select(cell => cell.Clone()).ToList());
+        }
+        ValidateBlock(targetRow, targetColumn, targetRows, targetColumns, nameof(targetRow), nameof(targetColumn), nameof(targetRows), nameof(targetColumns));
+        for (var row = 0; row < targetRows; row++)
+            for (var column = 0; column < targetColumns; column++)
+                _rows[targetRow + row][targetColumn + column] =
+                    snapshot[row % snapshot.Count][column % patternColumns].Clone();
+        return targetRows * targetColumns;
+    }
+
+    private void ValidateBlock(int row, int column, int rows, int columns,
+        string rowName, string columnName, string rowsName, string columnsName)
+    {
+        if (rows < 1) throw new ArgumentOutOfRangeException(rowsName, "A block needs at least one row.");
+        if (columns < 1) throw new ArgumentOutOfRangeException(columnsName, "A block needs at least one column.");
+        if (row < 0 || row > RowCount - rows) throw new ArgumentOutOfRangeException(rowName, "The block starts outside the table.");
+        if (column < 0 || column > ColumnCount - columns) throw new ArgumentOutOfRangeException(columnName, "The block starts outside the table.");
+    }
+
+    private List<List<TableCell>> SnapshotCells(int row, int column, int rows, int columns)
+    {
+        var snapshot = new List<List<TableCell>>(rows);
+        for (var r = 0; r < rows; r++)
+        {
+            var snapshotRow = new List<TableCell>(columns);
+            for (var c = 0; c < columns; c++) snapshotRow.Add(_rows[row + r][column + c].Clone());
+            snapshot.Add(snapshotRow);
+        }
+        return snapshot;
+    }
+
+    private static int PositiveMod(int value, int count) => ((value % count) + count) % count;
+
     public void Validate()
     {
         ValidateDimensions(RowCount, ColumnCount);

@@ -88,6 +88,21 @@ internal sealed class TableWindow : Window
     private bool _rebuilding;
     private bool _updatingStyleControls;
     private bool _fontDirty;
+    private readonly Button _fillHandle = new()
+    {
+        Width = 14, Height = 14, HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Bottom, Focusable = false,
+        Background = Brushes.DodgerBlue, BorderBrush = Brushes.White, BorderThickness = new Thickness(1),
+        Cursor = Cursors.Hand, ToolTip = "Drag to fill copied content and formatting"
+    };
+    private static readonly Brush FillPreviewBrush = new SolidColorBrush(Color.FromRgb(255, 240, 195));
+    private bool _fillDragging;
+    private int _fillSourceRow;
+    private int _fillSourceColumn;
+    private int _fillSourceRows;
+    private int _fillSourceColumns;
+    private (int MinRow, int MaxRow, int MinColumn, int MaxColumn)? _fillTarget;
+    private List<List<TableCell>>? _clipboardCells;
     private bool _rangeSelecting;
     private bool _hasRangeSelection;
     private int _rangeAnchorRow;
@@ -109,7 +124,7 @@ internal sealed class TableWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         heading.Children.Add(new TextBlock { Text = isEdit ? "Revise saved table" : "Table editor", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. Drag the blue handle at the bottom-right of the focused cell or selection to fill neighbouring cells with copied content and formatting; Ctrl+C and Ctrl+V copy and paste cells. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
         var structure = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
@@ -147,7 +162,7 @@ internal sealed class TableWindow : Window
         selectionTools.Children.Add(Button("Copy to column", CopyToColumn));
         selectionTools.Children.Add(new TextBlock
         {
-            Text = "Ctrl+drag selects cells; copy uses the focused cell and includes text + formatting.",
+            Text = "Ctrl+drag selects cells; drag the blue fill handle, or Ctrl+C/Ctrl+V, to copy content and formatting between cells.",
             Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4)
         });
         DockPanel.SetDock(selectionTools, Dock.Top); root.Children.Add(selectionTools);
@@ -201,7 +216,15 @@ internal sealed class TableWindow : Window
         _grid.PreviewMouseLeftButtonDown += GridMouseDown;
         _grid.PreviewMouseMove += RangeMouseMove;
         _grid.PreviewMouseLeftButtonUp += RangeMouseUp;
-        _grid.LostMouseCapture += (_, _) => { if (_rangeSelecting) EndRangeSelection(); };
+        _grid.LostMouseCapture += (_, _) =>
+        {
+            if (_rangeSelecting) EndRangeSelection();
+            else if (_fillDragging) CancelFillDrag();
+        };
+        _fillHandle.PreviewMouseLeftButtonDown += FillHandleMouseDown;
+        _fillHandle.PreviewMouseMove += FillHandleMouseMove;
+        _fillHandle.PreviewMouseLeftButtonUp += FillHandleMouseUp;
+        PreviewKeyDown += (_, e) => { if (HandleCellClipboardKey(e)) e.Handled = true; };
         Closing += (_, _) => { if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture(); ReadColumnWidths(); ReadRowHeights(); };
         Rebuild();
     }
@@ -272,6 +295,7 @@ internal sealed class TableWindow : Window
                     {
                         if (_rangeSelecting || _hasRangeSelection) return;
                         _selectedRow = cellRow; _selectedColumn = cellColumn;
+                        PlaceFillHandle();
                         UpdateStyleControls(); UpdateStatus();
                     };
                     editor.TextChanged += (_, _) =>
@@ -321,6 +345,8 @@ internal sealed class TableWindow : Window
                 };
                 _grid.Children.Add(splitter);
             }
+            Panel.SetZIndex(_fillHandle, 20);
+            _grid.Children.Add(_fillHandle);
             UpdateStatus();
         }
         finally { _rebuilding = false; }
@@ -493,6 +519,21 @@ internal sealed class TableWindow : Window
             editor.BorderBrush = selected ? Brushes.DodgerBlue : Brushes.LightGray;
             editor.BorderThickness = new Thickness(selected ? 2 : 1);
         }
+        PlaceFillHandle();
+    }
+
+    private void PlaceFillHandle()
+    {
+        if (_editors.Count == 0) return;
+        var bounds = SelectedBounds;
+        Grid.SetRow(_fillHandle, bounds.RowEnd + 1);
+        Grid.SetColumn(_fillHandle, bounds.ColumnEnd + 1);
+    }
+
+    private void FocusEditor(int row, int column)
+    {
+        if (row < 0 || row >= _editors.Count || column < 0 || column >= _editors[row].Count) return;
+        _editors[row][column].Focus();
     }
 
     private void UpdateRangeSelection()
@@ -535,6 +576,9 @@ internal sealed class TableWindow : Window
     private void GridMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.Handled) return;
+        // The fill handle starts its own drag in FillHandleMouseDown; without
+        // this, starting a fill drag would first clear the source selection.
+        if (e.OriginalSource == _fillHandle) return;
         var point = e.GetPosition(_grid);
         if (point.X < RowHeaderWidth || point.Y < ColumnHeaderHeight) return;
         var cell = CellAtGridPoint(point);
@@ -610,6 +654,201 @@ internal sealed class TableWindow : Window
         _rangeSelecting = false;
         if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture();
         UpdateSelectionVisuals(); UpdateStatus();
+    }
+
+    // Excel-style fill handle: drag the handle at the bottom-right corner of
+    // the focused cell/selection over neighbouring cells (a row or column in
+    // any direction, or a rectangle toward a corner) to copy the source
+    // cells' content and formatting into them.
+    private void FillHandleMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _editors.Count == 0) return;
+        var bounds = SelectedBounds;
+        _fillSourceRow = bounds.RowStart; _fillSourceColumn = bounds.ColumnStart;
+        _fillSourceRows = bounds.RowEnd - bounds.RowStart + 1;
+        _fillSourceColumns = bounds.ColumnEnd - bounds.ColumnStart + 1;
+        _fillDragging = true;
+        _fillTarget = (MinRow: bounds.RowStart, MaxRow: bounds.RowEnd, MinColumn: bounds.ColumnStart, MaxColumn: bounds.ColumnEnd);
+        if (!_fillHandle.CaptureMouse())
+        {
+            _fillDragging = false; _fillTarget = null;
+            return;
+        }
+        UpdateFillPreview();
+        e.Handled = true;
+    }
+
+    private void FillHandleMouseMove(object sender, MouseEventArgs e)
+    {
+        if (!_fillDragging || e.LeftButton != MouseButtonState.Pressed) return;
+        var cell = CellAtGridPoint(e.GetPosition(_grid));
+        var target = (
+            MinRow: Math.Min(_fillSourceRow, cell.Row),
+            MaxRow: Math.Max(_fillSourceRow + _fillSourceRows - 1, cell.Row),
+            MinColumn: Math.Min(_fillSourceColumn, cell.Column),
+            MaxColumn: Math.Max(_fillSourceColumn + _fillSourceColumns - 1, cell.Column));
+        if (_fillTarget is { } current && current == target) return;
+        _fillTarget = target;
+        UpdateFillPreview();
+        e.Handled = true;
+    }
+
+    private void FillHandleMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_fillDragging) return;
+        var target = _fillTarget ?? (MinRow: _fillSourceRow, MaxRow: _fillSourceRow + _fillSourceRows - 1,
+            MinColumn: _fillSourceColumn, MaxColumn: _fillSourceColumn + _fillSourceColumns - 1);
+        var sourceRow = _fillSourceRow; var sourceColumn = _fillSourceColumn;
+        _fillDragging = false; _fillTarget = null;
+        _fillHandle.ReleaseMouseCapture();
+        var changed = _model.FillCells(sourceRow, sourceColumn, _fillSourceRows, _fillSourceColumns,
+            target.MinRow, target.MinColumn,
+            target.MaxRow - target.MinRow + 1, target.MaxColumn - target.MinColumn + 1);
+        Rebuild();
+        if (changed == 0)
+        {
+            FocusEditor(_selectedRow, _selectedColumn);
+            _status.Text = "Nothing to fill: drag the handle over cells outside the selection to copy content and formatting.";
+        }
+        else
+        {
+            _selectedRow = target.MinRow; _selectedColumn = target.MinColumn;
+            _rangeAnchorRow = target.MinRow; _rangeAnchorColumn = target.MinColumn;
+            _rangeFocusRow = target.MaxRow; _rangeFocusColumn = target.MaxColumn;
+            _hasRangeSelection = true;
+            UpdateRangeSelection();
+            FocusEditor(target.MinRow, target.MinColumn);
+            _status.Text = $"Filled {changed} {(changed == 1 ? "cell" : "cells")} from {sourceRow + 1},{sourceColumn + 1} with copied content and formatting.";
+        }
+        e.Handled = true;
+    }
+
+    private void UpdateFillPreview()
+    {
+        if (_fillTarget is not { } target) return;
+        UpdateSelectionVisuals();
+        for (var row = target.MinRow; row <= target.MaxRow; row++)
+        {
+            for (var column = target.MinColumn; column <= target.MaxColumn; column++)
+            {
+                if (row >= _fillSourceRow && row < _fillSourceRow + _fillSourceRows &&
+                    column >= _fillSourceColumn && column < _fillSourceColumn + _fillSourceColumns) continue;
+                _editors[row][column].Background = FillPreviewBrush;
+            }
+        }
+        var extension = (target.MaxRow - target.MinRow + 1) * (target.MaxColumn - target.MinColumn + 1)
+            - _fillSourceRows * _fillSourceColumns;
+        _status.Text = extension <= 0
+            ? "Fill: drag over more cells to copy content and formatting beyond the selection; release cancels."
+            : $"Fill {extension} {(extension == 1 ? "cell" : "cells")} with copied content and formatting — release to fill, Esc cancels.";
+    }
+
+    private void CancelFillDrag()
+    {
+        if (!_fillDragging) return;
+        _fillDragging = false; _fillTarget = null;
+        UpdateSelectionVisuals(); UpdateStatus();
+    }
+
+    // Ctrl+C/Ctrl+V work on whole cells (content + formatting). While text is
+    // selected inside a cell, or the clipboard holds only plain text, keys
+    // keep their normal TextBox behaviour instead.
+    private bool HandleCellClipboardKey(KeyEventArgs e)
+    {
+        if (_fillDragging && e.Key == Key.Escape)
+        {
+            CancelFillDrag();
+            _fillHandle.ReleaseMouseCapture();
+            return true;
+        }
+        if (Keyboard.Modifiers != ModifierKeys.Control) return false;
+        if (e.Key != Key.C && e.Key != Key.V) return false;
+        if (FocusedCellEditor() is null && !_hasRangeSelection) return false;
+        return e.Key == Key.C ? TryCopyCells() : TryPasteCells();
+    }
+
+    private bool TryCopyCells()
+    {
+        if (!_hasRangeSelection && FocusedCellEditor() is { SelectedText.Length: > 0 }) return false;
+        var bounds = SelectedBounds;
+        _clipboardCells = SnapshotCells(bounds.RowStart, bounds.ColumnStart, bounds.RowEnd, bounds.ColumnEnd);
+        try { Clipboard.SetText(TabSeparatedText(_clipboardCells)); }
+        catch (Exception) { /* The in-editor clipboard above still works. */ }
+        _status.Text =
+            $"Copied {bounds.RowEnd - bounds.RowStart + 1}×{bounds.ColumnEnd - bounds.ColumnStart + 1} cells (content and formatting). Ctrl+V pastes them.";
+        return true;
+    }
+
+    private bool TryPasteCells()
+    {
+        if (_clipboardCells is { } pattern) return ApplyPaste(pattern);
+        string? text = null;
+        try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); }
+        catch (Exception) { /* Fall through to normal text paste. */ }
+        return text is not null && ParseTabSeparatedCells(text) is { } parsed && ApplyPaste(parsed);
+    }
+
+    private bool ApplyPaste(List<List<TableCell>> pattern)
+    {
+        if (pattern.Count == 0 || pattern[0].Count == 0) return false;
+        var bounds = SelectedBounds;
+        var anchorRow = bounds.RowStart; var anchorColumn = bounds.ColumnStart;
+        var desiredRows = _hasRangeSelection ? bounds.RowEnd - bounds.RowStart + 1 : pattern.Count;
+        var desiredColumns = _hasRangeSelection ? bounds.ColumnEnd - bounds.ColumnStart + 1 : pattern[0].Count;
+        var rows = Math.Min(desiredRows, _model.RowCount - anchorRow);
+        var columns = Math.Min(desiredColumns, _model.ColumnCount - anchorColumn);
+        if (rows <= 0 || columns <= 0) return false;
+        var pasted = _model.PasteCells(pattern, anchorRow, anchorColumn, rows, columns);
+        Rebuild();
+        _selectedRow = anchorRow; _selectedColumn = anchorColumn;
+        if (pasted > 1)
+        {
+            _rangeAnchorRow = anchorRow; _rangeAnchorColumn = anchorColumn;
+            _rangeFocusRow = anchorRow + rows - 1; _rangeFocusColumn = anchorColumn + columns - 1;
+            _hasRangeSelection = true;
+        }
+        UpdateRangeSelection();
+        FocusEditor(anchorRow, anchorColumn);
+        _status.Text = $"Pasted {rows}×{columns} cells (content and formatting)." +
+            (rows < desiredRows || columns < desiredColumns
+                ? " Paste clipped at the table edge — add rows or columns to fit the rest."
+                : "");
+        return true;
+    }
+
+    private List<List<TableCell>> SnapshotCells(int firstRow, int firstColumn, int lastRow, int lastColumn)
+    {
+        var snapshot = new List<List<TableCell>>(lastRow - firstRow + 1);
+        for (var row = firstRow; row <= lastRow; row++)
+        {
+            var snapshotRow = new List<TableCell>(lastColumn - firstColumn + 1);
+            for (var column = firstColumn; column <= lastColumn; column++)
+                snapshotRow.Add(_model.Cell(row, column).Clone());
+            snapshot.Add(snapshotRow);
+        }
+        return snapshot;
+    }
+
+    private static string TabSeparatedText(IReadOnlyList<IReadOnlyList<TableCell>> cells) =>
+        string.Join("\r\n", cells.Select(row => string.Join("\t", row.Select(cell =>
+            cell.Text.Replace("\t", " ").Replace("\r\n", " ").Replace("\r", " ").Replace("\n", " ").Replace("\v", " ")))));
+
+    private static List<List<TableCell>>? ParseTabSeparatedCells(string text)
+    {
+        if (!text.Contains('\t')) return null;
+        var lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n').ToList();
+        if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
+        if (lines.Count == 0) return null;
+        return lines.Select(line => line.Split('\t')
+            .Select(cellText => new TableCell(cellText)).ToList()).ToList();
+    }
+
+    private TextBox? FocusedCellEditor()
+    {
+        if (Keyboard.FocusedElement is not TextBox focused) return null;
+        foreach (var row in _editors)
+            if (row.Contains(focused)) return focused;
+        return null;
     }
 
     private void CopyToRow()
