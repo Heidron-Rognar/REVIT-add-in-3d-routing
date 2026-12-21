@@ -109,9 +109,10 @@ internal sealed class TableAnnotationTextTypes
         SetFlag(type, BuiltInParameter.TEXT_STYLE_BOLD, style.Bold);
         SetFlag(type, BuiltInParameter.TEXT_STYLE_ITALIC, style.Italic);
 
-        // Font size is a table-wide scale, not a per-cell style. Keep each
-        // generated type proportional to the current project's default size.
-        SetScaledTextSize(type);
+        // Per-cell font size is relative to the editor default (14): keep each
+        // generated type proportional to the project's default text size, then
+        // apply the whole-table scale like every other generated type.
+        SetScaledTextSize(type, style.FontSize / TableTextStyle.DefaultFontSize);
     }
 
     private bool MatchesScaledDefault(TextNoteType type)
@@ -136,12 +137,12 @@ internal sealed class TableAnnotationTextTypes
         catch (Exception) { return false; }
     }
 
-    private void SetScaledTextSize(ElementType type)
+    private void SetScaledTextSize(ElementType type, double fontSizeRelativeToDefault = 1)
     {
         var defaultSize = RequiredParameter(_defaultType, BuiltInParameter.TEXT_SIZE);
         var targetSize = RequiredParameter(type, BuiltInParameter.TEXT_SIZE);
         if (defaultSize.StorageType != StorageType.Double || targetSize.StorageType != StorageType.Double ||
-            !targetSize.Set(defaultSize.AsDouble() * _scaleFactor))
+            !targetSize.Set(defaultSize.AsDouble() * fontSizeRelativeToDefault * _scaleFactor))
             throw new InvalidOperationException("Revit could not set the scaled project text size.");
     }
 
@@ -160,7 +161,7 @@ internal sealed class TableAnnotationTextTypes
                 && color.AsInteger() == style.ToRevitColorParameterValue()
                 && ReadFlag(bold) == style.Bold && ReadFlag(italic) == style.Italic
                 && size.StorageType == StorageType.Double && defaultSize.StorageType == StorageType.Double
-                && Math.Abs(size.AsDouble() - defaultSize.AsDouble() * _scaleFactor) < 1e-9;
+                && Math.Abs(size.AsDouble() - defaultSize.AsDouble() * (style.FontSize / TableTextStyle.DefaultFontSize) * _scaleFactor) < 1e-9;
         }
         catch (Exception)
         {

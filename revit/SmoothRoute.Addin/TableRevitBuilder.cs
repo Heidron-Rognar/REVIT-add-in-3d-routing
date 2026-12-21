@@ -345,7 +345,7 @@ internal static class TableRevitBuilder
                 if (contentWidth <= TableNative.Epsilon)
                     throw new InvalidOperationException($"Column {column + 1} is too narrow for cell padding. Drag it wider.");
                 builds[row, column] = new VectorCellBuild(cell.Text.Length == 0
-                    ? null : TableVectorText.Measure(cell.Text, contentWidth, cell.HorizontalAlignment, cell.Style, TableVectorText.EditorFontSize * model.ScaleFactor), padding);
+                    ? null : TableVectorText.Measure(cell.Text, contentWidth, cell.HorizontalAlignment, cell.Style, cell.GetEffectiveStyle().FontSize * model.ScaleFactor), padding);
             }
         }
 

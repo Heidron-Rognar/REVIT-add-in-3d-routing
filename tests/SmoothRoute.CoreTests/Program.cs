@@ -2563,6 +2563,51 @@ Check("table text styles are independent, validated, and cloned", () =>
     RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontFamily = "" }));
     RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { Color = 0x1000000 }));
 });
+Check("table font sizes are validated, cloned, copied, and round-tripped with an older-payload default", () =>
+{
+    Assert(new TableTextStyle().FontSize == TableTextStyle.DefaultFontSize);
+    Assert(TableTextStyle.MinFontSize < TableTextStyle.DefaultFontSize && TableTextStyle.DefaultFontSize < TableTextStyle.MaxFontSize);
+    var table = TableModel.Create(1, 3);
+    table.SetStyle(0, 0, new TableTextStyle { FontSize = 20.5, Color = 0x123456 });
+    Assert(table.Cell(0, 0).Style!.FontSize == 20.5);
+    Assert(table.Cell(0, 1).GetEffectiveStyle().FontSize == TableTextStyle.DefaultFontSize);
+    Assert(new TableTextStyle { FontSize = 20.5 }.CacheKey != new TableTextStyle { FontSize = 14 }.CacheKey);
+    Assert(new TableTextStyle { FontSize = 20.5 }.CacheKey == new TableTextStyle { FontSize = 20.5 }.CacheKey);
+    var clone = table.Clone();
+    clone.Cell(0, 0).Style!.FontSize = 9;
+    Assert(table.Cell(0, 0).Style!.FontSize == 20.5);
+    table.CopyCellToRow(0, 0);
+    Assert(table.Cell(0, 1).Style!.FontSize == 20.5 && table.Cell(0, 2).Style!.FontSize == 20.5);
+    var pasteTable = TableModel.Create(1, 1);
+    Assert(pasteTable.PasteCells(new List<List<TableCell>>
+        { new() { new TableCell("p") { Style = new TableTextStyle { FontSize = 9 } } } }, 0, 0, 1, 1) == 1);
+    Assert(pasteTable.Cell(0, 0).Style!.FontSize == 9);
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontSize = 0 }));
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontSize = TableTextStyle.MinFontSize - 0.5 }));
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontSize = TableTextStyle.MaxFontSize + 1 }));
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontSize = double.NaN }));
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { FontSize = double.PositiveInfinity }));
+    RejectTable(() => table.SetStyle(0, 1, new TableTextStyle { IsLegacyDefault = true, FontSize = 18 }));
+    var restored = TableSerialization.Restore(TableSerialization.Snapshot(table));
+    Assert(restored.Cell(0, 0).Style!.FontSize == 20.5);
+    var record = new TableRecord
+    {
+        Id = "size-table", Kind = "Model", ViewId = "123", ViewUniqueId = "view-unique",
+        Table = TableSerialization.Snapshot(table), Origin = new TablePointData(),
+        BoundsMin = new TablePointData(), BoundsMax = new TablePointData(),
+        RightDirection = new TablePointData { X = 1 }, UpDirection = new TablePointData { Y = 1 }, ViewScale = 100
+    };
+    var node = System.Text.Json.Nodes.JsonNode.Parse(TableSerialization.Serialize(record))!.AsObject();
+    var rows = node["Table"]!.AsObject()["Rows"]!.AsArray();
+    foreach (var row in rows)
+        foreach (var cell in row.AsArray())
+            Assert(cell.AsObject()["Style"]!.AsObject()["FontSize"]!.GetValue<double>() == 20.5);
+    foreach (var row in rows)
+        foreach (var cell in row.AsArray())
+            cell.AsObject()["Style"]!.AsObject().Remove("FontSize");
+    var stripped = TableSerialization.Restore(TableSerialization.Deserialize(node.ToJsonString()).Table);
+    Assert(stripped.Cell(0, 0).Style!.FontSize == TableTextStyle.DefaultFontSize);
+});
 Check("table cells copy across a row or column with independent formatting", () =>
 {
     var table = TableModel.Create(3, 3);
@@ -2850,6 +2895,7 @@ Check("table persistence migrates legacy styles explicitly and preserves current
     Assert(legacyStyle.FontFamily == TableTextStyle.DefaultFontFamily);
     Assert(legacyStyle.Color == TableTextStyle.DefaultColor);
     Assert(!legacyStyle.Bold && !legacyStyle.Italic && legacyStyle.IsLegacyDefault);
+    Assert(legacyStyle.FontSize == TableTextStyle.DefaultFontSize);
 
     var currentNode = System.Text.Json.Nodes.JsonNode.Parse(currentJson)!.AsObject();
     var currentRows = currentNode["Table"]!.AsObject()["Rows"]!.AsArray();

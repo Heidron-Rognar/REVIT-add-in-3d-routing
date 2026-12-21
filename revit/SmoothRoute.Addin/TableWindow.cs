@@ -65,6 +65,12 @@ internal sealed class TableWindow : Window
         IsEditable = true, MinWidth = 170, MaxWidth = 250, VerticalContentAlignment = VerticalAlignment.Center,
         Background = Brushes.White, Foreground = Brushes.Black
     };
+    private readonly ComboBox _fontSize = new()
+    {
+        IsEditable = true, MinWidth = 64, MaxWidth = 88, VerticalContentAlignment = VerticalAlignment.Center,
+        Background = Brushes.White, Foreground = Brushes.Black,
+        ToolTip = "Font size at 100% whole-table scale"
+    };
     private readonly CheckBox _bold = new() { Content = "Bold", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly CheckBox _italic = new() { Content = "Italic", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button _colorButton = new()
@@ -127,12 +133,56 @@ internal sealed class TableWindow : Window
         heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. Drag the blue handle at the bottom-right of the focused cell or selection to fill neighbouring cells with copied content and formatting; Ctrl+C and Ctrl+V copy and paste cells. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
+        // Minimalist toolbar: table structure/scale and text modifications
+        // each hide behind their own expanding panel (one at a time), the
+        // text color button stays visible on its own, and select-plus-fill
+        // actions share a single menu button.
+        var tablePanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+        var textPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
+        var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var tableButton = new Button { Content = "Table properties ▾", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2) };
+        var textButton = new Button { Content = "Text modifications ▾", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2) };
+        var selectFillButton = new Button { Content = "Select / Fill ▾", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2) };
+        var selectMenu = new ContextMenu();
+        void AddMenuItem(string header, Action action)
+        {
+            var item = new MenuItem { Header = header };
+            item.Click += (_, _) => action();
+            selectMenu.Items.Add(item);
+        }
+        AddMenuItem("Select all table", SelectEntireTable);
+        AddMenuItem("Select row", SelectRow);
+        AddMenuItem("Select column", SelectColumn);
+        selectMenu.Items.Add(new Separator());
+        AddMenuItem("Fill row with focused cell", CopyToRow);
+        AddMenuItem("Fill column with focused cell", CopyToColumn);
+        selectFillButton.ContextMenu = selectMenu;
+        selectFillButton.Click += (_, _) =>
+        {
+            selectMenu.PlacementTarget = selectFillButton;
+            selectMenu.IsOpen = true;
+        };
+        tableButton.Click += (_, _) => TogglePanel(tablePanel, tableButton, "Table properties", textPanel, textButton, "Text modifications");
+        textButton.Click += (_, _) => TogglePanel(textPanel, textButton, "Text modifications", tablePanel, tableButton, "Table properties");
+        toolbar.Children.Add(tableButton);
+        toolbar.Children.Add(textButton);
+        toolbar.Children.Add(_colorButton);
+        toolbar.Children.Add(selectFillButton);
+        toolbar.Children.Add(new TextBlock
+        {
+            Text = "Ctrl+drag selects cells; drag the blue fill handle, or Ctrl+C/Ctrl+V, to copy content and formatting between cells.",
+            Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4)
+        });
+        DockPanel.SetDock(toolbar, Dock.Top); root.Children.Add(toolbar);
+        DockPanel.SetDock(tablePanel, Dock.Top); root.Children.Add(tablePanel);
+        DockPanel.SetDock(textPanel, Dock.Top); root.Children.Add(textPanel);
+
         var structure = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         structure.Children.Add(Button("＋ Add row", AddRow));
         structure.Children.Add(Button("＋ Add column", AddColumn));
         structure.Children.Add(Button("− Remove row", RemoveRow));
         structure.Children.Add(Button("− Remove column", RemoveColumn));
-        DockPanel.SetDock(structure, Dock.Top); root.Children.Add(structure);
+        tablePanel.Children.Add(structure);
 
         var sizing = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         sizing.Children.Add(Label("Whole table scale"));
@@ -152,20 +202,7 @@ internal sealed class TableWindow : Window
             }
             catch (Exception ex) { _status.Text = "Scale was not applied: " + ex.Message; }
         };
-        DockPanel.SetDock(sizing, Dock.Top); root.Children.Add(sizing);
-
-        var selectionTools = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
-        selectionTools.Children.Add(Button("Select all table", SelectEntireTable));
-        selectionTools.Children.Add(Button("Select row", SelectRow));
-        selectionTools.Children.Add(Button("Select column", SelectColumn));
-        selectionTools.Children.Add(Button("Copy to row", CopyToRow));
-        selectionTools.Children.Add(Button("Copy to column", CopyToColumn));
-        selectionTools.Children.Add(new TextBlock
-        {
-            Text = "Ctrl+drag selects cells; drag the blue fill handle, or Ctrl+C/Ctrl+V, to copy content and formatting between cells.",
-            Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 4, 4)
-        });
-        DockPanel.SetDock(selectionTools, Dock.Top); root.Children.Add(selectionTools);
+        tablePanel.Children.Add(sizing);
 
         var alignment = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         alignment.Children.Add(Label("Horizontal"));
@@ -177,7 +214,7 @@ internal sealed class TableWindow : Window
         alignment.Children.Add(Button("Top", () => AlignVertical(TableVerticalAlignment.Top)));
         alignment.Children.Add(Button("Center", () => AlignVertical(TableVerticalAlignment.Center)));
         alignment.Children.Add(Button("Bottom", () => AlignVertical(TableVerticalAlignment.Bottom)));
-        DockPanel.SetDock(alignment, Dock.Top); root.Children.Add(alignment);
+        textPanel.Children.Add(alignment);
 
         var formatting = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         formatting.Children.Add(Label("Font"));
@@ -186,15 +223,24 @@ internal sealed class TableWindow : Window
         if (!_fontFamily.Items.Contains(TableTextStyle.DefaultFontFamily))
             _fontFamily.Items.Insert(0, TableTextStyle.DefaultFontFamily);
         formatting.Children.Add(_fontFamily);
+        formatting.Children.Add(Label("Size"));
+        foreach (var size in new[] { 6d, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 54, 60, 72 })
+            _fontSize.Items.Add(FormatFontSize(size));
+        formatting.Children.Add(_fontSize);
         formatting.Children.Add(_bold);
         formatting.Children.Add(_italic);
-        formatting.Children.Add(_colorButton);
         formatting.Children.Add(Button("Use project default", ClearStyle));
         formatting.Children.Add(_styleStatus);
-        DockPanel.SetDock(formatting, Dock.Top); root.Children.Add(formatting);
+        textPanel.Children.Add(formatting);
         _fontFamily.SelectionChanged += (_, _) => ApplyTextStyle();
         _fontFamily.LostKeyboardFocus += (_, _) => ApplyTextStyle();
         _fontFamily.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
+        {
+            if (!_updatingStyleControls && !_rebuilding) _fontDirty = true;
+        }), true);
+        _fontSize.SelectionChanged += (_, _) => ApplyTextStyle();
+        _fontSize.LostKeyboardFocus += (_, _) => ApplyTextStyle();
+        _fontSize.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
         {
             if (!_updatingStyleControls && !_rebuilding) _fontDirty = true;
         }), true);
@@ -236,6 +282,19 @@ internal sealed class TableWindow : Window
         var button = new Button { Content = text, Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(0, 2, 5, 2) };
         button.Click += (_, _) => click();
         return button;
+    }
+
+    // Accordion toolbar panels: expanding one collapses the other so the
+    // editor grid keeps as much room as possible.
+    private static void TogglePanel(StackPanel panel, Button button, string label,
+        StackPanel otherPanel, Button otherButton, string otherLabel)
+    {
+        var show = panel.Visibility != Visibility.Visible;
+        panel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        button.Content = label + (show ? " ▴" : " ▾");
+        if (!show) return;
+        otherPanel.Visibility = Visibility.Collapsed;
+        otherButton.Content = otherLabel + " ▾";
     }
 
     private void Rebuild()
@@ -286,7 +345,7 @@ internal sealed class TableWindow : Window
                         FontFamily = new FontFamily(style.FontFamily),
                         FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                         FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal,
-                        FontSize = 14 * scale, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        FontSize = style.FontSize * scale, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                     };
                     Grid.SetRow(editor, row + 1); Grid.SetColumn(editor, column + 1); Panel.SetZIndex(editor, 1);
@@ -943,7 +1002,8 @@ internal sealed class TableWindow : Window
             var style = new TableTextStyle
             {
                 FontFamily = _fontFamily.Text.Trim(), Color = _selectedColor,
-                Bold = _bold.IsChecked == true, Italic = _italic.IsChecked == true
+                Bold = _bold.IsChecked == true, Italic = _italic.IsChecked == true,
+                FontSize = ParseFontSize(_fontSize.Text)
             };
             style.Validate();
             _ = new FontFamily(style.FontFamily); // Validate the WPF font name before changing the model.
@@ -1003,12 +1063,25 @@ internal sealed class TableWindow : Window
         catch (Exception ex) { _status.Text = "Default style could not be restored: " + ex.Message; }
     }
 
-    private static void ApplyEditorStyle(TextBox editor, TableTextStyle style)
+    private void ApplyEditorStyle(TextBox editor, TableTextStyle style)
     {
         editor.Foreground = TextBrush(style.Color);
         editor.FontFamily = new FontFamily(style.FontFamily);
         editor.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
         editor.FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal;
+        editor.FontSize = style.FontSize * _model.ScaleFactor;
+    }
+
+    private static string FormatFontSize(double size) =>
+        size.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static double ParseFontSize(string text)
+    {
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var size) &&
+            !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out size))
+            throw new ArgumentException(
+                $"\"{text}\" is not a font size. Enter a number between {TableTextStyle.MinFontSize:0} and {TableTextStyle.MaxFontSize:0}.");
+        return size;
     }
 
     private void UpdateStyleControls()
@@ -1022,6 +1095,7 @@ internal sealed class TableWindow : Window
             var style = cell.GetEffectiveStyle();
             _selectedColor = style.Color;
             _fontFamily.Text = style.FontFamily;
+            _fontSize.Text = FormatFontSize(style.FontSize);
             _bold.IsChecked = style.Bold;
             _italic.IsChecked = style.Italic;
             _colorButton.Content = $"Text color #{style.Color:X6}";

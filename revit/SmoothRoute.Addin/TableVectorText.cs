@@ -23,7 +23,7 @@ internal readonly record struct TablePolyline(IReadOnlyList<TablePointData> Poin
 // flattens the resulting glyph outlines; Revit only receives simple line segments.
 internal static class TableVectorText
 {
-    public const double EditorFontSize = 14;
+    public const double EditorFontSize = TableTextStyle.DefaultFontSize;
     private const double FlatteningTolerance = 0.15; // editor pixels
 
     public static TableVectorCellText Measure(string? text, double contentWidth,
