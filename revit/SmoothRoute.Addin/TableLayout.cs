@@ -10,6 +10,9 @@ public readonly record struct TableGridSegment(double X1, double Y1, double X2, 
 
 // Pure layout helpers use paper-space units. Revit's TextNote.Width and Height are
 // also paper-space feet, which keeps the editor and the plotted table consistent.
+// Placement is different: TextNote.Coord and DetailCurve coordinates are model/view
+// coordinates, so paper offsets must be multiplied by the view scale (see
+// PaperToModelScale below) before Revit sees them.
 public static class TableLayout
 {
     private const double Epsilon = 1e-9;
@@ -60,6 +63,26 @@ public static class TableLayout
             for (var column = 0; column < columnWidths.Count; column++)
                 result.Add(new TableGridSegment(x[column], y[row], x[column + 1], y[row]));
         return result;
+    }
+
+    // View.Scale is model feet per paper foot (100 for a 1:100 plan, 48 for
+    // 1/4" = 1'-0"). Revit renders TextNote glyphs at paper size times this
+    // scale in model coordinates, but DetailCurve geometry and TextNote.Coord
+    // are taken verbatim as model coordinates. Annotation placement must
+    // therefore multiply paper offsets by the view scale; using the paper
+    // numbers directly collapses the grid to 1:1 model size while the text
+    // stays at full scaled size, so every cell's text piles up around the
+    // picked origin. Sheets already use paper coordinates (scale 1), and a
+    // view that reports no scale (0) is treated as 1:1 instead of failing.
+    public static double PaperToModelScale(int viewScale, bool isSheetView) =>
+        isSheetView || viewScale <= 0 ? 1d : viewScale;
+
+    public static double PaperToModelFeet(double paperFeet, double paperToModelScale)
+    {
+        if (!double.IsFinite(paperFeet)) throw new ArgumentException("Paper offset must be finite.", nameof(paperFeet));
+        if (!double.IsFinite(paperToModelScale) || paperToModelScale <= 0)
+            throw new ArgumentException("Paper-to-model scale must be finite and positive.", nameof(paperToModelScale));
+        return paperFeet * paperToModelScale;
     }
 
     // Returns groups of word indices. A word wider than the available width is kept

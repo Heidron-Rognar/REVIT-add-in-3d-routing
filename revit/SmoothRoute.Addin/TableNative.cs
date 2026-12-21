@@ -20,9 +20,17 @@ internal sealed class TableFrame
             : view.UpDirection?.Normalize() ?? throw new InvalidOperationException("The view has no up direction.");
         if (Right.IsZeroLength() || Up.IsZeroLength()) throw new InvalidOperationException("The view directions are invalid.");
         ModelSpace = modelSpace;
-        var scale = modelSpace ? (record?.ViewScale ?? view.Scale) : 1;
+        // Scale is model feet per paper foot. Model (3D) tables keep the scale
+        // recorded at creation. Annotation tables follow the live view scale
+        // (always 1 on sheets) so that paper offsets become model offsets in
+        // scaled views; see TableLayout.PaperToModelScale.
+        var scale = modelSpace
+            ? record?.ViewScale ?? view.Scale
+            : TableLayout.PaperToModelScale(view.Scale, view is ViewSheet);
         if (!double.IsFinite(scale) || scale <= 0)
-            throw new InvalidOperationException("Open an orthographic view with a usable scale.");
+            throw new InvalidOperationException(modelSpace
+                ? "Open an orthographic view with a usable scale."
+                : "Open a view with a usable scale before creating a table.");
         Scale = scale;
         FeetPerEditorUnit = TableNative.PixelsToPaperFeet(1) * scale;
     }
@@ -34,7 +42,15 @@ internal sealed class TableFrame
     public double Scale { get; }
     public double FeetPerEditorUnit { get; }
     public XYZ Point(double x, double y) => TableNative.CheckedPoint(Origin + Right.Multiply(x * FeetPerEditorUnit) - Up.Multiply(y * FeetPerEditorUnit));
-    public XYZ PaperPoint(double x, double y) => TableNative.CheckedPoint(Origin + Right.Multiply(x) - Up.Multiply(y));
+    // x/y are paper (sheet) feet from the annotation layout. The result is a
+    // Revit model/view coordinate, so the offsets are multiplied by Scale.
+    // (The former PaperPoint returned Origin plus the raw paper offsets,
+    // which placed the grid and every TextNote.Coord at 1:1 model size in
+    // scaled views while Revit rendered the glyphs at paper size times the
+    // view scale: a collapsed grid with huge, overlapping text.)
+    public XYZ ModelPoint(double x, double y) => TableNative.CheckedPoint(
+        Origin + Right.Multiply(TableLayout.PaperToModelFeet(x, Scale))
+             - Up.Multiply(TableLayout.PaperToModelFeet(y, Scale)));
 }
 
 internal sealed class TableBounds

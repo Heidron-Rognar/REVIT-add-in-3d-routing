@@ -87,6 +87,10 @@ internal static class TableAnnotationBuilder
         TableModel model, TableRecord record)
     {
         if (view is View3D) throw new InvalidOperationException("Use the model-table builder for 3D views.");
+        // Layout below stays in paper feet (TextNote widths/heights are paper
+        // units); TableFrame.ModelPoint converts those offsets to the model
+        // coordinates Revit expects for Coord and detail curves, including
+        // the live view scale in scaled plan/section views.
         var frame = new TableFrame(view, origin, false, record);
         var textTypes = new TableAnnotationTextTypes(document, model.ScaleFactor);
         var created = new List<Element>();
@@ -239,7 +243,7 @@ internal static class TableAnnotationBuilder
                     var textY = TableLayout.VerticalBlockTop(rectangle.Top, rectangle.Height, padding, note.Height, build.Cell.VerticalAlignment);
                     note.HorizontalAlignment = RevitHorizontal(build.Cell.HorizontalAlignment);
                     note.VerticalAlignment = VerticalTextAlignment.Top;
-                    note.Coord = frame.PaperPoint(textX, textY);
+                    note.Coord = frame.ModelPoint(textX, textY);
                 }
                 else if (build.Lines is { } lines)
                 {
@@ -257,7 +261,7 @@ internal static class TableAnnotationBuilder
                             var word = line.Words[index];
                             word.Note.HorizontalAlignment = HorizontalTextAlignment.Left;
                             word.Note.VerticalAlignment = VerticalTextAlignment.Top;
-                            word.Note.Coord = frame.PaperPoint(rectangle.Left + padding + offsets[index], lineTop);
+                            word.Note.Coord = frame.ModelPoint(rectangle.Left + padding + offsets[index], lineTop);
                         }
                         lineTop += line.Height;
                     }
@@ -271,7 +275,7 @@ internal static class TableAnnotationBuilder
         var totalWidth = columnWidths.Sum(); var totalHeight = rowHeights.Sum();
         void AddGridLine(double x1, double y1, double x2, double y2)
         {
-            var start = frame.PaperPoint(x1, y1); var end = frame.PaperPoint(x2, y2);
+            var start = frame.ModelPoint(x1, y1); var end = frame.ModelPoint(x2, y2);
             bounds.Include(start); bounds.Include(end);
             if (start.DistanceTo(end) <= TableNative.Epsilon) return;
             var detail = document.Create.NewDetailCurve(view, Line.CreateBound(start, end));
@@ -284,8 +288,8 @@ internal static class TableAnnotationBuilder
         }
         foreach (var segment in TableLayout.GridSegments(columnWidths, rowHeights))
             AddGridLine(segment.X1, segment.Y1, segment.X2, segment.Y2);
-        bounds.Include(frame.PaperPoint(0, 0)); bounds.Include(frame.PaperPoint(totalWidth, 0));
-        bounds.Include(frame.PaperPoint(totalWidth, totalHeight)); bounds.Include(frame.PaperPoint(0, totalHeight));
+        bounds.Include(frame.ModelPoint(0, 0)); bounds.Include(frame.ModelPoint(totalWidth, 0));
+        bounds.Include(frame.ModelPoint(totalWidth, totalHeight)); bounds.Include(frame.ModelPoint(0, totalHeight));
         if (anchor is null || anchorStart is null || anchorDirection is null)
             throw new InvalidOperationException("Revit did not create the table grid.");
         document.Regenerate();
