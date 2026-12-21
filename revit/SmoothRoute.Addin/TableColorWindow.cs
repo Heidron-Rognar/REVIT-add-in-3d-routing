@@ -1,10 +1,14 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace SmoothRoute;
 
-// A small WPF-only RGB picker keeps the table editor independent of WinForms.
+// A small WPF-only color picker keeps the table editor independent of WinForms.
+// Preset swatches fill the manual RGB fields, so common colors take one click
+// while exact RGB entry stays available underneath.
 internal sealed class TableColorWindow : Window
 {
     private readonly TextBox _red;
@@ -12,6 +16,7 @@ internal sealed class TableColorWindow : Window
     private readonly TextBox _blue;
     private readonly Border _preview;
     private readonly TextBlock _previewText;
+    private readonly List<(Button Button, int Rgb)> _presetButtons = new();
 
     public Color SelectedColor { get; private set; }
 
@@ -20,7 +25,7 @@ internal sealed class TableColorWindow : Window
         SelectedColor = initial;
         Owner = owner;
         Title = "SmoothRoute — Cell text color";
-        Width = 360; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
+        Width = 400; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var panel = new StackPanel { Margin = new Thickness(18) };
@@ -29,6 +34,43 @@ internal sealed class TableColorWindow : Window
         {
             Text = "Choose the color for the focused cell only.",
             FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12)
+        });
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Click a preset, or type exact RGB values below.",
+            Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+        var presets = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, 0, 4) };
+        foreach (var preset in TableColorPresets.All)
+        {
+            var swatch = new Button
+            {
+                Height = 26, Margin = new Thickness(2),
+                Background = new SolidColorBrush(Color.FromRgb(
+                    (byte)preset.Red, (byte)preset.Green, (byte)preset.Blue)),
+                BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
+                Cursor = Cursors.Hand,
+                ToolTip = preset.Name + " " + preset.Hex
+            };
+            swatch.Click += (_, _) => ApplyPreset(preset);
+            _presetButtons.Add((swatch, preset.Rgb));
+            var cell = new StackPanel();
+            cell.Children.Add(swatch);
+            cell.Children.Add(new TextBlock
+            {
+                Text = preset.Name, FontSize = 11,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 1, 0, 0)
+            });
+            presets.Children.Add(cell);
+        }
+        panel.Children.Add(presets);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Custom RGB", FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 10, 0, 2)
         });
 
         _red = ChannelField("Red (0–255)", initial.R, out var redLabel);
@@ -98,11 +140,26 @@ internal sealed class TableColorWindow : Window
         };
     }
 
+    private void ApplyPreset(TableColorPreset preset)
+    {
+        _red.Text = preset.Red.ToString();
+        _green.Text = preset.Green.ToString();
+        _blue.Text = preset.Blue.ToString();
+        UpdatePreview();
+    }
+
     private void UpdatePreview()
     {
         if (!TryReadColor(out var color)) return;
         _preview.Background = new SolidColorBrush(color);
         _previewText.Foreground = ContrastingBrush(color);
+        var rgb = (color.R << 16) | (color.G << 8) | color.B;
+        foreach (var (button, presetRgb) in _presetButtons)
+        {
+            var selected = rgb == presetRgb;
+            button.BorderBrush = selected ? Brushes.DodgerBlue : Brushes.Gray;
+            button.BorderThickness = new Thickness(selected ? 3 : 1);
+        }
     }
 
     private bool TryReadColor(out Color color)
