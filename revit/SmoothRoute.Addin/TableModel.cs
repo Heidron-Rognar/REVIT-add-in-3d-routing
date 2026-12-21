@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace SmoothRoute;
 
 public enum TableHorizontalAlignment { Left, Center, Right, Justify }
@@ -11,11 +13,18 @@ public sealed class TableTextStyle
     public const string DefaultFontFamily = "Segoe UI";
     public const int DefaultColor = 0x000000;
     public const int MaxFontFamilyLength = 256;
+    // Editor points at 100% whole-table scale. The default preserves the
+    // historical fixed editor size, so tables saved before per-cell font
+    // sizes existed render exactly as before.
+    public const double DefaultFontSize = 14;
+    public const double MinFontSize = 6;
+    public const double MaxFontSize = 72;
 
     public string FontFamily { get; set; } = DefaultFontFamily;
     public int Color { get; set; } = DefaultColor;
     public bool Bold { get; set; }
     public bool Italic { get; set; }
+    public double FontSize { get; set; } = DefaultFontSize;
     // True only for the explicit defaults materialized while migrating a
     // version-1 payload. It preserves the old native representation until the
     // user chooses a new style; it is not a general style override flag.
@@ -27,12 +36,12 @@ public sealed class TableTextStyle
 
     public TableTextStyle Clone() => new()
     {
-        FontFamily = FontFamily, Color = Color, Bold = Bold, Italic = Italic, IsLegacyDefault = IsLegacyDefault
+        FontFamily = FontFamily, Color = Color, Bold = Bold, Italic = Italic, FontSize = FontSize, IsLegacyDefault = IsLegacyDefault
     };
 
     // A stable, delimiter-safe key lets the annotation builder reuse a duplicated
     // TextNoteType without putting an arbitrary font name in a Revit type name.
-    public string CacheKey => FontFamily + "\u001f" + Color + "\u001f" + (Bold ? "1" : "0") + "\u001f" + (Italic ? "1" : "0") + "\u001f" + (IsLegacyDefault ? "L" : "C");
+    public string CacheKey => FontFamily + "\u001f" + Color + "\u001f" + (Bold ? "1" : "0") + "\u001f" + (Italic ? "1" : "0") + "\u001f" + FontSize.ToString("0.###", CultureInfo.InvariantCulture) + "\u001f" + (IsLegacyDefault ? "L" : "C");
 
     public int ToRevitColorParameterValue() => Red + (Green << 8) + (Blue << 16);
 
@@ -44,7 +53,9 @@ public sealed class TableTextStyle
             throw new ArgumentException("A table cell font family is not valid.", nameof(FontFamily));
         if (Color < 0 || Color > 0xffffff)
             throw new ArgumentException("A table cell color must be a 24-bit RGB value.", nameof(Color));
-        if (IsLegacyDefault && (FontFamily != DefaultFontFamily || Color != DefaultColor || Bold || Italic))
+        if (!double.IsFinite(FontSize) || FontSize < MinFontSize || FontSize > MaxFontSize)
+            throw new ArgumentException($"A table cell font size must be between {MinFontSize:0} and {MaxFontSize:0}.", nameof(FontSize));
+        if (IsLegacyDefault && (FontFamily != DefaultFontFamily || Color != DefaultColor || Bold || Italic || FontSize != DefaultFontSize))
             throw new ArgumentException("Legacy default styles must retain the original default font and color.", nameof(IsLegacyDefault));
     }
 }

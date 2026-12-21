@@ -17,6 +17,9 @@ public sealed class TableTextStyleData
     public int Color { get; set; } = TableTextStyle.DefaultColor;
     public bool Bold { get; set; }
     public bool Italic { get; set; }
+    // Additive in the version-2 payload: older saved tables have no such
+    // field and deserialize to the historical editor default above.
+    public double FontSize { get; set; } = TableTextStyle.DefaultFontSize;
     public bool IsLegacyDefault { get; set; }
 }
 
@@ -91,7 +94,7 @@ public static class TableSerialization
                     Style = cell.Style is { } style ? new TableTextStyleData
                     {
                         FontFamily = style.FontFamily, Color = style.Color, Bold = style.Bold, Italic = style.Italic,
-                        IsLegacyDefault = style.IsLegacyDefault
+                        FontSize = style.FontSize, IsLegacyDefault = style.IsLegacyDefault
                     } : null
                 });
             }
@@ -135,7 +138,7 @@ public static class TableSerialization
                 model.SetStyle(row, column, cell.Style is { } style ? new TableTextStyle
                 {
                     FontFamily = style.FontFamily, Color = style.Color, Bold = style.Bold, Italic = style.Italic,
-                    IsLegacyDefault = style.IsLegacyDefault
+                    FontSize = style.FontSize, IsLegacyDefault = style.IsLegacyDefault
                 } : null);
             }
         }

@@ -65,6 +65,12 @@ internal sealed class TableWindow : Window
         IsEditable = true, MinWidth = 170, MaxWidth = 250, VerticalContentAlignment = VerticalAlignment.Center,
         Background = Brushes.White, Foreground = Brushes.Black
     };
+    private readonly ComboBox _fontSize = new()
+    {
+        IsEditable = true, MinWidth = 64, MaxWidth = 88, VerticalContentAlignment = VerticalAlignment.Center,
+        Background = Brushes.White, Foreground = Brushes.Black,
+        ToolTip = "Font size at 100% whole-table scale"
+    };
     private readonly CheckBox _bold = new() { Content = "Bold", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly CheckBox _italic = new() { Content = "Italic", VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Button _colorButton = new()
@@ -186,6 +192,10 @@ internal sealed class TableWindow : Window
         if (!_fontFamily.Items.Contains(TableTextStyle.DefaultFontFamily))
             _fontFamily.Items.Insert(0, TableTextStyle.DefaultFontFamily);
         formatting.Children.Add(_fontFamily);
+        formatting.Children.Add(Label("Size"));
+        foreach (var size in new[] { 6d, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 48, 54, 60, 72 })
+            _fontSize.Items.Add(FormatFontSize(size));
+        formatting.Children.Add(_fontSize);
         formatting.Children.Add(_bold);
         formatting.Children.Add(_italic);
         formatting.Children.Add(_colorButton);
@@ -195,6 +205,12 @@ internal sealed class TableWindow : Window
         _fontFamily.SelectionChanged += (_, _) => ApplyTextStyle();
         _fontFamily.LostKeyboardFocus += (_, _) => ApplyTextStyle();
         _fontFamily.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
+        {
+            if (!_updatingStyleControls && !_rebuilding) _fontDirty = true;
+        }), true);
+        _fontSize.SelectionChanged += (_, _) => ApplyTextStyle();
+        _fontSize.LostKeyboardFocus += (_, _) => ApplyTextStyle();
+        _fontSize.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) =>
         {
             if (!_updatingStyleControls && !_rebuilding) _fontDirty = true;
         }), true);
@@ -286,7 +302,7 @@ internal sealed class TableWindow : Window
                         FontFamily = new FontFamily(style.FontFamily),
                         FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                         FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal,
-                        FontSize = 14 * scale, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                        FontSize = style.FontSize * scale, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
                     };
                     Grid.SetRow(editor, row + 1); Grid.SetColumn(editor, column + 1); Panel.SetZIndex(editor, 1);
@@ -943,7 +959,8 @@ internal sealed class TableWindow : Window
             var style = new TableTextStyle
             {
                 FontFamily = _fontFamily.Text.Trim(), Color = _selectedColor,
-                Bold = _bold.IsChecked == true, Italic = _italic.IsChecked == true
+                Bold = _bold.IsChecked == true, Italic = _italic.IsChecked == true,
+                FontSize = ParseFontSize(_fontSize.Text)
             };
             style.Validate();
             _ = new FontFamily(style.FontFamily); // Validate the WPF font name before changing the model.
@@ -1003,12 +1020,25 @@ internal sealed class TableWindow : Window
         catch (Exception ex) { _status.Text = "Default style could not be restored: " + ex.Message; }
     }
 
-    private static void ApplyEditorStyle(TextBox editor, TableTextStyle style)
+    private void ApplyEditorStyle(TextBox editor, TableTextStyle style)
     {
         editor.Foreground = TextBrush(style.Color);
         editor.FontFamily = new FontFamily(style.FontFamily);
         editor.FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal;
         editor.FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal;
+        editor.FontSize = style.FontSize * _model.ScaleFactor;
+    }
+
+    private static string FormatFontSize(double size) =>
+        size.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static double ParseFontSize(string text)
+    {
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var size) &&
+            !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out size))
+            throw new ArgumentException(
+                $"\"{text}\" is not a font size. Enter a number between {TableTextStyle.MinFontSize:0} and {TableTextStyle.MaxFontSize:0}.");
+        return size;
     }
 
     private void UpdateStyleControls()
@@ -1022,6 +1052,7 @@ internal sealed class TableWindow : Window
             var style = cell.GetEffectiveStyle();
             _selectedColor = style.Color;
             _fontFamily.Text = style.FontFamily;
+            _fontSize.Text = FormatFontSize(style.FontSize);
             _bold.IsChecked = style.Bold;
             _italic.IsChecked = style.Italic;
             _colorButton.Content = $"Text color #{style.Color:X6}";
