@@ -49,6 +49,48 @@ public sealed class TableTextStyle
     }
 }
 
+// One-click colors for the cell text color picker, in the same 0xRRGGBB
+// representation as TableTextStyle.Color. These are the familiar standard
+// web colors, ordered light-to-dark within each hue family so the palette
+// reads as a grid; exact RGB entry remains available for anything else.
+public readonly record struct TableColorPreset(string Name, int Rgb)
+{
+    public int Red => (Rgb >> 16) & 0xff;
+    public int Green => (Rgb >> 8) & 0xff;
+    public int Blue => Rgb & 0xff;
+    public string Hex => $"#{Rgb:X6}";
+}
+
+public static class TableColorPresets
+{
+    public static IReadOnlyList<TableColorPreset> All { get; } = Array.AsReadOnly(new[]
+    {
+        new TableColorPreset("Black", 0x000000),
+        new TableColorPreset("White", 0xffffff),
+        new TableColorPreset("Light gray", 0xc0c0c0),
+        new TableColorPreset("Gray", 0x808080),
+        new TableColorPreset("Maroon", 0x800000),
+        new TableColorPreset("Red", 0xff0000),
+        new TableColorPreset("Orange", 0xffa500),
+        new TableColorPreset("Yellow", 0xffff00),
+        new TableColorPreset("Lime", 0x00ff00),
+        new TableColorPreset("Green", 0x008000),
+        new TableColorPreset("Teal", 0x008080),
+        new TableColorPreset("Cyan", 0x00ffff),
+        new TableColorPreset("Blue", 0x0000ff),
+        new TableColorPreset("Navy", 0x000080),
+        new TableColorPreset("Purple", 0x800080),
+        new TableColorPreset("Magenta", 0xff00ff)
+    });
+
+    public static TableColorPreset? Find(int rgb)
+    {
+        foreach (var preset in All)
+            if (preset.Rgb == rgb) return preset;
+        return null;
+    }
+}
+
 // A cell is deliberately independent of WPF and Revit. The editor and the native
 // builder share the same values, so alignment, styling and resizing survive the round trip.
 public sealed class TableCell

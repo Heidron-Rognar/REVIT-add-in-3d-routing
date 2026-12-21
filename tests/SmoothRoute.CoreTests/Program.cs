@@ -2709,6 +2709,22 @@ Check("table vertical alignment positions the whole text block", () =>
     Assert(!TableLayout.TextNoteLineBreaks("a\nb").Contains('\n'));
     Assert(TableLayout.Words(" one  two\tthree ").SequenceEqual(new[] { "one", "two", "three" }));
 });
+Check("table color presets are unique valid swatches with expected anchors", () =>
+{
+    var presets = TableColorPresets.All;
+    Assert(presets.Count == 16);
+    Assert(presets.Select(preset => preset.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() == presets.Count);
+    Assert(presets.Select(preset => preset.Rgb).Distinct().Count() == presets.Count);
+    Assert(presets.All(preset => !string.IsNullOrWhiteSpace(preset.Name) && preset.Rgb >= 0 && preset.Rgb <= 0xffffff));
+    Assert(TableColorPresets.Find(0x000000)?.Name == "Black");
+    Assert(TableColorPresets.Find(0xffffff)?.Name == "White");
+    Assert(TableColorPresets.Find(0xff0000)?.Name == "Red");
+    Assert(TableColorPresets.Find(0x123456) is null);
+    var red = TableColorPresets.Find(0xff0000)!.Value;
+    Assert(red.Red == 255 && red.Green == 0 && red.Blue == 0 && red.Hex == "#FF0000");
+    var orange = TableColorPresets.Find(0xffa500)!.Value;
+    Assert(orange.Red == 255 && orange.Green == 165 && orange.Blue == 0);
+});
 Check("table persistence round-trips text, alignment, sizes and placement", () =>
 {
     var table = TableModel.Create(2, 2);
