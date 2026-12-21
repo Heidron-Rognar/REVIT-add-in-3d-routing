@@ -2639,6 +2639,19 @@ Check("table layout calculates cumulative cell rectangles", () =>
     Assert(rectangles[2] == new TableRectangle(0, 5, 10, 7));
     Assert(rectangles[3].Right == 30 && rectangles[3].Bottom == 12);
 });
+Check("table grid is emitted as explicit cell-edge segments", () =>
+{
+    var segments = TableLayout.GridSegments(new[] { 10d, 20d }, new[] { 5d, 7d });
+    Assert(segments.Count == 12);
+    Assert(segments[0] == new TableGridSegment(0, 0, 0, 5));
+    Assert(segments[1] == new TableGridSegment(0, 5, 0, 12));
+    Assert(segments[4] == new TableGridSegment(30, 0, 30, 5));
+    Assert(segments[6] == new TableGridSegment(0, 0, 10, 0));
+    Assert(segments[10] == new TableGridSegment(0, 12, 10, 12));
+    Assert(segments.All(segment => segment.X1 != segment.X2 || segment.Y1 != segment.Y2));
+    Assert(TableLayout.GridSegments(new[] { 10d, 10d, 10d }, new[] { 5d, 5d, 5d }).Count == 24);
+    RejectTable(() => TableLayout.GridSegments(new[] { 10d, 0d }, new[] { 5d }));
+});
 Check("table wrapping keeps words together and retains long words", () =>
 {
     var lines = TableLayout.WrapWordIndices(new[] { 4d, 4d, 4d }, 9, 1);

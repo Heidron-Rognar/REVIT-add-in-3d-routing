@@ -6,6 +6,8 @@ public readonly record struct TableRectangle(double Left, double Top, double Wid
     public double Bottom => Top + Height;
 }
 
+public readonly record struct TableGridSegment(double X1, double Y1, double X2, double Y2);
+
 // Pure layout helpers use paper-space units. Revit's TextNote.Width and Height are
 // also paper-space feet, which keeps the editor and the plotted table consistent.
 public static class TableLayout
@@ -31,6 +33,32 @@ public static class TableLayout
             }
             top += height;
         }
+        return result;
+    }
+
+    // Represent cell boundaries as individual row-height and column-width
+    // segments, so every cell edge is explicit in the Revit geometry.
+    public static IReadOnlyList<TableGridSegment> GridSegments(IReadOnlyList<double> columnWidths,
+        IReadOnlyList<double> rowHeights)
+    {
+        if (columnWidths.Count == 0 || rowHeights.Count == 0) throw new ArgumentException("A table needs rows and columns.");
+        if (columnWidths.Any(width => !double.IsFinite(width) || width <= 0) ||
+            rowHeights.Any(height => !double.IsFinite(height) || height <= 0))
+            throw new ArgumentException("Grid cell sizes must be finite and positive.");
+
+        var x = new double[columnWidths.Count + 1];
+        var y = new double[rowHeights.Count + 1];
+        for (var column = 0; column < columnWidths.Count; column++) x[column + 1] = x[column] + columnWidths[column];
+        for (var row = 0; row < rowHeights.Count; row++) y[row + 1] = y[row] + rowHeights[row];
+
+        var result = new List<TableGridSegment>(
+            (columnWidths.Count + 1) * rowHeights.Count + (rowHeights.Count + 1) * columnWidths.Count);
+        for (var column = 0; column <= columnWidths.Count; column++)
+            for (var row = 0; row < rowHeights.Count; row++)
+                result.Add(new TableGridSegment(x[column], y[row], x[column], y[row + 1]));
+        for (var row = 0; row <= rowHeights.Count; row++)
+            for (var column = 0; column < columnWidths.Count; column++)
+                result.Add(new TableGridSegment(x[column], y[row], x[column + 1], y[row]));
         return result;
     }
 

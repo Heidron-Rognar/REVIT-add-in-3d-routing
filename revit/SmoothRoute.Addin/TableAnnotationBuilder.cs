@@ -282,18 +282,8 @@ internal static class TableAnnotationBuilder
                 anchorDirection = (end - start).Normalize();
             }
         }
-        var x = 0d;
-        for (var column = 0; column <= columnWidths.Length; column++)
-        {
-            AddGridLine(x, 0, x, totalHeight);
-            if (column < columnWidths.Length) x += columnWidths[column];
-        }
-        var y = 0d;
-        for (var row = 0; row <= rowHeights.Length; row++)
-        {
-            AddGridLine(0, y, totalWidth, y);
-            if (row < rowHeights.Length) y += rowHeights[row];
-        }
+        foreach (var segment in TableLayout.GridSegments(columnWidths, rowHeights))
+            AddGridLine(segment.X1, segment.Y1, segment.X2, segment.Y2);
         bounds.Include(frame.PaperPoint(0, 0)); bounds.Include(frame.PaperPoint(totalWidth, 0));
         bounds.Include(frame.PaperPoint(totalWidth, totalHeight)); bounds.Include(frame.PaperPoint(0, totalHeight));
         if (anchor is null || anchorStart is null || anchorDirection is null)

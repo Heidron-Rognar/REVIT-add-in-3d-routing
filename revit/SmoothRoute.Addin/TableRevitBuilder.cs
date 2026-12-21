@@ -301,9 +301,9 @@ internal static class TableRevitBuilder
             var direction = end - start;
             if (direction.IsZeroLength()) continue;
             direction = direction.Normalize();
-            // The first grid member contains only vertical grid lines. The
-            // leftmost one starts at the table origin; other vertical lines
-            // are offset along the saved view's right direction.
+            // Find the leftmost vertical grid segment and use its upper
+            // endpoint as the table origin; other vertical edges are offset
+            // along the saved view's right direction.
             if (Math.Abs(direction.DotProduct(up)) < 0.999) continue;
             var rightPosition = ((start + end) * 0.5).DotProduct(right);
             if (rightPosition >= selectedRightPosition) continue;
@@ -401,18 +401,8 @@ internal static class TableRevitBuilder
             if (start.DistanceTo(end) <= shortTolerance) return;
             AddCurve(Line.CreateBound(start, end), part);
         }
-        var x = 0d;
-        for (var column = 0; column <= model.ColumnCount; column++)
-        {
-            AddLine(x, 0, x, totalHeight, gridPart);
-            if (column < model.ColumnCount) x += columnWidths[column];
-        }
-        var y = 0d;
-        for (var row = 0; row <= model.RowCount; row++)
-        {
-            AddLine(0, y, totalWidth, y, gridPart);
-            if (row < model.RowCount) y += rowHeights[row];
-        }
+        foreach (var segment in TableLayout.GridSegments(columnWidths, rowHeights))
+            AddLine(segment.X1, segment.Y1, segment.X2, segment.Y2, gridPart);
         bounds.Include(frame, totalWidth, totalHeight);
         var textCount = 0;
         for (var row = 0; row < model.RowCount; row++)
