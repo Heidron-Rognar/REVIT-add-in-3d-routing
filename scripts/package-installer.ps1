@@ -131,10 +131,15 @@ if (-not (Test-Path -LiteralPath $setupExe)) { throw "Installer was not produced
 
 $sizeMb = [math]::Round((Get-Item -LiteralPath $setupExe).Length / 1MB, 2)
 $hash = (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash
+# Checksum sidecar for publishing the exe (e.g. as a GitHub Release asset):
+# recipients/future updaters can verify the download is intact and genuine.
+$checksumFile = Join-Path $outputDir 'SmoothRoute-Setup-2026.exe.sha256'
+Set-Content -LiteralPath $checksumFile -Value "$hash  SmoothRoute-Setup-2026.exe" -Encoding Ascii
 Write-Host ''
 Write-Host "Setup.exe ready: $setupExe"
 Write-Host "Version: $appVersion   Size: $sizeMb MB"
 Write-Host "SHA256:  $hash"
+Write-Host "Checksum file: $checksumFile"
 if ($IncludeDotNetRuntime) {
     Write-Host 'This Setup.exe bundles the .NET 8 Desktop Runtime and installs it only if missing (Windows may ask permission — that click is expected).'
 }

@@ -86,7 +86,31 @@ the only prerequisite worth bundling is the small runtime above.
   already-created project elements remain (same promise as the script
   uninstaller).
 
-End-user steps are in [setup-on-a-new-pc.md](setup-on-a-new-pc.md) (Option A).
+End-user steps are in [setup-on-a-new-pc.md](setup-on-a-new-pc.md).
+
+## Publishing an update — pushing to GitHub alone does NOT update exe users
+
+An installed `Setup.exe` is a snapshot of the moment it was built. Pushing
+commits updates the **source** (and PCs on the SDK source-updater path),
+but exe-installed PCs do not change and nothing checks GitHub in the
+background. To update exe users:
+
+1. Push/merge the code change as usual.
+2. On the build PC, get the latest source, close Revit, re-run
+   `scripts\Make-SmoothRoute-Installer.cmd` (or the packager `.ps1`).
+   This produces a new `SmoothRoute-Setup-2026.exe` + `.exe.sha256`.
+3. Publish that one file: attach it in chat / send a Drive link, **or**
+   create a GitHub Release and upload the exe + checksum, e.g.
+   `gh release create v2026.12.22 --title "SmoothRoute 2026.12.22" installer/Output/SmoothRoute-Setup-2026.exe installer/Output/SmoothRoute-Setup-2026.exe.sha256`
+   A release gives a stable download link:
+   `https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/releases/latest/download/SmoothRoute-Setup-2026.exe`
+4. Tell the team: “new file — close Revit, double-click it.” The installer
+   backs up the old version before overwriting.
+
+A release-checking auto-updater (exe checks the latest GitHub Release and
+offers the new exe, still no SDK on team PCs) is a possible phase 2 once
+the first exe build is validated — deliberately not bundled yet, so the
+first build stays simple and nothing runs in the background.
 
 ## Honest limitations
 
