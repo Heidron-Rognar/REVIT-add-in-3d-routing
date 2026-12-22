@@ -1,0 +1,109 @@
+<#
+.SYNOPSIS
+  Maintainer only: build the one-click SmoothRoute-Setup-2026.exe for other PCs.
+
+.DESCRIPTION
+  Runs the normal Revit-free tests + Release build (scripts\Build-Revit.ps1),
+  stages the prebuilt add-in files, and compiles installer\SmoothRoute.iss
+  with Inno Setup 6 into installer\Output\SmoothRoute-Setup-2026.exe.
+
+  End users who receive that .exe need ONLY Windows + Revit 2026:
+  no .NET SDK, no PowerShell, no source ZIP. The .NET SDK + Inno Setup
+  below are one-time tools on the maintainer's Windows PC only.
+
+  Close Revit before running this.
+#>
+[CmdletBinding()]
+param(
+    [string]$RevitInstallDir = 'C:\Program Files\Autodesk\Revit 2026',
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
+    [string]$IsccPath = ''
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+
+if ($env:OS -ne 'Windows_NT') { throw 'This packager must run on Windows, on the computer with Revit 2026.' }
+if (Get-Process -Name Revit -ErrorAction SilentlyContinue) {
+    throw 'Close all Revit sessions before building the installer.'
+}
+if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
+    throw 'Install the .NET 8 SDK (x64), then reopen PowerShell. The runtime alone is not enough to build.'
+}
+foreach ($assembly in @('RevitAPI.dll', 'RevitAPIUI.dll')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $RevitInstallDir $assembly))) {
+        throw "Missing $assembly in '$RevitInstallDir'. Install Revit 2026 or supply -RevitInstallDir."
+    }
+}
+
+# --- Find Inno Setup (ISCC.exe), a one-time maintainer tool -------------------
+$iscc = $null
+if ($IsccPath) {
+    if (Test-Path -LiteralPath $IsccPath) { $iscc = $IsccPath }
+} else {
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { $iscc = $cmd.Source }
+    if (-not $iscc) {
+        foreach ($candidate in @(
+            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+        )) {
+            if (Test-Path -LiteralPath $candidate) { $iscc = $candidate; break }
+        }
+    }
+}
+if (-not $iscc) {
+    throw 'Inno Setup 6 was not found. One-time maintainer install (free): https://jrsoftware.org/isdl.php — then run this again. End users never need Inno Setup.'
+}
+
+# --- Test + build the add-in (reuses the proven path) --------------------------
+& (Join-Path $PSScriptRoot 'Build-Revit.ps1') -RevitInstallDir $RevitInstallDir -Configuration $Configuration
+
+# --- Stage the files the installer will carry ----------------------------------
+# No PDB: end users cannot debug with it, and it only makes Setup.exe bigger.
+$installerRoot = Join-Path $root 'installer'
+$stageDir = Join-Path $installerRoot 'staging'
+if (Test-Path -LiteralPath $stageDir) {
+    $resolvedStage = (Resolve-Path -LiteralPath $stageDir).Path
+    if (-not $resolvedStage.StartsWith($installerRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clear unexpected staging folder: $resolvedStage"
+    }
+    Remove-Item -LiteralPath $stageDir -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+$buildDir = Join-Path $root "revit\SmoothRoute.Addin\bin\$Configuration\net8.0-windows"
+foreach ($name in @('SmoothRoute.Addin.dll', 'SmoothRoute.Addin.deps.json', 'SmoothRoute.Addin.runtimeconfig.json')) {
+    $file = Join-Path $buildDir $name
+    if (-not (Test-Path -LiteralPath $file)) { throw "Build output missing: $file" }
+    Copy-Item -LiteralPath $file -Destination $stageDir -Force
+}
+
+# --- Compile Setup.exe ----------------------------------------------------------
+$shortCommit = ''
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $candidate = (& git -C $root rev-parse --short HEAD 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $candidate) { $shortCommit = ($candidate | Select-Object -First 1).Trim() }
+}
+$appVersion = if ($shortCommit) { "$(Get-Date -Format 'yyyy.MM.dd')-$shortCommit" } else { Get-Date -Format 'yyyy.MM.dd' }
+
+$outputDir = Join-Path $installerRoot 'Output'
+New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+
+& $iscc "/DAppVersion=$appVersion" (Join-Path $installerRoot 'SmoothRoute.iss')
+if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed. Nothing was packaged; read the errors above.' }
+
+$setupExe = Join-Path $outputDir 'SmoothRoute-Setup-2026.exe'
+if (-not (Test-Path -LiteralPath $setupExe)) { throw "Installer was not produced: $setupExe" }
+
+$sizeMb = [math]::Round((Get-Item -LiteralPath $setupExe).Length / 1MB, 2)
+$hash = (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash
+Write-Host ''
+Write-Host "Setup.exe ready: $setupExe"
+Write-Host "Version: $appVersion   Size: $sizeMb MB"
+Write-Host "SHA256:  $hash"
+Write-Host ''
+Write-Host 'Send ONLY that one .exe file to other people (Messenger/Drive/email).'
+Write-Host 'They need only Windows + Revit 2026, close Revit, double-click, Next, Finish.'
+Write-Host 'It is unsigned, so Windows SmartScreen may say More info > Run anyway (trusted senders only).'
+Write-Host 'Before sharing widely, test it once on a PC without the .NET SDK.'

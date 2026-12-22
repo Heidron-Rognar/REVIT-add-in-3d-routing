@@ -1,67 +1,69 @@
 # SmoothRoute on another PC — no coding needed
 
 Share this page with anyone who needs SmoothRoute on their own computer.
-It takes about 5 minutes. You do **not** need to know coding, GitHub, or PowerShell.
+You do **not** need to know coding, GitHub, or PowerShell.
 
-## You need first (checklist)
+## Option A (recommended): one-click installer
 
-- [ ] A **Windows** computer (64-bit)
-- [ ] **Autodesk Revit 2026** already installed (2024 / 2025 will not work)
-- [ ] **.NET 8 SDK (x64)** — this is free, from Microsoft:
-  - Download page: https://dotnet.microsoft.com/en-us/download/dotnet/8.0
-  - On that page choose **Windows → x64 → SDK 8.0 → Installer** (`.exe`)
-  - ⚠️ Get the **SDK**, *not* the "Runtime". The runtime alone will not work.
-  - Install it, then **restart the computer if it asks**, or close and reopen windows.
-- [ ] An internet connection (for the first download and build)
+**You need first:** a **Windows** computer with **Autodesk Revit 2026**
+already installed. That's it — no .NET SDK, no downloads of tools,
+nothing else. (2024 / 2025 will not work.)
 
-> You do **not** need: Visual Studio, Git, a GitHub account, or Node.js.
+1. Get the file **`SmoothRoute-Setup-2026.exe`** from the sender
+   (Messenger, Drive, email, USB — it's a single file).
+2. **Close Revit completely** (all Revit windows). Setup will remind you
+   if you forget, and will not close Revit for you.
+3. **Double-click `SmoothRoute-Setup-2026.exe`** → **Next → Next → Finish**.
+   - No admin password is needed; it installs only for your Windows user.
+   - If Windows SmartScreen says “Windows protected your PC”, click
+     **More info → Run anyway** — only do this if you trust the sender
+     (the installer is unsigned for now).
+   - If it asks where Revit 2026 is, leave the suggested folder as-is.
+4. Open **Revit 2026**. If Revit asks about loading the add-in, choose
+   **Always Load / Allow** (only if you trust the source — it is unsigned).
+5. Go to **Add-Ins → SmoothRoute** and try it on a **COPY** of a project first.
 
-## Install — first time on a new PC
+Done — about 2 minutes. **Later updates:** get the newer
+`SmoothRoute-Setup-2026.exe` from the sender, close Revit, double-click it
+again. Your previous version is backed up automatically.
 
-1. **Close Revit completely** (all Revit windows).
+## Option B (fallback): manual install from source
+
+Only use this if you don't have the Setup.exe. It needs one extra free
+prerequisite — the **.NET 8 SDK (x64)** from Microsoft:
+https://dotnet.microsoft.com/en-us/download/dotnet/8.0
+(choose **Windows → x64 → SDK 8.0 → Installer**; the *Runtime* alone will
+not work for this method).
+
+1. **Close Revit completely.**
 2. Download the SmoothRoute ZIP:
    https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/archive/refs/heads/main.zip
-3. Find the downloaded ZIP (usually in **Downloads**) →
-   right-click → **Extract All** → extract it to e.g. `Documents\SmoothRoute`.
+3. Right-click the ZIP → **Extract All** → e.g. `Documents\SmoothRoute`.
 4. Open the extracted folder and **double-click `Update-SmoothRoute.cmd`**.
-5. If it asks `Y` to confirm — press **Y** only if you trust the sender/source.
-   Wait until you see **"Update installed successfully"** (about 1 minute).
-   Leave the black window open until it finishes. Do not force-close errors —
-   read what it says and see Troubleshooting below.
-6. Open **Revit 2026**. If Revit asks about loading the add-in, choose
-   **Always Load / Allow** (only if you trust the source — it is unsigned).
-7. Go to **Add-Ins → SmoothRoute** and try it on a **COPY** of a project first.
+   Press **Y** only if you trust the sender/source. Wait for
+   **“Update installed successfully”** (about 1 minute).
+5. Open Revit 2026 → **Add-Ins → SmoothRoute**, on a **COPY** of a project.
 
-Done. You can delete the extracted ZIP folder afterwards.
-
-## Later updates (even easier)
-
-After the first install, you never need the ZIP again:
-
-1. Close Revit.
-2. Press Windows Start → search **Update SmoothRoute** → open it
-   (or run `%LOCALAPPDATA%\SmoothRoute\Updater\Update-SmoothRoute.cmd`).
-3. Press **Y**, wait for success, reopen Revit.
-
-Still working and don't want to close Revit? You can pre-build with
-`-Stage`, but for most people just closing Revit and updating is simpler.
+After Option B, later updates are: close Revit → Windows Start → search
+**Update SmoothRoute** → press **Y** → reopen Revit.
 
 ## Troubleshooting (plain English)
 
 | What you see | What to do |
 |---|---|
-| "Close all Revit sessions…" | Close **every** Revit window, then double-click the updater again. |
-| "Install the .NET 8 SDK…" | Install the **SDK 8.0 x64** from the link above (not the Runtime), then try again. |
-| "Revit was not located / Missing RevitAPI.dll" | Revit 2026 is probably in a non-standard folder. Ask the sender for help — don't guess. |
-| Black window closes too fast / script blocked | Use the double-click `Update-SmoothRoute.cmd` method above. Don't change Windows security settings permanently. |
-| Revit doesn't show SmoothRoute | Make sure you installed on the same Windows user account, Revit is **2026**, and you reopened Revit after installing. |
-| Anything else fails | Screenshot the black window error and send it back to the sender. Don't keep retrying blindly. |
+| “Revit 2026 is still open” / “Close all Revit sessions…” | Close **every** Revit window (save first), then run the installer/updater again. |
+| SmartScreen “Windows protected your PC” (Option A) | **More info → Run anyway**, only if you trust the sender. |
+| “Install the .NET 8 SDK…” or “.NET 8 Desktop Runtime not detected” | Option A: Revit 2026 normally includes it — if SmoothRoute doesn't load, install the free **Desktop Runtime 8.0 x64** from https://dotnet.microsoft.com/en-us/download/dotnet/8.0 and reopen Revit. Option B: you need the **SDK** (not Runtime) from that link. |
+| “RevitAPI.dll not found / Revit was not located” | Revit 2026 is probably in a non-standard folder. In Option A, browse to its folder in the installer; otherwise ask the sender for help — don't guess. |
+| Black window error (Option B) | Screenshot it and send it back to the sender. Don't keep retrying blindly. |
+| Revit doesn't show SmoothRoute | Same Windows user account as the install? Revit is **2026**? Reopened Revit after installing? Try closing and opening Revit once more. |
 
 ## Notes
 
 - This is an experimental add-in, not an official Autodesk product.
   Always test on a copy of a project first.
 - It installs only for your Windows user — another person sharing the same
-  PC needs to repeat this on their own account.
-- Normal Revit folder assumed: `C:\Program Files\Autodesk\Revit 2026`.
-  If Revit is installed elsewhere, ask for help with the custom-folder option.
+  PC repeats this on their own account.
+- Maintainers: how the Setup.exe is built is in
+  [installer.md](installer.md); the source/updater method is in
+  [updating.md](updating.md).
