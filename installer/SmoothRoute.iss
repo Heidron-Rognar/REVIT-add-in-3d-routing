@@ -260,7 +260,7 @@ begin
     Microsoft's signed installer from this per-user setup still raises
     the normal Windows permission (UAC) prompt — that is expected and
     is the only click outside Next/Finish. Runs in ssPostInstall, when
-    the {tmp} copy definitely exists. }
+    the tmp-folder copy definitely exists. }
   RuntimePath := ExpandConstant('{tmp}\dotnet-windowsdesktop-runtime-8.0-x64.exe');
   ResultCode := -1;
   Ok := False;
