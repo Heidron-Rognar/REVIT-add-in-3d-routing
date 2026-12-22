@@ -24,3 +24,4 @@ test-results/
 # Maintainer-built one-click installer output (see docs/installer.md)
 installer/staging/
 installer/Output/
+installer/cache/

@@ -17,7 +17,14 @@
 param(
     [string]$RevitInstallDir = 'C:\Program Files\Autodesk\Revit 2026',
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
-    [string]$IsccPath = ''
+    [string]$IsccPath = '',
+    # Bundle Microsoft's .NET 8 Desktop Runtime (x64) installer (~57 MB,
+    # downloaded once and cached in installer\cache) so Setup.exe can
+    # install that prerequisite itself when it is missing. Deliberately
+    # the small runtime, NOT the ~215 MB SDK: the SDK is build-time only
+    # and end users must never compile anything. Pass $false for a small
+    # Setup.exe that relies on Revit 2026's runtime (or the download link).
+    [bool]$IncludeDotNetRuntime = $true
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -79,6 +86,32 @@ foreach ($name in @('SmoothRoute.Addin.dll', 'SmoothRoute.Addin.deps.json', 'Smo
     Copy-Item -LiteralPath $file -Destination $stageDir -Force
 }
 
+# --- Bundle the .NET 8 Desktop Runtime prerequisite (not the SDK) -------------
+$runtimeFileName = 'dotnet-windowsdesktop-runtime-8.0-x64.exe'
+if ($IncludeDotNetRuntime) {
+    $cacheDir = Join-Path $installerRoot 'cache'
+    $cacheFile = Join-Path $cacheDir $runtimeFileName
+    New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+    if (-not (Test-Path -LiteralPath $cacheFile) -or (Get-Item -LiteralPath $cacheFile).Length -lt 10MB) {
+        # GitHub now requires TLS 1.2; Windows PowerShell 5.1 may otherwise use an older default.
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Write-Host 'Downloading the .NET 8 Desktop Runtime (x64) to bundle into Setup.exe (one-time, ~57 MB)...'
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe' -OutFile $cacheFile
+        }
+        catch {
+            throw "Could not download the .NET 8 Desktop Runtime to bundle ($($_.Exception.Message)). Offline? Rerun with -IncludeDotNetRuntime `$false for a small installer (Revit 2026 normally provides the runtime)."
+        }
+    }
+    if ((Get-Item -LiteralPath $cacheFile).Length -lt 10MB) {
+        throw "Downloaded .NET runtime looks too small (expected ~57 MB): $cacheFile"
+    }
+    Copy-Item -LiteralPath $cacheFile -Destination (Join-Path $stageDir $runtimeFileName) -Force
+}
+else {
+    Write-Host 'Skipping bundled .NET runtime (-IncludeDotNetRuntime $false): small Setup.exe; relies on the runtime Revit 2026 provides, or the download link in Setup.'
+}
+
 # --- Compile Setup.exe ----------------------------------------------------------
 $shortCommit = ''
 if (Get-Command git -ErrorAction SilentlyContinue) {
@@ -102,6 +135,12 @@ Write-Host ''
 Write-Host "Setup.exe ready: $setupExe"
 Write-Host "Version: $appVersion   Size: $sizeMb MB"
 Write-Host "SHA256:  $hash"
+if ($IncludeDotNetRuntime) {
+    Write-Host 'This Setup.exe bundles the .NET 8 Desktop Runtime and installs it only if missing (Windows may ask permission — that click is expected).'
+}
+else {
+    Write-Host 'Small Setup.exe WITHOUT the bundled runtime: relies on Revit 2026 providing .NET 8, or Setup shows the Microsoft download link.'
+}
 Write-Host ''
 Write-Host 'Send ONLY that one .exe file to other people (Messenger/Drive/email).'
 Write-Host 'They need only Windows + Revit 2026, close Revit, double-click, Next, Finish.'

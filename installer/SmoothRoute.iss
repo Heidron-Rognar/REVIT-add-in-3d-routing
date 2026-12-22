@@ -52,6 +52,15 @@ UninstallDisplayName=SmoothRoute (Revit 2026 add-in)
 Source: "{#StagedDir}\SmoothRoute.Addin.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagedDir}\SmoothRoute.Addin.deps.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagedDir}\SmoothRoute.Addin.runtimeconfig.json"; DestDir: "{app}"; Flags: ignoreversion
+; Optional bundled prerequisite: Microsoft's .NET 8 Desktop Runtime (x64)
+; installer, staged by scripts\package-installer.ps1 (default) into the
+; staging folder and only *run* by [Code] when detection fails — most PCs
+; (Revit 2026 normally provides the runtime) never touch it. This is the
+; small runtime, deliberately NOT the ~215 MB SDK: the SDK is build-time
+; only, and this setup already carries the prebuilt DLL.
+#ifexist "{#StagedDir}\dotnet-windowsdesktop-runtime-8.0-x64.exe"
+Source: "{#StagedDir}\dotnet-windowsdesktop-runtime-8.0-x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
+#endif
 ; Temporary helper: writes the .addin manifest as UTF-8 (see
 ; write-manifest.ps1). Deleted by [Code] right after it runs, and by
 ; deleteafterinstall as a backstop if setup is interrupted.
@@ -225,22 +234,52 @@ begin
   DeleteFile(ScriptPath);
 end;
 
+procedure EnsureDotNet8Runtime;
+var
+  RuntimePath: String;
+  ResultCode: Integer;
+  Ok: Boolean;
+begin
+  if DotNet8DesktopFound then
+    Exit;
+
+  { Bundled runtime installer, when the packager included it. Running
+    Microsoft's signed installer from this per-user setup still raises
+    the normal Windows permission (UAC) prompt — that is expected and
+    is the only click outside Next/Finish. Runs in ssPostInstall, when
+    the {tmp} copy definitely exists. }
+  RuntimePath := ExpandConstant('{tmp}\dotnet-windowsdesktop-runtime-8.0-x64.exe');
+  ResultCode := -1;
+  Ok := False;
+  if FileExists(RuntimePath) then
+  begin
+    MsgBox('One more prerequisite is missing on this PC: the free ".NET 8 Desktop Runtime (x64)".'#13#10#13#10 +
+           'Setup will install it now from the copy bundled in this installer. ' +
+           'If Windows asks for permission, click Yes. This takes about a minute.',
+           mbInformation, MB_OK);
+    Ok := ShellExec('open', RuntimePath, '/install /quiet /norestart', '', SW_SHOW,
+                    ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+    if ResultCode = 3010 then
+      Ok := True; { ERROR_SUCCESS_REBOOT_REQUIRED: files are installed }
+  end;
+
+  if (not Ok) or (not DotNet8DesktopFound) then
+    MsgBox('Note: the free ".NET 8 Desktop Runtime (x64)" could not be installed automatically.'#13#10#13#10 +
+           'Revit 2026 normally includes it, so SmoothRoute will probably work fine. ' +
+           'If Revit does not show SmoothRoute afterwards, install the x64 Desktop Runtime 8.0 from:'#13#10#13#10 +
+           'https://dotnet.microsoft.com/en-us/download/dotnet/8.0'#13#10#13#10 +
+           'and then reopen Revit. Setup will continue now.',
+           mbInformation, MB_OK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
-  begin
-    if not DotNet8DesktopFound then
-      MsgBox('Note: the free ".NET 8 Desktop Runtime (x64)" was not detected on this PC.'#13#10#13#10 +
-             'Revit 2026 normally includes it, so SmoothRoute will probably work fine. ' +
-             'If Revit does not show SmoothRoute afterwards, install the x64 Desktop Runtime 8.0 from:'#13#10#13#10 +
-             'https://dotnet.microsoft.com/en-us/download/dotnet/8.0'#13#10#13#10 +
-             'and then reopen Revit. Setup will continue now.',
-             mbInformation, MB_OK);
     BackupPreviousInstall;
-  end;
 
   if CurStep = ssPostInstall then
   begin
+    EnsureDotNet8Runtime;
     WriteManifest;
     { End users update by running a newer Setup.exe, not the old
       source-based updater (which needs the .NET SDK). Remove its

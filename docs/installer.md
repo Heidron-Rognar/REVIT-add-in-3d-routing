@@ -55,8 +55,21 @@ and just double-click it — no coding, no ZIP, no PowerShell, and **no
 - **Finds Revit 2026** (`C:\Program Files\Autodesk\Revit 2026`, with the
   `D:\Games\revit\Revit 2026` fallback the updater uses); if neither fits,
   it shows a folder picker and validates `RevitAPI.dll`/`RevitAPIUI.dll`.
-- Warns (does not block) if the .NET 8 Desktop Runtime is not detected —
-  Revit 2026 normally includes it — with the Microsoft download link.
+- **Bundles the .NET 8 Desktop Runtime** (the small ~57 MB prerequisite,
+  downloaded once by the packager into git-ignored `installer/cache/`):
+  if detection fails on the user's PC, Setup explains and installs it
+  from the bundled copy (Windows permission prompt is expected), then
+  re-checks. Revit 2026 normally provides this runtime, so most users
+  never trigger it. `-IncludeDotNetRuntime $false` builds a small
+  Setup.exe without it (Setup then just shows the Microsoft link).
+
+### Why not bundle the .NET SDK instead?
+
+Deliberately not. The SDK is needed only to **build** (~215 MB, and then
+every user's PC would compile the add-in for ~a minute, usually needing
+internet for restore — fragile and slow to send). Setup.exe already
+carries the **prebuilt** DLL, so users need no SDK and run no cmd at all;
+the only prerequisite worth bundling is the small runtime above.
 - **Backs up** any previous install to
   `%LOCALAPPDATA%\SmoothRoute\Backups\2026\<timestamp>` before overwriting.
 - Removes the old source-updater Start-menu shortcut, so end users are not

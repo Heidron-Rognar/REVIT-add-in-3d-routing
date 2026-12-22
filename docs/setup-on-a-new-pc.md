@@ -53,7 +53,7 @@ After Option B, later updates are: close Revit → Windows Start → search
 |---|---|
 | “Revit 2026 is still open” / “Close all Revit sessions…” | Close **every** Revit window (save first), then run the installer/updater again. |
 | SmartScreen “Windows protected your PC” (Option A) | **More info → Run anyway**, only if you trust the sender. |
-| “Install the .NET 8 SDK…” or “.NET 8 Desktop Runtime not detected” | Option A: Revit 2026 normally includes it — if SmoothRoute doesn't load, install the free **Desktop Runtime 8.0 x64** from https://dotnet.microsoft.com/en-us/download/dotnet/8.0 and reopen Revit. Option B: you need the **SDK** (not Runtime) from that link. |
+| “.NET 8 Desktop Runtime” message | Option A: Setup usually handles this itself — it checks for the free runtime and installs its bundled copy if missing (click **Yes** if Windows asks permission). If SmoothRoute still doesn't load, install **Desktop Runtime 8.0 x64** from https://dotnet.microsoft.com/en-us/download/dotnet/8.0 and reopen Revit. Option B: you need the **SDK** (not Runtime) from that link. |
 | “RevitAPI.dll not found / Revit was not located” | Revit 2026 is probably in a non-standard folder. In Option A, browse to its folder in the installer; otherwise ask the sender for help — don't guess. |
 | Black window error (Option B) | Screenshot it and send it back to the sender. Don't keep retrying blindly. |
 | Revit doesn't show SmoothRoute | Same Windows user account as the install? Revit is **2026**? Reopened Revit after installing? Try closing and opening Revit once more. |
