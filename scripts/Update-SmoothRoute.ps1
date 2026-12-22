@@ -34,7 +34,48 @@ try {
             if (Test-Path -LiteralPath (Join-Path $candidate 'RevitAPI.dll')) { $RevitInstallDir = $candidate; break }
         }
     }
-    if ([string]::IsNullOrWhiteSpace($RevitInstallDir)) { throw 'Revit was not located. Run Update-SmoothRoute.ps1 -RevitInstallDir with your Revit 2026 folder.' }
+    if ([string]::IsNullOrWhiteSpace($RevitInstallDir)) {
+        # Last resort for non-coder double-click use: Revit 2026 may live on any
+        # drive/folder, not only the two standard locations tried above. Probe
+        # the Autodesk uninstall registry entry, then browse for the folder
+        # containing RevitAPI.dll. Install-Revit.ps1 saves the result to the
+        # updater settings, so this is asked only once.
+        try {
+            foreach ($uninstallRoot in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
+                $entry = Get-ItemProperty -Path $uninstallRoot -ErrorAction SilentlyContinue |
+                    Where-Object { $_.DisplayName -like 'Autodesk Revit 2026*' -and $_.InstallLocation } |
+                    Select-Object -First 1
+                if ($entry -and (Test-Path -LiteralPath (Join-Path ([string]$entry.InstallLocation) 'RevitAPI.dll'))) {
+                    $RevitInstallDir = ([string]$entry.InstallLocation).TrimEnd('\')
+                    break
+                }
+            }
+        }
+        catch { }
+        if ([string]::IsNullOrWhiteSpace($RevitInstallDir)) {
+            $picked = $null
+            try {
+                Add-Type -AssemblyName System.Windows.Forms
+                $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+                $dialog.Description = 'Choose your Autodesk Revit 2026 folder — the folder containing RevitAPI.dll (usually named "Revit 2026"). It can be on any drive, for example D:\Games\revit\Revit 2026.'
+                $dialog.ShowNewFolderButton = $false
+                if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $picked = $dialog.SelectedPath }
+            }
+            catch { $picked = $null }
+            if (-not $picked) {
+                $typed = Read-Host 'Revit 2026 folder not found automatically. Paste the full path to your Revit 2026 folder (or press Enter to cancel)'
+                $picked = ([string]$typed).Trim().Trim('"')
+            }
+            if ($picked -and (Test-Path -LiteralPath (Join-Path $picked 'RevitAPI.dll'))) {
+                $RevitInstallDir = $picked.TrimEnd('\')
+                Write-Host "Using the Revit folder you chose: $RevitInstallDir"
+            }
+            elseif ($picked) {
+                throw "RevitAPI.dll was not found in '$picked'. Choose the Revit 2026 installation folder itself (the one containing RevitAPI.dll, usually named 'Revit 2026'), not a shortcut or subfolder — or run Update-SmoothRoute.ps1 -RevitInstallDir '<folder>'."
+            }
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($RevitInstallDir)) { throw 'Revit 2026 was not located. Run Update-SmoothRoute.ps1 -RevitInstallDir with your Revit 2026 folder (any drive is fine).' }
     foreach ($assembly in @('RevitAPI.dll', 'RevitAPIUI.dll')) {
         if (-not (Test-Path -LiteralPath (Join-Path $RevitInstallDir $assembly))) { throw "Missing $assembly in '$RevitInstallDir'. Supply the correct -RevitInstallDir." }
     }

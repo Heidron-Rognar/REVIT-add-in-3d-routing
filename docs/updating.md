@@ -47,7 +47,7 @@ The root **Update-SmoothRoute.cmd** in this source download does the same job an
 - Follows **Heidron-Rognar/REVIT-add-in-3d-routing**, branch **main**, which now carries the published source. The add-in remains **experimental**, not a production-certified release. Older installed launchers can still follow the previous development branch; install the current [main source ZIP](https://github.com/Heidron-Rognar/REVIT-add-in-3d-routing/archive/refs/heads/main.zip) once to replace the durable updater with this main-tracking version.
 - Resolves the branch to an immutable 40-character commit, shows it, and downloads that exact commit's source ZIP over HTTPS. It does not silently execute whatever a branch points to later in the download.
 - Runs the regular installer, which runs the core geometry console tests and native build before replacing installed files. It does **not** bypass a failed test/build with SkipBuild, ask for GitHub credentials, install Autodesk DLLs, change your models or update while Revit is running.
-- Uses your saved Revit directory. If no setting exists, tries `D:\Games\revit\Revit 2026` and `C:\Program Files\Autodesk\Revit 2026`. Other locations can be supplied explicitly:
+- Uses your saved Revit directory. If no setting exists, tries `D:\Games\revit\Revit 2026` and `C:\Program Files\Autodesk\Revit 2026`, probes the Autodesk Revit 2026 uninstall registry entry, then (for double-click use) asks the user to browse to the Revit 2026 folder containing `RevitAPI.dll` — Revit may live on any drive/folder; the choice is saved via the installer settings. Other locations can also be supplied explicitly:
 
   ```powershell
   .\scripts\Update-SmoothRoute.ps1 -RevitInstallDir 'E:\My Revit 2026'
