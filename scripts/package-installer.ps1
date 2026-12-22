@@ -170,13 +170,27 @@ $appVersion = if ($shortCommit) { "$(Get-Date -Format 'yyyy.MM.dd')-$shortCommit
 $outputDir = Join-Path $installerRoot 'Output'
 New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 
-& $iscc "/DAppVersion=$appVersion" (Join-Path $installerRoot 'SmoothRoute.iss')
+$isccArgs = @("/DAppVersion=$appVersion")
+if ($IncludeDotNetRuntime) {
+    $stagedRuntime = Join-Path $stageDir $runtimeFileName
+    if (-not (Test-Path -LiteralPath $stagedRuntime)) {
+        throw "Bundled runtime was not staged, refusing to build an exe without it: $stagedRuntime"
+    }
+    $isccArgs += '/DIncludeDotNetRuntime=1'
+}
+& $iscc $isccArgs (Join-Path $installerRoot 'SmoothRoute.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compile failed. Nothing was packaged; read the errors above.' }
 
 $setupExe = Join-Path $outputDir 'SmoothRoute-Setup-2026.exe'
 if (-not (Test-Path -LiteralPath $setupExe)) { throw "Installer was not produced: $setupExe" }
 
 $sizeMb = [math]::Round((Get-Item -LiteralPath $setupExe).Length / 1MB, 2)
+if ($IncludeDotNetRuntime -and $sizeMb -lt 15) {
+    # Proof-by-size guard: with the ~57 MB runtime embedded the exe must
+    # be tens of MB. A 2.41 MB output once slipped through when the
+    # .iss inclusion test silently evaluated false.
+    throw "Setup.exe is only $sizeMb MB despite -IncludeDotNetRuntime: the bundled runtime was NOT embedded. Refusing to call this build all-in-one; nothing was published."
+}
 $hash = (Get-FileHash -LiteralPath $setupExe -Algorithm SHA256).Hash
 # Checksum sidecar for publishing the exe (e.g. as a GitHub Release asset):
 # recipients/future updaters can verify the download is intact and genuine.

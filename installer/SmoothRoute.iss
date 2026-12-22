@@ -58,7 +58,11 @@ Source: "{#StagedDir}\SmoothRoute.Addin.runtimeconfig.json"; DestDir: "{app}"; F
 ; (Revit 2026 normally provides the runtime) never touch it. This is the
 ; small runtime, deliberately NOT the ~215 MB SDK: the SDK is build-time
 ; only, and this setup already carries the prebuilt DLL.
-#ifexist "{#StagedDir}\dotnet-windowsdesktop-runtime-8.0-x64.exe"
+; Included only when the packager passes /DIncludeDotNetRuntime=1
+; (it stages the file first and verifies the final exe size after).
+; A previous #ifexist-guarded version silently compiled without the
+; runtime (2.41 MB output), so inclusion is now explicit, not probed.
+#ifdef IncludeDotNetRuntime
 Source: "{#StagedDir}\dotnet-windowsdesktop-runtime-8.0-x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 #endif
 ; Temporary helper: writes the .addin manifest as UTF-8 (see
