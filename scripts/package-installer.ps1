@@ -43,24 +43,60 @@ foreach ($assembly in @('RevitAPI.dll', 'RevitAPIUI.dll')) {
 }
 
 # --- Find Inno Setup (ISCC.exe), a one-time maintainer tool -------------------
+function Find-IsccPath {
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    foreach ($candidate in @(
+        (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+        (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+    )) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    # Custom install folder: ask the Inno Setup uninstall registry entry.
+    try {
+        foreach ($uninstallRoot in @(
+            'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        )) {
+            $entry = Get-ItemProperty -Path $uninstallRoot -ErrorAction SilentlyContinue |
+                Where-Object { $_.DisplayName -like 'Inno Setup*' -and $_.InstallLocation } |
+                Select-Object -First 1
+            if ($entry) {
+                $candidate = Join-Path ([string]$entry.InstallLocation) 'ISCC.exe'
+                if (Test-Path -LiteralPath $candidate) { return $candidate }
+            }
+        }
+    }
+    catch { }
+    return $null
+}
+
 $iscc = $null
 if ($IsccPath) {
     if (Test-Path -LiteralPath $IsccPath) { $iscc = $IsccPath }
-} else {
-    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($cmd) { $iscc = $cmd.Source }
-    if (-not $iscc) {
-        foreach ($candidate in @(
-            (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
-            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-            (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
-        )) {
-            if (Test-Path -LiteralPath $candidate) { $iscc = $candidate; break }
-        }
+    else { throw "ISCC.exe was not found at the supplied -IsccPath: $IsccPath" }
+}
+else {
+    $iscc = Find-IsccPath
+}
+if (-not $iscc) {
+    Write-Host 'Inno Setup 6 (the tool that builds Setup.exe) was not found on this PC.'
+    Write-Host 'It is free and only ever needed here, on the maintainer/build PC - never by end users.'
+    $answer = Read-Host 'Download and install Inno Setup 6 now from jrsoftware.org? [y/N]'
+    if ($answer -match '^(?i:y|yes)$') {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $innoInstaller = Join-Path $env:TEMP 'innosetup-setup.exe'
+        Write-Host 'Downloading the official Inno Setup installer...'
+        Invoke-WebRequest -UseBasicParsing -Uri 'https://jrsoftware.org/isdl.php' -OutFile $innoInstaller
+        Write-Host 'Running the Inno Setup installer - click through it with the default options, then this build continues.'
+        Start-Process -FilePath $innoInstaller -Wait
+        $iscc = Find-IsccPath
     }
 }
 if (-not $iscc) {
-    throw 'Inno Setup 6 was not found. One-time maintainer install (free): https://jrsoftware.org/isdl.php — then run this again. End users never need Inno Setup.'
+    throw 'Inno Setup 6 was not found. One-time maintainer install (free, default options): https://jrsoftware.org/isdl.php - then run this again. Or pass -IsccPath "<folder>\ISCC.exe". End users never need Inno Setup.'
 }
 
 # --- Test + build the add-in (reuses the proven path) --------------------------
