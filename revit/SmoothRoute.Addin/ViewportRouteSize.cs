@@ -40,7 +40,8 @@ internal readonly record struct RouteSizeInput(string First, string? Height = nu
 }
 
 // The picked run is immutable. Only the proposed new segments can change size.
-// A transition replaces the straight extension, never an elbow or a branch.
+// Duct ends and family connectors go straight into the transition (ValidateDirection). A pipe end
+// may also turn and a pipe tee branch: Revit's reducing elbow/tee, or a reducer behind it.
 internal sealed class OpenEndSizing(RouteSizeSpec original)
 {
     public RouteSizeSpec Original { get; } = original;

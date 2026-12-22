@@ -35,6 +35,8 @@ public static class SizedRouteGeometry
                 if (ab - lead < minimumLength)
                     throw new ArgumentException($"The size-change bend needs a reducer plus elbow, but its incoming straight is too short. Leave at least {lead + minimumLength:0.###} mm before the corner, or move the size change to a longer straight.");
                 var ux = (b.X - a.X) / ab; var uy = (b.Y - a.Y) / ab; var uz = (b.Z - a.Z) / ab;
+                // Small pipe fittings need more than that. Use it when the leg has room; never reject for it.
+                if (previous.IsRound && next.IsRound) lead = Math.Max(lead, Math.Min(ReducerRoomMm(next, previous), ab / 2));
                 resultPoints[^1] = new RoutePoint(b.X - ux * lead, b.Y - uy * lead, b.Z - uz * lead);
                 resultPoints.Add(b);
                 resultSizes.Add(next);
@@ -52,6 +54,18 @@ public static class SizedRouteGeometry
         }
         return new SizedRoute(resultPoints.AsReadOnly(), resultSizes.AsReadOnly());
     }
+
+    // Straight for a tee or 90° elbow of size `turn` plus a reducer to `other`. Covers the ASME B16.9
+    // butt-weld reducers, tees and long-radius elbows (1.5 x size); Revit may shorten the pipe on either
+    // side of a reducer. Still a planning clearance: the loaded families decide at Create.
+    private static double ReducerRoomMm(RouteSizeSpec turn, RouteSizeSpec other) =>
+        Math.Max(MaxDimension(turn), MaxDimension(other)) + 1.5 * MaxDimension(turn) + 50;
+
+    // A tee, or an elbow out of an open end, whose first leg has another size. When Revit cannot join the
+    // two sizes itself, that leg becomes: source-size starter -> reducer -> route size. StartLeadMm is the
+    // starter; SeparateStartLegMm is the whole leg, with room again for the reducer and the next bend.
+    public static double StartLeadMm(RouteSizeSpec source, RouteSizeSpec route) => ReducerRoomMm(source, route);
+    public static double SeparateStartLegMm(RouteSizeSpec source, RouteSizeSpec route) => ReducerRoomMm(source, route) + ReducerRoomMm(route, source);
 
     private static double MaxDimension(RouteSizeSpec size) => size.IsRound
         ? size.DiameterMm

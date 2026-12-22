@@ -19,6 +19,9 @@ internal sealed class PipeTapConnection : IRouteSource
     private readonly bool _terminal;
     private readonly Dictionary<ElementId, (XYZ Start, XYZ Direction)> _routeLines = new();
     private XYZ? _requested;
+    // The branch segment that seats the takeoff. Only that one must keep the
+    // snapshotted branch diameter; later legs may change size behind a reducer.
+    private ElementId? _firstSegmentId;
     public ElementId SourceId { get; }
     public bool IsPipe => true;
     public bool IsConduit => false;
@@ -90,14 +93,21 @@ internal sealed class PipeTapConnection : IRouteSource
     public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment)
     {
         document.Regenerate();
-        if (previousSegment is null) _routeLines.Clear();
+        if (previousSegment is null) { _routeLines.Clear(); _firstSegmentId = segment.Id; }
         var line = (Line)((LocationCurve)segment.Location).Curve;
         _routeLines[segment.Id] = (line.GetEndPoint(0), line.Direction);
         VerifySegment(segment);
     }
     public void VerifySegment(MEPCurve segment)
     {
-        if (segment is not Pipe pipe || Math.Abs(pipe.Diameter * 304.8 - DiameterMm) > 0.001 || System(pipe) != SystemTypeId ||
+        // The takeoff is built from the first branch segment, so only that one is
+        // checked against the snapshot diameter. Later legs may carry a different
+        // size behind a reducer; RouteBuilder verifies each leg against its own
+        // requested size, and the type/system/level/connector checks below still
+        // apply to every segment. With no tracked first segment (destination taps)
+        // the diameter check stays on, as their last leg must match the snapshot.
+        var branchSegment = _firstSegmentId is null || segment.Id == _firstSegmentId;
+        if (segment is not Pipe pipe || (branchSegment && Math.Abs(pipe.Diameter * 304.8 - DiameterMm) > 0.001) || System(pipe) != SystemTypeId ||
             (!_terminal && (pipe.GetTypeId() != TypeId || pipe.ReferenceLevel?.Id != LevelId)))
             throw new InvalidOperationException("The tap branch's category, type, system, level or diameter changed.");
         if (pipe.ConnectorManager.Connectors.Cast<Connector>().Count(c => c.ConnectorType != ConnectorType.Logical) != 2)
@@ -115,7 +125,9 @@ internal sealed class PipeTapConnection : IRouteSource
     {
         try
         {
-            Validate(document); ValidateDirection(nextPoint); VerifySegment(firstSegment);
+            Validate(document); ValidateDirection(nextPoint);
+            _firstSegmentId = firstSegment.Id; // destination taps never run PrepareSegment; refresh on retries
+            VerifySegment(firstSegment);
             _requested = (nextPoint - Origin).Normalize();
             var branch = Ends(firstSegment).SingleOrDefault(c => !c.IsConnected && Near(c.Origin, Origin))
                 ?? throw new InvalidOperationException("The branch has no free pipe endpoint at the selected tap position.");

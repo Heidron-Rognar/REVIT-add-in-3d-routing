@@ -34,7 +34,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RerouteRun? _reroute;
     private bool _liveDimensions = true, _keepDimensions;
     private RouteSizeSpec CurrentSize => _options.SizeFor(!_usesWidthAndHeight);
-    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing ?? (_source as FamilyConnectorSource)?.Sizing;
+    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing ?? (_source as FamilyConnectorSource)?.Sizing ?? (_source as MidPipeConnection)?.Sizing;
+    // Pipe ends and tees take another size whichever way the first leg leaves; other sources must start straight.
+    private bool CanResizeAtTurn => _source is ExistingPipeConnection or MidPipeConnection;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
@@ -505,8 +507,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string? SizeLockReason => _options.IsConduit ? "Conduit sizing is not editable here."
         : _reroute is not null ? "Reroute keeps the original run size."
         : _suggestionTargetId is not null ? "Suggestions use the source size for fitting and clearance checks."
-        : _source is PipeTapConnection && _legSizes.Count > 0 ? "Pipe tap branch size is fixed after its first leg."
-        : _source is not (null or ExistingPipeConnection or FamilyConnectorSource or PipeTapConnection) && _source is not DuctConnection { IsBranch: false } ? "Size changes for this source are not yet supported."
+        : _source is not (null or ExistingPipeConnection or MidPipeConnection or FamilyConnectorSource or PipeTapConnection) && _source is not DuctConnection { IsBranch: false } ? "Size changes for this source are not yet supported."
         : _destination is not null ? "Finish locked. Undo the finish (Backspace) to edit size."
         : null;
 
@@ -514,10 +515,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     {
         if (_options.IsConduit) return;
         var hint = _source is PipeTapConnection tap
-            ? FormattableString.Invariant($"Whole branch · maximum Ø{tap.MainDiameterMm:0.###} mm (main).")
-            : StartSizing is { } start
-                ? $"Next leg · source {RouteSizeInput.From(start.Original).Display} mm. " +
-                    (start.RequiresTransition ? "Start straight for the reducer/transition." : "Changing size requires a straight start.")
+            ? _legSizes.Count == 0
+                ? FormattableString.Invariant($"Tap branch (first leg) · maximum Ø{tap.MainDiameterMm:0.###} mm (main).")
+                : FormattableString.Invariant($"Next leg · maximum Ø{tap.MainDiameterMm:0.###} mm (main). The tap's first leg keeps its size.")
+            : _legSizes.Count == 0 && StartSizing is { } start
+                ? $"First leg · source {RouteSizeInput.From(start.Original).Display} mm. " +
+                    (CanResizeAtTurn ? "Another size adds a reducer at the start; the existing pipe keeps its size."
+                    : start.RequiresTransition ? "Start straight for the reducer/transition." : "Changing size requires a straight start.")
                 : "Applies to the next leg only. Earlier legs retain their sizes; change size on a straight run.";
         _overlay.ShowSize(CurrentSize, SizeLockReason, hint, applied);
     }
@@ -534,11 +538,17 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                 sizing.SetRouteSize(size, straight);
                 size = sizing.Route;
             }
-            else if (_legSizes.Count == 0 && _source is PipeTapConnection tap)
+            else if (_source is PipeTapConnection tap)
             {
                 // The picked main has already passed Validate. Capture the proposed
                 // branch size too, so its physical post-conditions use the new value.
-                _source = PipeTapConnection.Capture(_document, tap.SourceId, tap.Origin, size.DiameterMm);
+                // After the first leg the snapshot keeps the branch diameter the takeoff
+                // was validated against; later legs may still change size, but only
+                // within the main, exactly like the first leg.
+                if (_legSizes.Count == 0)
+                    _source = PipeTapConnection.Capture(_document, tap.SourceId, tap.Origin, size.DiameterMm);
+                else
+                    PipeTapGeometry.ValidateBranchSize(tap.MainDiameterMm, size.DiameterMm);
             }
             _options = _options.WithSize(size);
             ClearNearby(); // Guides and captured finish plans depend on the route size.
@@ -786,6 +796,13 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
                                 commitPoints[0] = _reroute.StartPoint;
                                 commitPoints[^1] = _reroute.EndPoint;
                             }
+                            // Changing size after the first leg and then undoing back to zero
+                            // legs leaves the snapshot on the old branch diameter. Re-capture
+                            // it from the first leg that will actually be built, so the takeoff
+                            // is verified against the size Create is about to use.
+                            if (_legSizes.Count > 0 && _source is PipeTapConnection tap &&
+                                Math.Abs(tap.DiameterMm - _legSizes[0].DiameterMm) > 0.001)
+                                _source = PipeTapConnection.Capture(_document, tap.SourceId, tap.Origin, _legSizes[0].DiameterMm);
                             committed = RouteBuilder.Commit(application, _document, _options, _source, commitPoints,
                                 requireConfirmation: false, showSuccessDialog: false, destination: _destination, keepAnnotations: _keepDimensions, reroute: _reroute, legSizes: _legSizes);
                             if (!committed) throw new InvalidOperationException("Revit did not complete the Create action.");
@@ -1030,7 +1047,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             EndHasJunctionRule: destination?.HasJunctionRule ?? true,
             EndDuctFrame: destination?.TerminalFrame,
             EndSizeTransitionMessage: destination?.SizeTransitionMessage,
-            StartNeedsTransition: StartSizing?.RequiresTransition == true);
+            StartNeedsTransition: StartSizing?.RequiresTransition == true,
+            StartReducerLegMm: CanResizeAtTurn && StartSizing is { } sizing ? SizedRouteGeometry.SeparateStartLegMm(sizing.Original, sizing.Route) : 0);
     }
 
     private RouteFeasibilityResult ValidateCandidate(RoutePoint candidate, RouteDestination? destination = null)
