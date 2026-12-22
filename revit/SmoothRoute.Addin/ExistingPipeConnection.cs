@@ -18,11 +18,16 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     public double HeightMm => 200;
     public void PrepareSegment(Document document, MEPCurve segment, MEPCurve? previousSegment) { }
     public OpenEndSizing Sizing { get; } = new(RouteSizeSpec.Round(DiameterMm));
+    // Captured by Join: how the first segment leaves this end and its size there. A turn that needs a
+    // separate reducer (RouteBuilder) starts with a segment of this pipe's own size.
+    private StartFittingKind _joinKind;
+    private double _joinDiameterMm;
+    private bool JoinChangesSize => Math.Abs(_joinDiameterMm - DiameterMm) > 0.001;
     public void VerifySegment(MEPCurve segment)
     {
         if (!Sizing.RequiresTransition) return;
         if (segment is not Pipe pipe) throw new InvalidOperationException("A pipe route segment was lost.");
-        VerifyPipeSize(pipe, Sizing.Route.DiameterMm);
+        VerifyPipeSize(pipe, _joinDiameterMm);
     }
     public XYZ? DraftOutward => OutwardDirection;
     public XYZ? PerpendicularAxis => null;
@@ -34,7 +39,8 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
     // the user knows before drawing instead of losing the transaction to "failed to insert union".
     public string ContentHint => FinishContentAdvisor.DescribePipeSource(Elbows);
     public void Validate(Document document) => ResolveFreeEnd(document);
-    public void ValidateDirection(XYZ nextPoint) => Sizing.ValidateDirection(FittingFor(nextPoint));
+    // Straight or turned, any size: only a reversal into the pipe is refused.
+    public void ValidateDirection(XYZ nextPoint) => _ = FittingFor(nextPoint);
     public static ExistingPipeConnection Pick(UIDocument uiDocument, Reference? picked = null)
     {
         if (uiDocument.ActiveView is View3D { IsPerspective: true })
@@ -171,9 +177,10 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
 
     public ElementId Join(Document document, MEPCurve firstSegment, XYZ nextPoint)
     {
-        var kind = FittingFor(nextPoint);
-        Sizing.ValidateDirection(kind);
-        if (!Sizing.RequiresTransition && FinishContentAdvisor.MissingSourceFitting(kind, "pipe", Unions, Elbows) is { } missing)
+        var kind = _joinKind = FittingFor(nextPoint);
+        _joinDiameterMm = firstSegment.Diameter * 304.8;
+        var straightReducer = kind == StartFittingKind.Union && JoinChangesSize;
+        if (!straightReducer && FinishContentAdvisor.MissingSourceFitting(kind, "pipe", Unions, Elbows) is { } missing)
             throw new InvalidOperationException(missing);
         try
         {
@@ -184,7 +191,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
                 ?? throw new InvalidOperationException("The new route has no free start connector.");
             if (target.Origin.DistanceTo(Origin) > 1e-6)
                 throw new InvalidOperationException("The new route no longer starts at the selected connector.");
-            var fitting = Sizing.RequiresTransition
+            var fitting = straightReducer
                 ? document.Create.NewTransitionFitting(source, target)
                 : kind == StartFittingKind.Union
                     ? document.Create.NewUnionFitting(source, target)
@@ -197,7 +204,7 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
         }
         catch (Exception ex)
         {
-            if (Sizing.RequiresTransition)
+            if (straightReducer)
                 throw new InvalidOperationException("Could not connect the pipe reducer. Check the transition family, sizes and straight clearance. " + ex.Message, ex);
             // The rule group is present (the pre-flight above would have stopped otherwise), so
             // name what else is left: size coverage, alignment or room. Revit only says
@@ -208,6 +215,8 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
             var detail = group.HasRules
                 ? FormattableString.Invariant($"This type does have {group.Rules} {need} rule(s){names}, so the rule is not the problem: the {need} family most likely has no {DiameterMm:0.##} mm size, the two connectors are not exactly aligned, or there is no room for the fitting. ")
                 : string.Empty;
+            if (JoinChangesSize)
+                detail += FormattableString.Invariant($"Turning from Ø{DiameterMm:0.##} to Ø{_joinDiameterMm:0.##} also needs a reducing elbow, or a reducer covering both sizes. ");
             throw new InvalidOperationException("Could not connect to the existing pipe. " + detail +
                 "The complete route and any source-pipe changes will be rolled back. " + ex.Message, ex);
         }
@@ -227,7 +236,26 @@ internal sealed record ExistingPipeConnection(ElementId PipeId, int ConnectorId,
             throw new InvalidOperationException("The source pipe's opposite end moved or its existing connections changed. All changes will be rolled back.");
         var sourceEnds = sourcePipe.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End).ToList();
         var routeEnds = firstSegment.ConnectorManager.Connectors.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End).ToList();
-        if (Sizing.RequiresTransition)
+        if (JoinChangesSize && _joinKind == StartFittingKind.Elbow)
+        {
+            // A reducing elbow, or an elbow plus the reducer Revit added on either side of it.
+            VerifyPipeSize(sourcePipe, DiameterMm);
+            VerifySegment(firstSegment);
+            var main = (Line)((LocationCurve)sourcePipe.Location).Curve;
+            var route = (Line)((LocationCurve)firstSegment.Location).Curve;
+            if (Math.Abs(main.Direction.DotProduct(OutwardDirection)) < 1 - 1e-8 ||
+                (main.GetEndPoint(0) - Origin).CrossProduct(OutwardDirection).GetLength() > 1e-6 ||
+                !BranchGeometry.RunsThrough(Mm(Origin), Mm(route.GetEndPoint(0)), new RoutePoint(route.Direction.X, route.Direction.Y, route.Direction.Z)))
+                throw new InvalidOperationException("The elbow or its reducer moved a pipe off its centreline.");
+            foreach (var ends in new[] { sourceEnds, routeEnds })
+            {
+                var joints = fittingEnds.Select(port => ConnectorProfiles.Joined(port, ends)).Where(joint => joint is not null).ToList();
+                if (fittingEnds.Count != 2 || joints.Count != 1 || !ConnectorProfiles.SameOpening(joints[0]!.Value.Port, joints[0]!.Value.End))
+                    throw new InvalidOperationException("The elbow must join both pipes at their own sizes, directly or through one reducer.");
+            }
+            return;
+        }
+        if (JoinChangesSize)
         {
             VerifyPipeSize(sourcePipe, DiameterMm);
             VerifySegment(firstSegment);

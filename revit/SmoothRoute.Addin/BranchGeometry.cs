@@ -75,6 +75,19 @@ public static class BranchGeometry
             : "Interior branches require a 90° branch segment, perpendicular to the selected run. Change the plane/direction; no inline or angled wye branch is supported in this mode.");
     }
 
+    // A tee, wye or elbow trims the new leg back to its own outlet, so the finished leg no longer STARTS at
+    // the joint; its centreline must still run through it. 1 mm sideways covers a drawn angle slightly off
+    // the fitting's own (0.5° is allowed above) and still catches an eccentric reducer moving the leg.
+    public static bool RunsThrough(RoutePoint joint, RoutePoint legPoint, RoutePoint legDirection, double toleranceMm = 1)
+    {
+        var length = RouteGeometry.Distance(new RoutePoint(0, 0, 0), legDirection);
+        if (!double.IsFinite(length) || length <= 1e-12) return false;
+        var axis = ViewportGeometry.Scale(legDirection, 1 / length);
+        var offset = ViewportGeometry.Subtract(legPoint, joint);
+        var along = ViewportGeometry.Scale(axis, ViewportGeometry.Dot(offset, axis));
+        return RouteGeometry.Distance(offset, along) <= toleranceMm;
+    }
+
     // Snap the first branch point onto the nearest allowed ray so hand-drawn picks
     // still produce an exact 45°/90° junction. Preview uses the same snap, so the
     // accepted point is what the user already saw.

@@ -34,7 +34,9 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private RerouteRun? _reroute;
     private bool _liveDimensions = true, _keepDimensions;
     private RouteSizeSpec CurrentSize => _options.SizeFor(!_usesWidthAndHeight);
-    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing ?? (_source as FamilyConnectorSource)?.Sizing;
+    private OpenEndSizing? StartSizing => (_source as IExtendableRun)?.Sizing ?? (_source as FamilyConnectorSource)?.Sizing ?? (_source as MidPipeConnection)?.Sizing;
+    // Pipe ends and tees take another size whichever way the first leg leaves; other sources must start straight.
+    private bool CanResizeAtTurn => _source is ExistingPipeConnection or MidPipeConnection;
     private bool _nearbyEnabled = true, _nearbyTakeoff, _nearbyLimited;
     private IReadOnlyList<NearbySnapChoice> _nearbyChoices = Array.Empty<NearbySnapChoice>();
     private IReadOnlyList<SuggestionOption> _suggestions = Array.Empty<SuggestionOption>();
@@ -505,7 +507,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
     private string? SizeLockReason => _options.IsConduit ? "Conduit sizing is not editable here."
         : _reroute is not null ? "Reroute keeps the original run size."
         : _suggestionTargetId is not null ? "Suggestions use the source size for fitting and clearance checks."
-        : _source is not (null or ExistingPipeConnection or FamilyConnectorSource or PipeTapConnection) && _source is not DuctConnection { IsBranch: false } ? "Size changes for this source are not yet supported."
+        : _source is not (null or ExistingPipeConnection or MidPipeConnection or FamilyConnectorSource or PipeTapConnection) && _source is not DuctConnection { IsBranch: false } ? "Size changes for this source are not yet supported."
         : _destination is not null ? "Finish locked. Undo the finish (Backspace) to edit size."
         : null;
 
@@ -516,9 +518,10 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             ? _legSizes.Count == 0
                 ? FormattableString.Invariant($"Tap branch (first leg) · maximum Ø{tap.MainDiameterMm:0.###} mm (main).")
                 : FormattableString.Invariant($"Next leg · maximum Ø{tap.MainDiameterMm:0.###} mm (main). The tap's first leg keeps its size.")
-            : StartSizing is { } start
-                ? $"Next leg · source {RouteSizeInput.From(start.Original).Display} mm. " +
-                    (start.RequiresTransition ? "Start straight for the reducer/transition." : "Changing size requires a straight start.")
+            : _legSizes.Count == 0 && StartSizing is { } start
+                ? $"First leg · source {RouteSizeInput.From(start.Original).Display} mm. " +
+                    (CanResizeAtTurn ? "Another size adds a reducer at the start; the existing pipe keeps its size."
+                    : start.RequiresTransition ? "Start straight for the reducer/transition." : "Changing size requires a straight start.")
                 : "Applies to the next leg only. Earlier legs retain their sizes; change size on a straight run.";
         _overlay.ShowSize(CurrentSize, SizeLockReason, hint, applied);
     }
@@ -1044,7 +1047,8 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             EndHasJunctionRule: destination?.HasJunctionRule ?? true,
             EndDuctFrame: destination?.TerminalFrame,
             EndSizeTransitionMessage: destination?.SizeTransitionMessage,
-            StartNeedsTransition: StartSizing?.RequiresTransition == true);
+            StartNeedsTransition: StartSizing?.RequiresTransition == true,
+            StartReducerLegMm: CanResizeAtTurn && StartSizing is { } sizing ? SizedRouteGeometry.SeparateStartLegMm(sizing.Original, sizing.Route) : 0);
     }
 
     private RouteFeasibilityResult ValidateCandidate(RoutePoint candidate, RouteDestination? destination = null)

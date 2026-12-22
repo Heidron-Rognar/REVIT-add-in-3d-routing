@@ -16,7 +16,7 @@ The add-in reads the main's preference; it does not rewrite any type/rules. The 
 4. Draw the 90° branch from above, below or either side. You can still change the branch diameter with [Pipe size → Apply size](revit-viewport.md#change-size-while-routing) up to the main diameter — before or after placing the first leg, like any new route. After the first leg the new size applies to later legs only: the takeoff keeps the first leg's size, Create inserts a reducer where the size changes, and every leg stays within the main. The HUD says **PIPE TAP · preference: Tap · main not split**.
 5. **Create** requests a real pipe takeoff without breaking or resizing the main.
 
-If the main's preference is **Tee**, the existing same-size tee workflow is retained instead: no tap diameter dialog, and the main splits only at Create. Existing duct/conduit source branching is unchanged.
+If the main's preference is **Tee**, the [tee workflow](revit-tee-branch.md) is used instead: no tap diameter dialog (set another branch size with **Pipe size**), and the main splits only at Create. Existing duct/conduit source branching is unchanged.
 
 ## Finish an already-running route on a main
 

@@ -17,6 +17,9 @@ internal sealed class MidPipeConnection : IRouteSource
     private readonly XYZ _axis;
     private ElementId _splitId = ElementId.InvalidElementId;
     private int _requestedBranchAngle = 90;
+    private double _branchDiameterMm;
+    // cos 0.5°: the same leeway BranchGeometry gives the drawn 90°/45° angle.
+    private const double AlignedCosine = 1 - 4e-5;
     public ElementId PipeId { get; }
     public bool Allows45Branch { get; }
     // Pre-flight 45° wye readiness for this pipe type (name heuristic plus anything a
@@ -28,6 +31,8 @@ internal sealed class MidPipeConnection : IRouteSource
     public ElementId SystemTypeId { get; }
     public ElementId LevelId { get; }
     public double DiameterMm { get; }
+    // The main never changes size. A branch of another size starts with a reducing tee or a reducer.
+    public OpenEndSizing Sizing { get; }
     public double ElevationMm { get; }
     public ElementId SourceId => PipeId;
     public bool IsConduit => false;
@@ -47,6 +52,7 @@ internal sealed class MidPipeConnection : IRouteSource
         Allows45Branch = allow45; WyeSupport = wyeSupport; WyeHint = wyeHint;
         PipeId = pipe.Id; Origin = origin; TypeId = pipe.GetTypeId(); SystemTypeId = systemId; LevelId = level.Id;
         DiameterMm = pipe.Diameter * 304.8; ElevationMm = (origin.Z - level.ProjectElevation) * 304.8;
+        Sizing = new OpenEndSizing(RouteSizeSpec.Round(DiameterMm));
         var line = (Line)((LocationCurve)pipe.Location).Curve;
         _start = line.GetEndPoint(0); _end = line.GetEndPoint(1); _axis = line.Direction; _outerEnds = ends;
     }
@@ -108,7 +114,8 @@ internal sealed class MidPipeConnection : IRouteSource
             // Decide the junction angle from the drawn first segment before any split;
             // Revit still has to supply a matching tee/wye, checked after insertion.
             _requestedBranchAngle = BranchGeometry.RequestedBranchAngle(Vector(_axis), Vector(nextPoint - Origin), Allows45Branch);
-            if (firstSegment is not Pipe) throw new InvalidOperationException("A mid-pipe junction requires a pipe branch.");
+            if (firstSegment is not Pipe branchPipe) throw new InvalidOperationException("A mid-pipe junction requires a pipe branch.");
+            _branchDiameterMm = branchPipe.Diameter * 304.8;
             _splitId = PlumbingUtils.BreakCurve(document, PipeId, Origin);
             if (_splitId == ElementId.InvalidElementId || document.GetElement(_splitId) is not Pipe)
                 throw new InvalidOperationException("Revit could not split the selected pipe at this point.");
@@ -125,7 +132,8 @@ internal sealed class MidPipeConnection : IRouteSource
         catch (Exception ex)
         {
             throw new InvalidOperationException($"Could not create the mid-pipe {(Allows45Branch ? "junction (90° tee or 45° wye/lateral)" : "tee")}. " +
-                "Check same-size junction routing preferences, the supported branch angle and fitting clearance. " +
+                "Check this pipe type's junction routing preferences, the supported branch angle and fitting clearance. " +
+                (Math.Abs(_branchDiameterMm - DiameterMm) > 0.001 ? FormattableString.Invariant($"A Ø{_branchDiameterMm:0.##} branch from a Ø{DiameterMm:0.##} main also needs a reducing tee, or a reducer covering both sizes. ") : "") +
                 (_requestedBranchAngle == 45 ? "A 45° branch needs a wye/lateral family in this pipe type's junction preferences; otherwise route a 90° tee. " : "") +
                 "The split, fitting, route and any existing-pipe edits will be rolled back. " + ex.Message, ex);
         }
@@ -136,7 +144,7 @@ internal sealed class MidPipeConnection : IRouteSource
         var firstRun = ResolvePipe(document, PipeId); var secondRun = ResolvePipe(document, _splitId);
         CheckProperties(firstRun); CheckProperties(secondRun);
         if (firstSegment is not Pipe branchPipe) throw new InvalidOperationException("The tee branch is no longer a pipe.");
-        CheckProperties(branchPipe);
+        CheckProperties(branchPipe, _branchDiameterMm);
         if (((LocationCurve)branchPipe.Location).Curve is not Line branchLine)
             throw new InvalidOperationException("The junction branch is no longer straight.");
         var actualAngle = BranchGeometry.RequestedBranchAngle(Vector(_axis), Vector(branchLine.Direction), allow45: true);
@@ -151,28 +159,31 @@ internal sealed class MidPipeConnection : IRouteSource
         var fittingEnds = fitting?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
             .Where(c => c.ConnectorType == ConnectorType.End).ToList()
             ?? throw new InvalidOperationException("The created junction has no usable connectors.");
+        // Find the branch's joined end by its connection: Revit has trimmed it back, away from Origin.
+        var branchEnds = PipeEnds(branchPipe);
+        var outlets = (from port in fittingEnds let joined = ConnectorProfiles.Joined(port, branchEnds)
+                       where joined is not null select (Port: port, Joined: joined.Value)).ToList();
+        if (outlets.Count != 1)
+            throw new InvalidOperationException("The junction fitting is not physically joined to the branch pipe.");
+        if (!BranchGeometry.RunsThrough(Mm(Origin), Mm(branchLine.GetEndPoint(0)), Vector(branchLine.Direction)))
+            throw new InvalidOperationException("The junction moved the branch off its drawn centreline.");
+        if (Math.Abs(_branchDiameterMm - DiameterMm) > 0.001 && !ConnectorProfiles.SameOpening(outlets[0].Joined.Port, outlets[0].Joined.End))
+            throw new InvalidOperationException("Revit joined the branch to an outlet of a different size, without a reducer.");
         // The fitting's branch outlet must be collinear with the drawn branch, not
         // just connected; otherwise a 90° tee could leave a 45° pipe kinked.
-        var branchPort = PipeEnds(branchPipe).SingleOrDefault(c => Near(c.Origin, Origin))
-            ?? throw new InvalidOperationException("The branch no longer starts at the junction point.");
-        var fittingBranch = fittingEnds.SingleOrDefault(c => c.IsConnectedTo(branchPort) && branchPort.IsConnectedTo(c))
-            ?? throw new InvalidOperationException("The junction fitting is not physically joined to the branch pipe.");
-        if (Math.Abs(fittingBranch.CoordinateSystem.BasisZ.DotProduct(branchPort.CoordinateSystem.BasisZ)) < 1 - 1e-6)
+        if (Math.Abs(outlets[0].Port.CoordinateSystem.BasisZ.DotProduct(branchLine.Direction)) < AlignedCosine)
             throw new InvalidOperationException($"The junction fitting's outlet is not aligned with the {_requestedBranchAngle}° branch. Add a {_requestedBranchAngle}° junction family to this pipe type's routing preferences, or route the branch at 90°.");
         if (_requestedBranchAngle == 45) WyeContentMemory.Record(TypeId.Value, true);
         var owners = new[] { PipeId, _splitId, firstSegment.Id };
         if (owners.Distinct().Count() != 3 || fittingEnds.Count != 3)
             throw new InvalidOperationException("A tee must have three distinct connected pipe owners.");
-        foreach (var owner in owners)
-        {
-            var pipe = document.GetElement(owner) as Pipe ?? throw new InvalidOperationException("A tee pipe was lost during fitting creation.");
-            var ends = PipeEnds(pipe);
-            if (fittingEnds.Count(f => ends.Any(end => f.IsConnectedTo(end))) != 1)
-                throw new InvalidOperationException("The tee is not physically joined to each of the two main runs and the new branch.");
-        }
-        // Ensure trimming did not move the runs off their original straight centreline.
         foreach (var pipe in new[] { firstRun, secondRun })
         {
+            // Both main runs must touch the tee itself; only the branch may have a reducer in between.
+            var ends = PipeEnds(pipe);
+            if (fittingEnds.Count(f => ends.Any(end => f.IsConnectedTo(end))) != 1)
+                throw new InvalidOperationException("The tee is not physically joined to each of the two main runs.");
+            // Ensure trimming did not move the runs off their original straight centreline.
             if (((LocationCurve)pipe.Location).Curve is not Line line ||
                 Math.Abs(line.Direction.DotProduct(_axis)) < 1 - 1e-8 ||
                 (line.GetEndPoint(0) - _start).CrossProduct(_axis).GetLength() > 1e-6)
@@ -180,9 +191,9 @@ internal sealed class MidPipeConnection : IRouteSource
         }
     }
 
-    private void CheckProperties(Pipe pipe)
+    private void CheckProperties(Pipe pipe, double? diameterMm = null)
     {
-        if (pipe.GetTypeId() != TypeId || pipe.ReferenceLevel?.Id != LevelId || Math.Abs(pipe.Diameter * 304.8 - DiameterMm) > 0.001 ||
+        if (pipe.GetTypeId() != TypeId || pipe.ReferenceLevel?.Id != LevelId || Math.Abs(pipe.Diameter * 304.8 - (diameterMm ?? DiameterMm)) > 0.001 ||
             pipe.get_Parameter(BuiltInParameter.RBS_PIPING_SYSTEM_TYPE_PARAM)?.AsElementId() != SystemTypeId)
             throw new InvalidOperationException("The source type, diameter, level or system changed. Cancel and select it again.");
     }

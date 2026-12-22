@@ -16,6 +16,24 @@ internal static class ConnectorProfiles
         return DuctGeometry.SameRectangularOpening(a.Width, a.Height, V(fa.BasisX), V(fa.BasisY),
             b.Width, b.Height, V(fb.BasisX), V(fb.BasisY), SizeToleranceFeet);
     }
+
+    // How a fitting port reaches one of a run's ends: directly, or through the one reducer Revit may
+    // add itself when NewTeeFitting/NewElbowFitting joins two sizes. Port is what touches the run.
+    public static (Connector Port, Connector End)? Joined(Connector port, IReadOnlyList<Connector> runEnds)
+    {
+        if (runEnds.FirstOrDefault(port.IsConnectedTo) is { } direct) return (port, direct);
+        foreach (var peer in port.AllRefs.Cast<Connector>().Where(c => c.ConnectorType == ConnectorType.End &&
+            c.Owner.Id != port.Owner.Id && port.IsConnectedTo(c)))
+        {
+            var reducer = (peer.Owner as FamilyInstance)?.MEPModel?.ConnectorManager?.Connectors.Cast<Connector>()
+                .Where(c => c.ConnectorType == ConnectorType.End).ToList();
+            if (reducer is not { Count: 2 }) continue;
+            var far = reducer.Single(c => c.Id != peer.Id);
+            if (runEnds.FirstOrDefault(far.IsConnectedTo) is { } end) return (far, end);
+        }
+        return null;
+    }
+
     public static string Describe(Connector connector)
     {
         var frame = connector.CoordinateSystem;

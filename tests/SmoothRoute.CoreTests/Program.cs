@@ -77,6 +77,37 @@ Check("sized bend inserts reducer lead before elbow and rejects insufficient str
     Reject(() => SizedRouteGeometry.Normalize(new[] { bend[0], new RoutePoint(1, 0, 0), bend[1] }, new[] { a, b }, 3));
     Assert(SizedRouteGeometry.Normalize(bend, new[] { a, a }, 3).Points.Count == 3);
 });
+Check("a size-changing bend leaves room for standard small-pipe fittings but never rejects a leg for it", () =>
+{
+    double Lead(double from, double to, double leg)
+    {
+        var points = new[] { new RoutePoint(0, 0, 0), new RoutePoint(leg, 0, 0), new RoutePoint(leg, 1000, 0) };
+        return leg - SizedRouteGeometry.Normalize(points, new[] { RouteSizeSpec.Round(from), RouteSizeSpec.Round(to) }, 3).Points[1].X;
+    }
+    Assert(Math.Abs(Lead(25, 20, 1000) - 105) < 1e-9); // 51 mm reducer + 38 mm elbow; twice the size was only 50
+    Assert(Math.Abs(Lead(25, 20, 150) - 75) < 1e-9);   // shorter leg: split it evenly
+    Assert(Math.Abs(Lead(25, 20, 60) - 50) < 1e-9);    // still accepted, with the original lead
+    Reject(() => Lead(25, 20, 52));
+    Assert(Math.Abs(Lead(300, 50, 3000) - 600) < 1e-9); // twice the larger size already covers this
+});
+Check("a separate start reducer leaves room for standard fittings on both sides", () =>
+{
+    // ASME B16.9 mm: DN, tee centre-to-end, long-radius elbow, reducer end-to-end by its larger size.
+    var sizes = new (double Dn, double Tee, double Elbow, double Reducer)[]
+    {
+        (20, 29, 38, 38), (25, 38, 38, 51), (32, 48, 48, 51), (40, 57, 57, 64), (50, 64, 76, 76), (65, 76, 95, 89), (80, 86, 114, 89),
+        (100, 105, 152, 102), (125, 124, 190, 127), (150, 143, 229, 140), (200, 178, 305, 152), (250, 216, 381, 178), (300, 254, 457, 203)
+    };
+    foreach (var source in sizes)
+        foreach (var route in sizes.Where(s => s.Dn != source.Dn))
+        {
+            var from = RouteSizeSpec.Round(source.Dn); var to = RouteSizeSpec.Round(route.Dn);
+            var reducer = Math.Max(source.Reducer, route.Reducer);
+            var starter = SizedRouteGeometry.StartLeadMm(from, to);
+            Assert(starter > Math.Max(source.Tee, source.Elbow) + reducer);
+            Assert(SizedRouteGeometry.SeparateStartLegMm(from, to) - starter > reducer + route.Elbow);
+        }
+});
 Check("keeps horizontal bends and vertical risers", () =>
 {
     var route = RouteGeometry.Normalize(RouteGeometry.ParseOffsets("0,0,0\n3000,0,0\n3000,3000,0\n3000,3000,1500"), 3);
@@ -581,6 +612,18 @@ Check("tee starts require true 90-degree branches, not inline/reverse/wye direct
         new RoutePoint(0, 0, 0), new RoutePoint(double.NaN, 1, 0) })
         Reject(() => BranchGeometry.ValidatePerpendicular(new RoutePoint(1, 0, 0), direction));
     Reject(() => BranchGeometry.ValidatePerpendicular(new RoutePoint(0, 0, 0), new RoutePoint(0, 1, 0)));
+});
+Check("a branch trimmed back to its tee outlet still runs through the junction point", () =>
+{
+    // Revit shortens the branch to the fitting. Expecting it to still start AT the junction rejected every tee.
+    var junction = new RoutePoint(2000, 0, 3800); var down = new RoutePoint(0, 0, -1);
+    Assert(BranchGeometry.RunsThrough(junction, junction, down));
+    Assert(BranchGeometry.RunsThrough(junction, junction with { Z = 3695 }, down));
+    Assert(BranchGeometry.RunsThrough(junction, junction with { X = 2000.18, Z = 3695 }, down)); // drawn 0.1° off
+    Assert(BranchGeometry.RunsThrough(junction, new RoutePoint(2100, 100, 3800), new RoutePoint(5, 5, 0))); // 45° wye
+    Assert(!BranchGeometry.RunsThrough(junction, junction with { X = 2025, Z = 3695 }, down)); // eccentric reducer
+    Assert(!BranchGeometry.RunsThrough(junction, junction, new RoutePoint(0, 0, 0)));
+    Assert(!BranchGeometry.RunsThrough(junction, junction, new RoutePoint(double.NaN, 0, 1)));
 });
 Check("tee draft validates first direction atomically but permits later route turns", () =>
 {
@@ -2422,6 +2465,28 @@ Check("3D preview flags a straight source transition, not a union, and blocks a 
     Assert(RouteFeasibility.Evaluate(points, duct with { StartNeedsTransition = false }).Severity == RoutePreviewSeverity.Ok);
     var turn = RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(0, 2000, 0) }, duct);
     Assert(turn.Severity == RoutePreviewSeverity.HardBlock && turn.Message.Contains("straight first segment"));
+});
+
+Check("a pipe tee or turned pipe end may change size; only ducts must still start straight", () =>
+{
+    var tee = new RouteFeasibilityContext("pipe", true, false, false, 50, 0, 0, 3,
+        StartKind: RouteStartKind.BranchTeeOrTap, StartNeedsTransition: true, StartReducerLegMm: 525);
+    RouteFeasibilityResult Leg(double mm, RouteFeasibilityContext ctx) => RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(0, mm, 0) }, ctx);
+    var roomy = Leg(1500, tee);
+    Assert(roomy.Severity == RoutePreviewSeverity.SoftWarning && roomy.Message == "A pipe reducer is required at the start.");
+    Assert(roomy.FlaggedSegments.SequenceEqual(new[] { 0 }));
+    var tight = Leg(300, tee); // clickable: Revit's own reducing tee may still fit
+    Assert(tight.Severity == RoutePreviewSeverity.SoftWarning && tight.Message.Contains("300 mm") && tight.Message.Contains("525 mm"));
+    Assert(Leg(1500, tee with { StartNeedsTransition = false }).Severity == RoutePreviewSeverity.Ok);
+
+    var end = tee with { StartKind = RouteStartKind.ExtendableOpenEnd, StartOutward = new RoutePoint(1, 0, 0) };
+    Assert(Leg(1500, end).Severity == RoutePreviewSeverity.SoftWarning && Leg(1500, end).Message.Contains("reducer"));
+    Assert(Leg(1500, end with { HasElbowRule = false }).Severity == RoutePreviewSeverity.HardBlock);
+    // Neither straight nor a turn any elbow can make.
+    var skewed = RouteFeasibility.Evaluate(new RoutePoint[] { new(0, 0, 0), new(1500, 5, 0) }, end);
+    Assert(skewed.Severity == RoutePreviewSeverity.HardBlock && skewed.Message.Contains("straight first segment"));
+    var duct = Leg(1500, end with { CategoryName = "duct", IsPipe = false, StartReducerLegMm = 0 });
+    Assert(duct.Severity == RoutePreviewSeverity.HardBlock && duct.Message.Contains("straight first segment"));
 });
 
 Check("SizeTransition plans pipe reducers for diameter changes (CHWP/piping)", () =>

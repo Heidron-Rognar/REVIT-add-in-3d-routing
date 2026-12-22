@@ -13,6 +13,29 @@ internal static class RouteBuilder
     public static bool Commit(UIApplication application, Document document, RouteOptions options,
         IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation = true, bool showSuccessDialog = true, RouteDestination? destination = null, bool keepAnnotations = false, RerouteRun? reroute = null, IReadOnlyList<RouteSizeSpec>? legSizes = null)
     {
+        bool Attempt(bool separateStartReducer) => CommitOnce(application, document, options, source, points, requireConfirmation,
+            showSuccessDialog, destination, keepAnnotations, reroute, legSizes, separateStartReducer);
+        // A tee or elbow between two sizes is Revit's to choose first: a reducing fitting, or a reducer
+        // of its own, whichever the pipe type's routing preferences list. That is also the shortest joint.
+        try { return Attempt(separateStartReducer: false); }
+        // It could not, and that attempt is rolled back. Join at the source size and place the reducer ourselves.
+        catch (StartReducerNeededException) { return Attempt(separateStartReducer: true); }
+    }
+
+    private sealed class StartReducerNeededException(Exception inner) : Exception(inner.Message, inner);
+
+    // The only starts that sit between two sizes: a tee, or an elbow out of an open pipe end.
+    private static OpenEndSizing? ReducingJoint(IRouteSource source, XYZ next)
+    {
+        var sizing = source is MidPipeConnection tee ? tee.Sizing
+            : source is ExistingPipeConnection end && !end.ContinuesStraight(next) ? end.Sizing : null;
+        return sizing?.RequiresTransition == true ? sizing : null;
+    }
+
+    private static bool CommitOnce(UIApplication application, Document document, RouteOptions options,
+        IRouteSource? source, IReadOnlyList<XYZ> points, bool requireConfirmation, bool showSuccessDialog, RouteDestination? destination,
+        bool keepAnnotations, RerouteRun? reroute, IReadOnlyList<RouteSizeSpec>? legSizes, bool separateStartReducer)
+    {
         var minimumMm = Math.Max(3, UnitUtils.ConvertFromInternalUnits(
             application.Application.ShortCurveTolerance * 1.01, UnitTypeId.Millimeters));
         var rawPoints = points.Select(ToRoutePoint).ToList();
@@ -24,11 +47,14 @@ internal static class RouteBuilder
         if (normalized.Any(point => !XYZ.IsWithinLengthLimits(point)))
             throw new ArgumentException("The route is outside Revit's model coordinate limits. Move it closer to the internal origin.");
 
+        // First-leg length beyond what a separate start reducer needs. Null unless Revit is joining two sizes.
+        double? spareLegMm = null;
         // Preserve the exact connector anchor rather than its mm round-trip coordinates.
         if (source is not null)
         {
             if (options.IsPipe != source.IsPipe || options.IsConduit != source.IsConduit) throw new ArgumentException("The route category does not match its source.");
-            if (source is IExtendableRun { Sizing: { } sizing } && !SizeTransition.Same(firstOptions.SizeFor(sizing.Route.IsRound), sizing.Route))
+            if (((source as IExtendableRun)?.Sizing ?? (source as MidPipeConnection)?.Sizing) is { } sizing &&
+                !SizeTransition.Same(firstOptions.SizeFor(sizing.Route.IsRound), sizing.Route))
                 throw new ArgumentException("The draft size no longer matches the planned source connection. Reapply the size before creating.");
             normalized[0] = source.Origin;
             source.Validate(document);
@@ -43,13 +69,15 @@ internal static class RouteBuilder
                 var firstLegMm = RouteGeometry.Distance(ToRoutePoint(normalized[0]), ToRoutePoint(normalized[1]));
                 if (firstLegMm < lead * 2 + minimumMm)
                     throw new ArgumentException($"The family-start reducer needs a straight first leg of at least {lead * 2 + minimumMm:0.###} mm. Extend the first leg or match the family connector size.");
-                var direction = (normalized[1] - normalized[0]).Normalize();
-                normalized.Insert(1, normalized[0] + direction * UnitUtils.ConvertToInternalUnits(lead, UnitTypeId.Millimeters));
-                sizes.Insert(0, familySize);
-                // The original first leg is now split into a matching-size starter and
-                // a same-axis route-size lead. RouteBuilder inserts a real transition
-                // between these two MEPCurves; it never asks Revit to transition directly
-                // from a family connector.
+                InsertStarter(normalized, sizes, lead, familySize); // Never ask Revit to transition directly from a family connector.
+            }
+            else if (sizes is not null && ReducingJoint(source, normalized[1]) is { } joint)
+            {
+                if (separateStartReducer)
+                    InsertStarter(normalized, sizes, SizedRouteGeometry.StartLeadMm(joint.Original, joint.Route), joint.Original);
+                else
+                    spareLegMm = RouteGeometry.Distance(ToRoutePoint(normalized[0]), ToRoutePoint(normalized[1])) -
+                        SizedRouteGeometry.SeparateStartLegMm(joint.Original, joint.Route);
             }
         }
 
@@ -162,7 +190,10 @@ internal static class RouteBuilder
         }
         catch (Exception ex) when (ex is not RouteBuildException)
         {
-            throw new RouteBuildException(ex.Message, ToRoutePoint(normalized[0]), ex);
+            if (spareLegMm >= 0) throw new StartReducerNeededException(ex);
+            throw new RouteBuildException(ex.Message + (spareLegMm < 0
+                ? $" Making the first leg about {Math.Ceiling(-spareLegMm.Value):0} mm longer lets Create place a separate reducer on it instead." : ""),
+                ToRoutePoint(normalized[0]), ex);
         }
         // The chain the bends run along: the lengthened pipe takes the place of the first segment,
         // so junction i+1 stays the same point in both cases.
@@ -319,6 +350,14 @@ internal static class RouteBuilder
               (destination is null ? "\n\n" : " " + destination.Label + ".\n\n") +
               "Use Undo once to remove this route. Review it in 3D and check for clashes before using it in production.");
         return true;
+    }
+
+    // Split the first leg into a starter at the source's own size and the drawn size on the same axis.
+    // The source joins the starter, and the chain places a real transition between the two MEPCurves.
+    private static void InsertStarter(List<XYZ> points, List<RouteSizeSpec> sizes, double leadMm, RouteSizeSpec sourceSize)
+    {
+        points.Insert(1, points[0] + (points[1] - points[0]).Normalize() * ToInternal(leadMm));
+        sizes.Insert(0, sourceSize);
     }
 
     private static void VerifySize(MEPCurve curve, RouteSizeSpec size)
