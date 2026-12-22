@@ -130,7 +130,7 @@ internal sealed class TableWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         heading.Children.Add(new TextBlock { Text = isEdit ? "Revise saved table" : "Table editor", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. Drag the blue handle at the bottom-right of the focused cell or selection to fill neighbouring cells with copied content and formatting; Ctrl+C and Ctrl+V copy and paste cells. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Double-click a row header to equalize all row heights, a column header to equalize all column widths, or a divider to equalize its two neighbours. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. Drag the blue handle at the bottom-right of the focused cell or selection to fill neighbouring cells with copied content and formatting; Ctrl+C and Ctrl+V copy and paste cells. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
         // Minimalist toolbar: table structure/scale and text modifications
@@ -203,6 +203,16 @@ internal sealed class TableWindow : Window
             catch (Exception ex) { _status.Text = "Scale was not applied: " + ex.Message; }
         };
         tablePanel.Children.Add(sizing);
+
+        var equalize = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        equalize.Children.Add(Label("Equalize spacing"));
+        var equalizeRows = Button("Equalize row heights", EqualizeSelectedRows);
+        equalizeRows.ToolTip = "Make the selected rows the same height (or all rows when fewer than two are selected). Double-click a row header to equalize all rows.";
+        var equalizeColumns = Button("Equalize column widths", EqualizeSelectedColumns);
+        equalizeColumns.ToolTip = "Make the selected columns the same width (or all columns when fewer than two are selected). Double-click a column header to equalize all columns.";
+        equalize.Children.Add(equalizeRows);
+        equalize.Children.Add(equalizeColumns);
+        tablePanel.Children.Add(equalize);
 
         var alignment = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         alignment.Children.Add(Label("Horizontal"));
@@ -377,30 +387,44 @@ internal sealed class TableWindow : Window
             // surfaces. Each divider adjusts the adjacent pair like a spreadsheet.
             for (var column = 0; column < _model.ColumnCount - 1; column++)
             {
+                var splitterColumn = column;
                 var splitter = new GridSplitter
                 {
                     Width = ResizeHandleSize, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch,
                     ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndCurrent,
-                    ShowsPreview = true, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize these columns",
+                    ShowsPreview = true, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize these columns · Double-click to equalize these two columns",
                     Background = new SolidColorBrush(Color.FromArgb(70, 80, 100, 130))
                 };
                 Grid.SetRow(splitter, 0); Grid.SetColumn(splitter, column + 2); Panel.SetZIndex(splitter, 10);
                 splitter.DragCompleted += (_, _) => { ReadColumnWidths(); UpdateStatus(); };
+                splitter.PreviewMouseLeftButtonDown += (_, e) =>
+                {
+                    if (e.ClickCount != 2) return;
+                    e.Handled = true;
+                    EqualizeColumns(splitterColumn, splitterColumn + 1, $"columns {ColumnLabel(splitterColumn)} and {ColumnLabel(splitterColumn + 1)}");
+                };
                 _grid.Children.Add(splitter);
             }
             for (var row = 0; row < _model.RowCount - 1; row++)
             {
+                var splitterRow = row;
                 var splitter = new GridSplitter
                 {
                     Height = ResizeHandleSize, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
                     ResizeDirection = GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndCurrent,
-                    ShowsPreview = true, Cursor = Cursors.SizeNS, ToolTip = "Drag to resize these rows",
+                    ShowsPreview = true, Cursor = Cursors.SizeNS, ToolTip = "Drag to resize these rows · Double-click to equalize these two rows",
                     Background = new SolidColorBrush(Color.FromArgb(70, 80, 100, 130))
                 };
                 Grid.SetRow(splitter, row + 2); Grid.SetColumn(splitter, 0); Panel.SetZIndex(splitter, 10);
                 splitter.DragCompleted += (_, _) =>
                 {
                     ReadRowHeights(); _model.FixedRowHeights = true; UpdateStatus();
+                };
+                splitter.PreviewMouseLeftButtonDown += (_, e) =>
+                {
+                    if (e.ClickCount != 2) return;
+                    e.Handled = true;
+                    EqualizeRows(splitterRow, splitterRow + 1, $"rows {splitterRow + 1} and {splitterRow + 2}");
                 };
                 _grid.Children.Add(splitter);
             }
@@ -433,13 +457,38 @@ internal sealed class TableWindow : Window
             Child = label, Background = Brushes.Gainsboro, BorderBrush = Brushes.Gray,
             BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(4),
             Cursor = index < 0 ? Cursors.Arrow : Cursors.SizeAll, AllowDrop = index >= 0,
-            ToolTip = index < 0 ? null : $"Drag to move {(isRow ? "row" : "column")}"
+            ToolTip = index < 0
+                ? "Double-click to equalize all row heights and column widths"
+                : isRow
+                    ? "Drag to move row · Double-click to equalize all row heights"
+                    : "Drag to move column · Double-click to equalize all column widths"
         };
         Grid.SetRow(header, row); Grid.SetColumn(header, column); Panel.SetZIndex(header, 5);
+        if (index < 0)
+        {
+            header.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ClickCount != 2) return;
+                e.Handled = true;
+                EqualizeAllRowsAndColumns();
+            };
+        }
         if (index >= 0)
         {
             header.PreviewMouseLeftButtonDown += (_, e) =>
             {
+                // Double-click equalizes spacing instead of starting a
+                // reorder drag. It fires on the second press, so the first
+                // press already selected the row/column; equalize all rows
+                // or columns regardless of that single-item selection.
+                if (e.ClickCount == 2)
+                {
+                    e.Handled = true;
+                    _headerDragArmed = false; _headerDragIndex = -1;
+                    if (isRow) EqualizeRows(0, _model.RowCount - 1, "all rows");
+                    else EqualizeColumns(0, _model.ColumnCount - 1, "all columns");
+                    return;
+                }
                 var point = e.GetPosition(header);
                 // The left edge of a column header and top edge of a row header
                 // are the resize grip. Do not start a reorder drag from that strip.
@@ -970,6 +1019,122 @@ internal sealed class TableWindow : Window
             _model.RemoveColumn(_selectedColumn); Rebuild(); SelectCell(_selectedRow, Math.Min(_selectedColumn, _model.ColumnCount - 1));
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
+    }
+
+    // Equalize spacing keeps the total size: every row/column in the range
+    // becomes the average of that range. Buttons use the selected range when
+    // it spans at least two rows/columns and all rows/columns otherwise;
+    // header double-clicks always use all rows/columns; divider
+    // double-clicks use just the adjacent pair.
+    private void EqualizeSelectedRows()
+    {
+        var first = 0; var last = _model.RowCount - 1;
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            if (bounds.RowEnd > bounds.RowStart) { first = bounds.RowStart; last = bounds.RowEnd; }
+        }
+        EqualizeRows(first, last, first == 0 && last == _model.RowCount - 1 ? "all rows" : $"rows {first + 1}–{last + 1}");
+    }
+
+    private void EqualizeSelectedColumns()
+    {
+        var first = 0; var last = _model.ColumnCount - 1;
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            if (bounds.ColumnEnd > bounds.ColumnStart) { first = bounds.ColumnStart; last = bounds.ColumnEnd; }
+        }
+        EqualizeColumns(first, last, first == 0 && last == _model.ColumnCount - 1 ? "all columns" : $"columns {ColumnLabel(first)}–{ColumnLabel(last)}");
+    }
+
+    private void EqualizeAllRowsAndColumns()
+    {
+        try
+        {
+            if (_model.RowCount < 2 && _model.ColumnCount < 2)
+            {
+                _status.Text = "Only one row and column — nothing to equalize. Add another row or column first.";
+                return;
+            }
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var rowAverage = _model.EqualizeAllRowHeights();
+            _model.FixedRowHeights = true;
+            var columnAverage = _model.EqualizeAllColumnWidths();
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            if (_model.RowCount < 2)
+                _status.Text = $"Equalized all columns to {columnAverage:0.##} (total width unchanged).";
+            else if (_model.ColumnCount < 2)
+                _status.Text = $"Equalized all rows to {rowAverage:0.##} (total height unchanged).";
+            else
+                _status.Text = $"Equalized all rows to {rowAverage:0.##} and all columns to {columnAverage:0.##} (total size unchanged).";
+        }
+        catch (Exception ex) { _status.Text = "Spacing was not equalized: " + ex.Message; }
+    }
+
+    private void EqualizeRows(int firstRow, int lastRow, string description)
+    {
+        try
+        {
+            if (firstRow == lastRow)
+            {
+                _status.Text = "Only one row — nothing to equalize. Add another row first.";
+                return;
+            }
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var average = _model.EqualizeRowHeights(firstRow, lastRow);
+            _model.FixedRowHeights = true;
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = $"Equalized {description} to {average:0.##} (total height unchanged).";
+        }
+        catch (Exception ex) { _status.Text = "Row heights were not equalized: " + ex.Message; }
+    }
+
+    private void EqualizeColumns(int firstColumn, int lastColumn, string description)
+    {
+        try
+        {
+            if (firstColumn == lastColumn)
+            {
+                _status.Text = "Only one column — nothing to equalize. Add another column first.";
+                return;
+            }
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var average = _model.EqualizeColumnWidths(firstColumn, lastColumn);
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = $"Equalized {description} to {average:0.##} (total width unchanged).";
+        }
+        catch (Exception ex) { _status.Text = "Column widths were not equalized: " + ex.Message; }
+    }
+
+    private void RestoreSelection(bool hadSelection,
+        (int RowStart, int RowEnd, int ColumnStart, int ColumnEnd) bounds, int selectedRow, int selectedColumn)
+    {
+        if (hadSelection)
+        {
+            _rangeAnchorRow = Math.Clamp(bounds.RowStart, 0, _model.RowCount - 1);
+            _rangeFocusRow = Math.Clamp(bounds.RowEnd, 0, _model.RowCount - 1);
+            _rangeAnchorColumn = Math.Clamp(bounds.ColumnStart, 0, _model.ColumnCount - 1);
+            _rangeFocusColumn = Math.Clamp(bounds.ColumnEnd, 0, _model.ColumnCount - 1);
+            _hasRangeSelection = true;
+            UpdateRangeSelection();
+        }
+        else
+        {
+            _selectedRow = Math.Clamp(selectedRow, 0, _model.RowCount - 1);
+            _selectedColumn = Math.Clamp(selectedColumn, 0, _model.ColumnCount - 1);
+            UpdateSelectionVisuals();
+            UpdateStatus();
+        }
     }
 
     private void AlignHorizontal(TableHorizontalAlignment alignment)

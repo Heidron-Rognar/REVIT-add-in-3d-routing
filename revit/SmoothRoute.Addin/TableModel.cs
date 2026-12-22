@@ -269,6 +269,44 @@ public sealed class TableModel
         _rowHeights[index] = Math.Clamp(height, MinRowHeight, MaxRowHeight);
     }
 
+    // Equalize spacing: set every column in the inclusive range to the
+    // average width of that range, preserving the total width. A single
+    // column is left unchanged. Returns the applied (average) width.
+    public double EqualizeColumnWidths(int firstColumn, int lastColumn)
+    {
+        if (firstColumn < 0 || firstColumn >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(firstColumn));
+        if (lastColumn < 0 || lastColumn >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(lastColumn));
+        if (firstColumn > lastColumn) throw new ArgumentOutOfRangeException(nameof(firstColumn), "The first column must not come after the last column.");
+        var count = lastColumn - firstColumn + 1;
+        if (count == 1) return _columnWidths[firstColumn];
+        var total = 0d;
+        for (var column = firstColumn; column <= lastColumn; column++) total += _columnWidths[column];
+        var average = Math.Clamp(total / count, MinColumnWidth, MaxColumnWidth);
+        for (var column = firstColumn; column <= lastColumn; column++) _columnWidths[column] = average;
+        return average;
+    }
+
+    // Equalize spacing: set every row in the inclusive range to the average
+    // height of that range, preserving the total height. A single row is
+    // left unchanged. Returns the applied (average) height.
+    public double EqualizeRowHeights(int firstRow, int lastRow)
+    {
+        if (firstRow < 0 || firstRow >= RowCount) throw new ArgumentOutOfRangeException(nameof(firstRow));
+        if (lastRow < 0 || lastRow >= RowCount) throw new ArgumentOutOfRangeException(nameof(lastRow));
+        if (firstRow > lastRow) throw new ArgumentOutOfRangeException(nameof(firstRow), "The first row must not come after the last row.");
+        var count = lastRow - firstRow + 1;
+        if (count == 1) return _rowHeights[firstRow];
+        var total = 0d;
+        for (var row = firstRow; row <= lastRow; row++) total += _rowHeights[row];
+        var average = Math.Clamp(total / count, MinRowHeight, MaxRowHeight);
+        for (var row = firstRow; row <= lastRow; row++) _rowHeights[row] = average;
+        return average;
+    }
+
+    public double EqualizeAllColumnWidths() => EqualizeColumnWidths(0, ColumnCount - 1);
+
+    public double EqualizeAllRowHeights() => EqualizeRowHeights(0, RowCount - 1);
+
     public void SetText(int row, int column, string? text)
     {
         var value = text ?? "";
