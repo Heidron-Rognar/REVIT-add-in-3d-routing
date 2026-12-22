@@ -65,10 +65,23 @@ Source: "{#StagedDir}\dotnet-windowsdesktop-runtime-8.0-x64.exe"; DestDir: "{tmp
 ; write-manifest.ps1). Deleted by [Code] right after it runs, and by
 ; deleteafterinstall as a backstop if setup is interrupted.
 Source: "write-manifest.ps1"; DestDir: "{app}"; Flags: ignoreversion deleteafterinstall
+; End-user updater ("Update SmoothRoute" in Start): checks the latest
+; GitHub Release and silently runs its Setup.exe. Needs no SDK. Lives
+; outside {app} so updating {app} never removes the updater itself.
+Source: "update-smoothroute-exe.ps1"; DestDir: "{localappdata}\SmoothRoute\UpdaterExe"; Flags: ignoreversion
+Source: "Update-SmoothRoute.cmd"; DestDir: "{localappdata}\SmoothRoute\UpdaterExe"; Flags: ignoreversion
+
+[Icons]
+; Replaces the old source-updater shortcut of the same name (that one
+; needed the .NET SDK + a source build on the user's PC).
+Name: "{userprograms}\SmoothRoute\Update SmoothRoute"; Filename: "{localappdata}\SmoothRoute\UpdaterExe\Update-SmoothRoute.cmd"; WorkingDir: "{localappdata}\SmoothRoute\UpdaterExe"; Comment: "Close Revit, then download and install the latest SmoothRoute release from GitHub."
 
 [UninstallDelete]
 ; The manifest is written by [Code], so Inno would not remove it otherwise.
 Type: files; Name: "{userappdata}\Autodesk\Revit\Addins\2026\SmoothRoute.addin"
+; Written by [Code] (updater version tracking), so Inno would not
+; remove it otherwise.
+Type: files; Name: "{localappdata}\SmoothRoute\UpdaterExe\version.txt"
 ; Leftover from the old source-updater install; harmless if absent.
 Type: files; Name: "{userprograms}\SmoothRoute\Update SmoothRoute.lnk"
 
@@ -281,10 +294,11 @@ begin
   begin
     EnsureDotNet8Runtime;
     WriteManifest;
-    { End users update by running a newer Setup.exe, not the old
-      source-based updater (which needs the .NET SDK). Remove its
-      Start-menu shortcut so nobody is sent down that path. }
-    DeleteFile(ExpandConstant('{userprograms}\SmoothRoute\Update SmoothRoute.lnk'));
+    { Record this build's version for the exe updater. The Start-menu
+      "Update SmoothRoute" shortcut is created by [Icons] and replaces
+      any old source-updater shortcut of the same name. }
+    CreateDir(ExpandConstant('{localappdata}\SmoothRoute\UpdaterExe'));
+    SaveStringToFile(ExpandConstant('{localappdata}\SmoothRoute\UpdaterExe\version.txt'), '{#AppVersion}', False);
     MsgBox('SmoothRoute is installed.'#13#10#13#10 +
            'Now open Revit 2026 and go to Add-Ins > SmoothRoute.'#13#10#13#10 +
            'Tip: please test on a COPY of a project first.',

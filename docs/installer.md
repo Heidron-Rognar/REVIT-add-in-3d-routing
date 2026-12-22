@@ -80,8 +80,10 @@ carries the **prebuilt** DLL, so users need no SDK and run no cmd at all;
 the only prerequisite worth bundling is the small runtime above.
 - **Backs up** any previous install to
   `%LOCALAPPDATA%\SmoothRoute\Backups\2026\<timestamp>` before overwriting.
-- Removes the old source-updater Start-menu shortcut, so end users are not
-  sent down the SDK/updater path; updates = run the newer `Setup.exe`.
+- Installs a Start-menu **Update SmoothRoute** (exe updater, no SDK):
+  it checks the latest GitHub Release, verifies the published SHA-256
+  when present, and silently runs the new `Setup.exe`. This replaces
+  any old source-updater shortcut of the same name.
 - Uninstall via *Settings → Apps* removes the DLL and manifest; backups and
   already-created project elements remain (same promise as the script
   uninstaller).
@@ -107,10 +109,15 @@ background. To update exe users:
 4. Tell the team: “new file — close Revit, double-click it.” The installer
    backs up the old version before overwriting.
 
-A release-checking auto-updater (exe checks the latest GitHub Release and
-offers the new exe, still no SDK on team PCs) is a possible phase 2 once
-the first exe build is validated — deliberately not bundled yet, so the
-first build stays simple and nothing runs in the background.
+The exe installs its own **Update SmoothRoute** checker (Start menu):
+it compares the installed version with the latest GitHub Release tag,
+downloads that release's exe (+ checksum verification when published),
+and runs it silently — still no SDK on team PCs, and nothing runs in
+the background (only when the user opens it). Tag releases with the
+packager-printed version, e.g. `v2026.12.22-abc1234`, and attach both
+`SmoothRoute-Setup-2026.exe` and its `.sha256` file. Until a release is
+published, the checker politely tells users to ask the sender for the
+newest exe file (running that file directly also still works).
 
 ## Honest limitations
 

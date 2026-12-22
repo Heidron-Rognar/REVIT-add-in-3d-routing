@@ -24,6 +24,10 @@ Pop-ups you may see (all normal, all inside this one installer):
 
 Please test on a **copy** of a project first.
 
+**Later updates:** close Revit → Windows Start → search
+**Update SmoothRoute** → press **Y** → done. (If it says no published
+release yet, ask the sender for the newest Setup file.)
+
 ## If something goes wrong
 
 - “Close Revit” → close Revit, then double-click the file again.
