@@ -44,6 +44,14 @@ and just double-click it — no coding, no ZIP, no PowerShell, and **no
    SHA-256. Send only that file (Messenger, Drive, email, USB). Staging and
    Output folders are git-ignored — the `.exe` is a build artifact, not source.
 
+**Distribution rule: the team gets this one `.exe` and nothing else** —
+no SDK, ZIP, helper downloads, or cmd steps for them (with the runtime
+bundled by default, Setup.exe is ~60 MB; if a chat app rejects that size,
+send a Drive/download link to the same single file). The ZIP/updater
+method is a developer fallback only and should not be sent to the
+team. The SDK + Inno Setup installs above are
+one-time tools on the maintainer's build PC only — never on team PCs.
+
 ## What the installer does for the end user
 
 - Per-user install (**no admin prompt**): DLL to
