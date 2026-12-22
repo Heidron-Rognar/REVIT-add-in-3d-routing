@@ -13,10 +13,10 @@ and just double-click it — no coding, no ZIP, no PowerShell, and **no
 
 | | Maintainer (you) | End user (other PCs) |
 | --- | --- | --- |
-| Needs | Windows + Revit 2026 + .NET 8 SDK + Inno Setup 6 (one-time) | Windows + Revit 2026 only |
+| Needs | Windows + Revit 2026 + .NET 8 SDK + Inno Setup 6 or newer (one-time) | Windows + Revit 2026 only |
 | Does | Build `Setup.exe` once per release | Double-click → Next → Finish |
 
-- Installer definition: `installer/SmoothRoute.iss` (Inno Setup 6, free).
+- Installer definition: `installer/SmoothRoute.iss` (Inno Setup 6 or newer, free).
 - Packager: `scripts/package-installer.ps1` — runs the Revit-free tests and
   Release build (`scripts/Build-Revit.ps1`), stages the DLL, compiles the
   `.exe`, and prints its SHA-256 hash.
@@ -29,7 +29,7 @@ and just double-click it — no coding, no ZIP, no PowerShell, and **no
 1. On the Windows PC with Revit 2026, install the free tools once:
    - **.NET 8 SDK (x64)** (not the Runtime):
      https://dotnet.microsoft.com/en-us/download/dotnet/8.0
-   - **Inno Setup 6**: https://jrsoftware.org/isdl.php
+   - **Inno Setup (latest from the link - 6 or 7+)**: https://jrsoftware.org/isdl.php
      (default install is fine — the packager auto-detects `ISCC.exe`)
 2. Close Revit, then either double-click
    `scripts\Make-SmoothRoute-Installer.cmd`, or run:

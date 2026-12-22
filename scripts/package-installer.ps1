@@ -5,7 +5,7 @@
 .DESCRIPTION
   Runs the normal Revit-free tests + Release build (scripts\Build-Revit.ps1),
   stages the prebuilt add-in files, and compiles installer\SmoothRoute.iss
-  with Inno Setup 6 into installer\Output\SmoothRoute-Setup-2026.exe.
+  with Inno Setup (6 or newer) into installer\Output\SmoothRoute-Setup-2026.exe.
 
   End users who receive that .exe need ONLY Windows + Revit 2026:
   no .NET SDK, no PowerShell, no source ZIP. The .NET SDK + Inno Setup
@@ -53,6 +53,17 @@ function Find-IsccPath {
     )) {
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
+    # Any version folder (Inno Setup 6, 7, ... installs into "Inno Setup <n>"):
+    # newest first so a side-by-side v7 wins over a leftover v6.
+    foreach ($baseDir in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA 'Programs'))) {
+        if (-not $baseDir -or -not (Test-Path -LiteralPath $baseDir)) { continue }
+        $found = Get-ChildItem -LiteralPath $baseDir -Directory -Filter 'Inno Setup*' -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'ISCC.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+        if ($found) { return $found }
+    }
     # Custom install folder: ask the Inno Setup uninstall registry entry.
     try {
         foreach ($uninstallRoot in @(
@@ -82,9 +93,9 @@ else {
     $iscc = Find-IsccPath
 }
 if (-not $iscc) {
-    Write-Host 'Inno Setup 6 (the tool that builds Setup.exe) was not found on this PC.'
+    Write-Host 'Inno Setup (the tool that builds Setup.exe) was not found on this PC.'
     Write-Host 'It is free and only ever needed here, on the maintainer/build PC - never by end users.'
-    $answer = Read-Host 'Download and install Inno Setup 6 now from jrsoftware.org? [y/N]'
+    $answer = Read-Host 'Download and install Inno Setup now from jrsoftware.org? [y/N]'
     if ($answer -match '^(?i:y|yes)$') {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         $innoInstaller = Join-Path $env:TEMP 'innosetup-setup.exe'
@@ -96,7 +107,7 @@ if (-not $iscc) {
     }
 }
 if (-not $iscc) {
-    throw 'Inno Setup 6 was not found. One-time maintainer install (free, default options): https://jrsoftware.org/isdl.php - then run this again. Or pass -IsccPath "<folder>\ISCC.exe". End users never need Inno Setup.'
+    throw 'Inno Setup was not found. One-time maintainer install (free, default options): https://jrsoftware.org/isdl.php - then run this again. Or pass -IsccPath "<folder>\ISCC.exe". End users never need Inno Setup.'
 }
 
 # --- Test + build the add-in (reuses the proven path) --------------------------

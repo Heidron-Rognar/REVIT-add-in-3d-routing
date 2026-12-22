@@ -5,7 +5,7 @@
 ; add-in DLL (framework-dependent, like Install-Revit.ps1 produces).
 ;
 ; Built by scripts\package-installer.ps1 on a Windows PC that has
-; Revit 2026 + the .NET 8 SDK + Inno Setup 6. See docs/installer.md.
+; Revit 2026 + the .NET 8 SDK + Inno Setup (6 or newer). See docs/installer.md.
 ;
 ; Install is per-user (no admin prompt):
 ;   DLL      -> %LOCALAPPDATA%\SmoothRoute\2026
