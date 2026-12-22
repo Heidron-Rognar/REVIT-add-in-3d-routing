@@ -2736,6 +2736,72 @@ Check("table dimensions, text and sizes are bounded", () =>
     RejectTable(() => table.ScaleFactor = TableModel.MaxScaleFactor + 1);
     Reject(() => table.SetText(0, 0, new string('x', TableModel.MaxCellTextLength + 1)));
 });
+Check("table equalize spacing averages a range while preserving the total", () =>
+{
+    var table = TableModel.Create(3, 4);
+    table.ResizeRow(0, 30); table.ResizeRow(1, 60); table.ResizeRow(2, 90);
+    table.ResizeColumn(0, 100); table.ResizeColumn(1, 200); table.ResizeColumn(2, 300); table.ResizeColumn(3, 400);
+    var rowTotal = table.RowHeights.Sum();
+    var columnTotal = table.ColumnWidths.Sum();
+    Assert(Math.Abs(table.EqualizeAllRowHeights() - 60) < 1e-9);
+    Assert(table.RowHeights.All(height => Math.Abs(height - 60) < 1e-9));
+    Assert(Math.Abs(table.RowHeights.Sum() - rowTotal) < 1e-9);
+    Assert(Math.Abs(table.EqualizeAllColumnWidths() - 250) < 1e-9);
+    Assert(table.ColumnWidths.All(width => Math.Abs(width - 250) < 1e-9));
+    Assert(Math.Abs(table.ColumnWidths.Sum() - columnTotal) < 1e-9);
+    // A subset range equalizes only those rows/columns.
+    table.ResizeRow(0, 20); table.ResizeRow(1, 40); table.ResizeRow(2, 100);
+    Assert(Math.Abs(table.EqualizeRowHeights(0, 1) - 30) < 1e-9);
+    Assert(Math.Abs(table.RowHeights[0] - 30) < 1e-9 && Math.Abs(table.RowHeights[1] - 30) < 1e-9);
+    Assert(Math.Abs(table.RowHeights[2] - 100) < 1e-9);
+    table.ResizeColumn(1, 100); table.ResizeColumn(2, 200); table.ResizeColumn(3, 300);
+    Assert(Math.Abs(table.EqualizeColumnWidths(1, 3) - 200) < 1e-9);
+    Assert(Math.Abs(table.ColumnWidths[0] - 250) < 1e-9);
+    Assert(table.ColumnWidths.Skip(1).All(width => Math.Abs(width - 200) < 1e-9));
+    // A single row/column is a no-op returning its current size.
+    Assert(table.EqualizeRowHeights(2, 2) == 100);
+    Assert(table.EqualizeColumnWidths(0, 0) == 250);
+    // Already-equal sizes stay equal.
+    Assert(Math.Abs(table.EqualizeRowHeights(0, 1) - 30) < 1e-9);
+    table.Validate();
+    RejectTable(() => table.EqualizeRowHeights(-1, 1));
+    RejectTable(() => table.EqualizeRowHeights(0, 3));
+    RejectTable(() => table.EqualizeRowHeights(2, 1));
+    RejectTable(() => table.EqualizeColumnWidths(0, 4));
+    RejectTable(() => table.EqualizeColumnWidths(3, 2));
+});
+Check("table fit to content sets measured sizes with clamping and validation", () =>
+{
+    var table = TableModel.Create(3, 3);
+    table.FitColumnWidths(0, 2, new[] { 120d, 240d, 360d });
+    Assert(table.ColumnWidths[0] == 120 && table.ColumnWidths[1] == 240 && table.ColumnWidths[2] == 360);
+    table.FitRowHeights(0, 2, new[] { 40d, 80d, 120d });
+    Assert(table.RowHeights[0] == 40 && table.RowHeights[1] == 80 && table.RowHeights[2] == 120);
+    // A subset range fits only those rows/columns.
+    table.FitColumnWidths(1, 2, new[] { 100d, 200d });
+    Assert(table.ColumnWidths[0] == 120 && table.ColumnWidths[1] == 100 && table.ColumnWidths[2] == 200);
+    table.FitRowHeights(0, 1, new[] { 50d, 60d });
+    Assert(table.RowHeights[0] == 50 && table.RowHeights[1] == 60 && table.RowHeights[2] == 120);
+    // A single row/column fits (unlike equalize, which is a no-op for one).
+    table.FitColumnWidths(0, 0, new[] { 180d });
+    Assert(table.ColumnWidths[0] == 180);
+    table.FitRowHeights(2, 2, new[] { 90d });
+    Assert(table.RowHeights[2] == 90);
+    // Out-of-range measurements clamp to the allowed sizes.
+    table.FitColumnWidths(0, 0, new[] { 1d });
+    Assert(table.ColumnWidths[0] == TableModel.MinColumnWidth);
+    table.FitColumnWidths(0, 0, new[] { 100000d });
+    Assert(table.ColumnWidths[0] == TableModel.MaxColumnWidth);
+    table.FitRowHeights(0, 0, new[] { 1d });
+    Assert(table.RowHeights[0] == TableModel.MinRowHeight);
+    table.Validate();
+    RejectTable(() => table.FitColumnWidths(0, 2, new[] { 100d, 200d }));
+    RejectTable(() => table.FitColumnWidths(0, 3, new[] { 100d, 200d, 300d, 400d }));
+    RejectTable(() => table.FitColumnWidths(2, 1, new[] { 100d }));
+    RejectTable(() => table.FitColumnWidths(0, 0, new[] { double.NaN }));
+    RejectTable(() => table.FitRowHeights(0, 0, new[] { double.PositiveInfinity }));
+    RejectTable(() => table.FitRowHeights(0, 2, new[] { 50d }));
+});
 Check("table layout calculates cumulative cell rectangles", () =>
 {
     var rectangles = TableLayout.CellRectangles(new[] { 10d, 20d }, new[] { 5d, 7d });

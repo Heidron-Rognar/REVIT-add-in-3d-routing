@@ -115,6 +115,16 @@ internal sealed class TableWindow : Window
     private int _rangeAnchorColumn;
     private int _rangeFocusRow;
     private int _rangeFocusColumn;
+    // Fit-to-content shortcut: Alt+H, then O, then I (each step within
+    // FitSequenceTimeoutMs of the previous, like Tab-then-letter in the
+    // routing pad). Step 0 is idle, 1 waits for O, 2 waits for I.
+    private const long FitSequenceTimeoutMs = 1200;
+    private int _fitSequenceStep;
+    private long _fitSequenceAt;
+    // Editor cell chrome in editor pixels, matching Rebuild: Margin 2*scale
+    // per side + Padding 5*scale/3*scale per side + 1px border per side.
+    // Fit adds a small buffer so fitted cells show no scrollbar.
+    private const double FitBufferPixels = 4;
 
     public TableModel Table => _model;
 
@@ -130,7 +140,7 @@ internal sealed class TableWindow : Window
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
         var heading = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         heading.Children.Add(new TextBlock { Text = isEdit ? "Revise saved table" : "Table editor", FontSize = 19, FontWeight = FontWeights.SemiBold });
-        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. Drag the blue handle at the bottom-right of the focused cell or selection to fill neighbouring cells with copied content and formatting; Ctrl+C and Ctrl+V copy and paste cells. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
+        heading.Children.Add(new TextBlock { Text = "Type in any cell. Ctrl+drag selects cells; drag header bodies to reorder rows or columns, and drag header edges to resize adjacent rows or columns. Double-click a row header to equalize all row heights, a column header to equalize all column widths, or a divider to equalize its two neighbours. Alt+H, then O, then I fits all rows and columns to content. Resizing keeps the font size and allows text to wrap or overflow. Scale the whole table below. Drag the blue handle at the bottom-right of the focused cell or selection to fill neighbouring cells with copied content and formatting; Ctrl+C and Ctrl+V copy and paste cells. After saving, drag it in Revit; reopen it with Table → Edit existing table.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
 
         // Minimalist toolbar: table structure/scale and text modifications
@@ -204,6 +214,29 @@ internal sealed class TableWindow : Window
         };
         tablePanel.Children.Add(sizing);
 
+        var equalize = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        equalize.Children.Add(Label("Equalize spacing"));
+        var equalizeRows = Button("Equalize row heights", EqualizeSelectedRows);
+        equalizeRows.ToolTip = "Make the selected rows the same height (or all rows when fewer than two are selected). Double-click a row header to equalize all rows.";
+        var equalizeColumns = Button("Equalize column widths", EqualizeSelectedColumns);
+        equalizeColumns.ToolTip = "Make the selected columns the same width (or all columns when fewer than two are selected). Double-click a column header to equalize all columns.";
+        equalize.Children.Add(equalizeRows);
+        equalize.Children.Add(equalizeColumns);
+        tablePanel.Children.Add(equalize);
+
+        var fit = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        fit.Children.Add(Label("Fit to content"));
+        var fitRows = Button("Fit row heights", FitSelectedRows);
+        fitRows.ToolTip = "Grow/shrink the selected rows to fit their wrapped text (or all rows when nothing is selected). Alt+H, then O, then I fits all rows and columns.";
+        var fitColumns = Button("Fit column widths", FitSelectedColumns);
+        fitColumns.ToolTip = "Grow/shrink the selected columns to fit their longest line (or all columns when nothing is selected). Alt+H, then O, then I fits all rows and columns.";
+        var fitAll = Button("Fit all to content", FitAllToContent);
+        fitAll.ToolTip = "Fit all column widths to their longest line, then all row heights to the wrapped text. Shortcut: Alt+H, then O, then I.";
+        fit.Children.Add(fitRows);
+        fit.Children.Add(fitColumns);
+        fit.Children.Add(fitAll);
+        tablePanel.Children.Add(fit);
+
         var alignment = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         alignment.Children.Add(Label("Horizontal"));
         alignment.Children.Add(Button("Left", () => AlignHorizontal(TableHorizontalAlignment.Left)));
@@ -270,7 +303,7 @@ internal sealed class TableWindow : Window
         _fillHandle.PreviewMouseLeftButtonDown += FillHandleMouseDown;
         _fillHandle.PreviewMouseMove += FillHandleMouseMove;
         _fillHandle.PreviewMouseLeftButtonUp += FillHandleMouseUp;
-        PreviewKeyDown += (_, e) => { if (HandleCellClipboardKey(e)) e.Handled = true; };
+        PreviewKeyDown += (_, e) => { if (HandleCellClipboardKey(e) || HandleFitSequenceKey(e)) e.Handled = true; };
         Closing += (_, _) => { if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture(); ReadColumnWidths(); ReadRowHeights(); };
         Rebuild();
     }
@@ -301,6 +334,7 @@ internal sealed class TableWindow : Window
     {
         _rebuilding = true;
         _rangeSelecting = false; _hasRangeSelection = false;
+        CancelFitSequence();
         if (Mouse.Captured == _grid) _grid.ReleaseMouseCapture();
         try
         {
@@ -377,30 +411,44 @@ internal sealed class TableWindow : Window
             // surfaces. Each divider adjusts the adjacent pair like a spreadsheet.
             for (var column = 0; column < _model.ColumnCount - 1; column++)
             {
+                var splitterColumn = column;
                 var splitter = new GridSplitter
                 {
                     Width = ResizeHandleSize, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Stretch,
                     ResizeDirection = GridResizeDirection.Columns, ResizeBehavior = GridResizeBehavior.PreviousAndCurrent,
-                    ShowsPreview = true, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize these columns",
+                    ShowsPreview = true, Cursor = Cursors.SizeWE, ToolTip = "Drag to resize these columns · Double-click to equalize these two columns",
                     Background = new SolidColorBrush(Color.FromArgb(70, 80, 100, 130))
                 };
                 Grid.SetRow(splitter, 0); Grid.SetColumn(splitter, column + 2); Panel.SetZIndex(splitter, 10);
                 splitter.DragCompleted += (_, _) => { ReadColumnWidths(); UpdateStatus(); };
+                splitter.PreviewMouseLeftButtonDown += (_, e) =>
+                {
+                    if (e.ClickCount != 2) return;
+                    e.Handled = true;
+                    EqualizeColumns(splitterColumn, splitterColumn + 1, $"columns {ColumnLabel(splitterColumn)} and {ColumnLabel(splitterColumn + 1)}");
+                };
                 _grid.Children.Add(splitter);
             }
             for (var row = 0; row < _model.RowCount - 1; row++)
             {
+                var splitterRow = row;
                 var splitter = new GridSplitter
                 {
                     Height = ResizeHandleSize, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Top,
                     ResizeDirection = GridResizeDirection.Rows, ResizeBehavior = GridResizeBehavior.PreviousAndCurrent,
-                    ShowsPreview = true, Cursor = Cursors.SizeNS, ToolTip = "Drag to resize these rows",
+                    ShowsPreview = true, Cursor = Cursors.SizeNS, ToolTip = "Drag to resize these rows · Double-click to equalize these two rows",
                     Background = new SolidColorBrush(Color.FromArgb(70, 80, 100, 130))
                 };
                 Grid.SetRow(splitter, row + 2); Grid.SetColumn(splitter, 0); Panel.SetZIndex(splitter, 10);
                 splitter.DragCompleted += (_, _) =>
                 {
                     ReadRowHeights(); _model.FixedRowHeights = true; UpdateStatus();
+                };
+                splitter.PreviewMouseLeftButtonDown += (_, e) =>
+                {
+                    if (e.ClickCount != 2) return;
+                    e.Handled = true;
+                    EqualizeRows(splitterRow, splitterRow + 1, $"rows {splitterRow + 1} and {splitterRow + 2}");
                 };
                 _grid.Children.Add(splitter);
             }
@@ -433,13 +481,38 @@ internal sealed class TableWindow : Window
             Child = label, Background = Brushes.Gainsboro, BorderBrush = Brushes.Gray,
             BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(4),
             Cursor = index < 0 ? Cursors.Arrow : Cursors.SizeAll, AllowDrop = index >= 0,
-            ToolTip = index < 0 ? null : $"Drag to move {(isRow ? "row" : "column")}"
+            ToolTip = index < 0
+                ? "Double-click to equalize all row heights and column widths"
+                : isRow
+                    ? "Drag to move row · Double-click to equalize all row heights"
+                    : "Drag to move column · Double-click to equalize all column widths"
         };
         Grid.SetRow(header, row); Grid.SetColumn(header, column); Panel.SetZIndex(header, 5);
+        if (index < 0)
+        {
+            header.PreviewMouseLeftButtonDown += (_, e) =>
+            {
+                if (e.ClickCount != 2) return;
+                e.Handled = true;
+                EqualizeAllRowsAndColumns();
+            };
+        }
         if (index >= 0)
         {
             header.PreviewMouseLeftButtonDown += (_, e) =>
             {
+                // Double-click equalizes spacing instead of starting a
+                // reorder drag. It fires on the second press, so the first
+                // press already selected the row/column; equalize all rows
+                // or columns regardless of that single-item selection.
+                if (e.ClickCount == 2)
+                {
+                    e.Handled = true;
+                    _headerDragArmed = false; _headerDragIndex = -1;
+                    if (isRow) EqualizeRows(0, _model.RowCount - 1, "all rows");
+                    else EqualizeColumns(0, _model.ColumnCount - 1, "all columns");
+                    return;
+                }
                 var point = e.GetPosition(header);
                 // The left edge of a column header and top edge of a row header
                 // are the resize grip. Do not start a reorder drag from that strip.
@@ -638,6 +711,7 @@ internal sealed class TableWindow : Window
         // The fill handle starts its own drag in FillHandleMouseDown; without
         // this, starting a fill drag would first clear the source selection.
         if (e.OriginalSource == _fillHandle) return;
+        CancelFitSequence();
         var point = e.GetPosition(_grid);
         if (point.X < RowHeaderWidth || point.Y < ColumnHeaderHeight) return;
         var cell = CellAtGridPoint(point);
@@ -970,6 +1044,335 @@ internal sealed class TableWindow : Window
             _model.RemoveColumn(_selectedColumn); Rebuild(); SelectCell(_selectedRow, Math.Min(_selectedColumn, _model.ColumnCount - 1));
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, Title, MessageBoxButton.OK, MessageBoxImage.Information); }
+    }
+
+    // Equalize spacing keeps the total size: every row/column in the range
+    // becomes the average of that range. Buttons use the selected range when
+    // it spans at least two rows/columns and all rows/columns otherwise;
+    // header double-clicks always use all rows/columns; divider
+    // double-clicks use just the adjacent pair.
+    private void EqualizeSelectedRows()
+    {
+        var first = 0; var last = _model.RowCount - 1;
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            if (bounds.RowEnd > bounds.RowStart) { first = bounds.RowStart; last = bounds.RowEnd; }
+        }
+        EqualizeRows(first, last, first == 0 && last == _model.RowCount - 1 ? "all rows" : $"rows {first + 1}–{last + 1}");
+    }
+
+    private void EqualizeSelectedColumns()
+    {
+        var first = 0; var last = _model.ColumnCount - 1;
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            if (bounds.ColumnEnd > bounds.ColumnStart) { first = bounds.ColumnStart; last = bounds.ColumnEnd; }
+        }
+        EqualizeColumns(first, last, first == 0 && last == _model.ColumnCount - 1 ? "all columns" : $"columns {ColumnLabel(first)}–{ColumnLabel(last)}");
+    }
+
+    private void EqualizeAllRowsAndColumns()
+    {
+        try
+        {
+            if (_model.RowCount < 2 && _model.ColumnCount < 2)
+            {
+                _status.Text = "Only one row and column — nothing to equalize. Add another row or column first.";
+                return;
+            }
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var rowAverage = _model.EqualizeAllRowHeights();
+            _model.FixedRowHeights = true;
+            var columnAverage = _model.EqualizeAllColumnWidths();
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            if (_model.RowCount < 2)
+                _status.Text = $"Equalized all columns to {columnAverage:0.##} (total width unchanged).";
+            else if (_model.ColumnCount < 2)
+                _status.Text = $"Equalized all rows to {rowAverage:0.##} (total height unchanged).";
+            else
+                _status.Text = $"Equalized all rows to {rowAverage:0.##} and all columns to {columnAverage:0.##} (total size unchanged).";
+        }
+        catch (Exception ex) { _status.Text = "Spacing was not equalized: " + ex.Message; }
+    }
+
+    private void EqualizeRows(int firstRow, int lastRow, string description)
+    {
+        try
+        {
+            if (firstRow == lastRow)
+            {
+                _status.Text = "Only one row — nothing to equalize. Add another row first.";
+                return;
+            }
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var average = _model.EqualizeRowHeights(firstRow, lastRow);
+            _model.FixedRowHeights = true;
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = $"Equalized {description} to {average:0.##} (total height unchanged).";
+        }
+        catch (Exception ex) { _status.Text = "Row heights were not equalized: " + ex.Message; }
+    }
+
+    private void EqualizeColumns(int firstColumn, int lastColumn, string description)
+    {
+        try
+        {
+            if (firstColumn == lastColumn)
+            {
+                _status.Text = "Only one column — nothing to equalize. Add another column first.";
+                return;
+            }
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var average = _model.EqualizeColumnWidths(firstColumn, lastColumn);
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = $"Equalized {description} to {average:0.##} (total width unchanged).";
+        }
+        catch (Exception ex) { _status.Text = "Column widths were not equalized: " + ex.Message; }
+    }
+
+    private void RestoreSelection(bool hadSelection,
+        (int RowStart, int RowEnd, int ColumnStart, int ColumnEnd) bounds, int selectedRow, int selectedColumn)
+    {
+        if (hadSelection)
+        {
+            _rangeAnchorRow = Math.Clamp(bounds.RowStart, 0, _model.RowCount - 1);
+            _rangeFocusRow = Math.Clamp(bounds.RowEnd, 0, _model.RowCount - 1);
+            _rangeAnchorColumn = Math.Clamp(bounds.ColumnStart, 0, _model.ColumnCount - 1);
+            _rangeFocusColumn = Math.Clamp(bounds.ColumnEnd, 0, _model.ColumnCount - 1);
+            _hasRangeSelection = true;
+            UpdateRangeSelection();
+        }
+        else
+        {
+            _selectedRow = Math.Clamp(selectedRow, 0, _model.RowCount - 1);
+            _selectedColumn = Math.Clamp(selectedColumn, 0, _model.ColumnCount - 1);
+            UpdateSelectionVisuals();
+            UpdateStatus();
+        }
+    }
+
+    // Fit to content measures each cell with its effective font (FormattedText,
+    // like the 3D vector text) and sizes columns to the longest unwrapped
+    // line, then rows to the wrapped height at those widths. Columns are
+    // fitted before rows so row heights see the new widths. Fitting a range
+    // considers every row for a column fit and every column for a row fit.
+    private void FitSelectedRows()
+    {
+        var first = 0; var last = _model.RowCount - 1;
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            first = bounds.RowStart; last = bounds.RowEnd;
+        }
+        FitRowsToContent(first, last, first == 0 && last == _model.RowCount - 1 ? "all rows" : $"rows {first + 1}–{last + 1}");
+    }
+
+    private void FitSelectedColumns()
+    {
+        var first = 0; var last = _model.ColumnCount - 1;
+        if (_hasRangeSelection)
+        {
+            var bounds = SelectedBounds;
+            first = bounds.ColumnStart; last = bounds.ColumnEnd;
+        }
+        FitColumnsToContent(first, last, first == 0 && last == _model.ColumnCount - 1 ? "all columns" : $"columns {ColumnLabel(first)}–{ColumnLabel(last)}");
+    }
+
+    private void FitAllToContent()
+    {
+        try
+        {
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var widths = MeasureColumnWidths(0, _model.ColumnCount - 1);
+            _model.FitColumnWidths(0, _model.ColumnCount - 1, widths);
+            var heights = MeasureRowHeights(0, _model.RowCount - 1);
+            _model.FitRowHeights(0, _model.RowCount - 1, heights);
+            _model.FixedRowHeights = true;
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = "Fitted all rows and columns to content (longest line + padding, then wrapped text).";
+        }
+        catch (Exception ex) { _status.Text = "Fit to content failed: " + ex.Message; }
+    }
+
+    private void FitColumnsToContent(int firstColumn, int lastColumn, string description)
+    {
+        try
+        {
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var widths = MeasureColumnWidths(firstColumn, lastColumn);
+            _model.FitColumnWidths(firstColumn, lastColumn, widths);
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = $"Fitted {description} to content (longest line + padding).";
+        }
+        catch (Exception ex) { _status.Text = "Column fit failed: " + ex.Message; }
+    }
+
+    private void FitRowsToContent(int firstRow, int lastRow, string description)
+    {
+        try
+        {
+            var hadSelection = _hasRangeSelection;
+            var bounds = SelectedBounds;
+            var selectedRow = _selectedRow; var selectedColumn = _selectedColumn;
+            var heights = MeasureRowHeights(firstRow, lastRow);
+            _model.FitRowHeights(firstRow, lastRow, heights);
+            _model.FixedRowHeights = true;
+            Rebuild();
+            RestoreSelection(hadSelection, bounds, selectedRow, selectedColumn);
+            _status.Text = $"Fitted {description} to content (wrapped text + padding).";
+        }
+        catch (Exception ex) { _status.Text = "Row fit failed: " + ex.Message; }
+    }
+
+    private List<double> MeasureColumnWidths(int firstColumn, int lastColumn)
+    {
+        var scale = _model.ScaleFactor;
+        var horizontalChrome = 14 * scale + 2;
+        var result = new List<double>(lastColumn - firstColumn + 1);
+        for (var column = firstColumn; column <= lastColumn; column++)
+        {
+            var requiredPixels = 0d;
+            for (var row = 0; row < _model.RowCount; row++)
+            {
+                var cell = _model.Cell(row, column);
+                var style = cell.GetEffectiveStyle();
+                var lineWidth = MeasureLongestLineWidth(cell, style, style.FontSize * scale);
+                requiredPixels = Math.Max(requiredPixels, lineWidth + horizontalChrome + FitBufferPixels);
+            }
+            result.Add(requiredPixels / scale);
+        }
+        return result;
+    }
+
+    private List<double> MeasureRowHeights(int firstRow, int lastRow)
+    {
+        var scale = _model.ScaleFactor;
+        var horizontalChrome = 14 * scale + 2;
+        var verticalChrome = 10 * scale + 2;
+        var result = new List<double>(lastRow - firstRow + 1);
+        for (var row = firstRow; row <= lastRow; row++)
+        {
+            var requiredPixels = 0d;
+            for (var column = 0; column < _model.ColumnCount; column++)
+            {
+                var cell = _model.Cell(row, column);
+                var style = cell.GetEffectiveStyle();
+                var usable = Math.Max(1, _model.ColumnWidths[column] * scale - horizontalChrome - FitBufferPixels);
+                var height = MeasureWrappedHeight(cell, style, style.FontSize * scale, usable);
+                requiredPixels = Math.Max(requiredPixels, height + verticalChrome + FitBufferPixels);
+            }
+            result.Add(requiredPixels / scale);
+        }
+        return result;
+    }
+
+    private static Typeface FitTypeface(TableTextStyle style) => new(new FontFamily(style.FontFamily),
+        style.Italic ? FontStyles.Italic : FontStyles.Normal,
+        style.Bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
+
+    private static double MeasureLongestLineWidth(TableCell cell, TableTextStyle style, double fontSizePixels)
+    {
+        var typeface = FitTypeface(style);
+        var longest = 0d;
+        foreach (var paragraph in TableLayout.SplitParagraphs(cell.Text))
+        {
+            if (paragraph.Length == 0) continue;
+            var formatted = new FormattedText(paragraph, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                typeface, fontSizePixels, Brushes.Black, 1d)
+            {
+                TextAlignment = TextAlignment.Left,
+                LineHeight = fontSizePixels * 1.25
+            };
+            if (double.IsFinite(formatted.Width)) longest = Math.Max(longest, formatted.Width);
+        }
+        return longest;
+    }
+
+    private static double MeasureWrappedHeight(TableCell cell, TableTextStyle style, double fontSizePixels, double usableWidthPixels)
+    {
+        var value = TableLayout.NormalizeLineBreaks(cell.Text);
+        if (value.Length == 0) return 0;
+        var formatted = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            FitTypeface(style), fontSizePixels, Brushes.Black, 1d)
+        {
+            MaxTextWidth = Math.Max(1, usableWidthPixels),
+            TextAlignment = Horizontal(cell.HorizontalAlignment),
+            LineHeight = fontSizePixels * 1.25
+        };
+        return double.IsFinite(formatted.Height) ? Math.Max(0, formatted.Height) : fontSizePixels * 1.25;
+    }
+
+    private void CancelFitSequence() => _fitSequenceStep = 0;
+
+    // Alt+H, then O, then I fits all rows and columns to content. Each step
+    // must follow within FitSequenceTimeoutMs of the previous one (like
+    // Tab-then-letter in the routing pad); any other key cancels and types
+    // normally, so typing "hoi" in a cell never triggers Fit. Alt combos
+    // report Key.System/SystemKey in WPF, so normalize before comparing.
+    // Font pickers are excluded so typing a font name never arms the sequence.
+    private bool HandleFitSequenceKey(KeyEventArgs e)
+    {
+        if (_rebuilding) return false;
+        if (_fontFamily.IsKeyboardFocusWithin || _fontSize.IsKeyboardFocusWithin)
+        {
+            if (_fitSequenceStep != 0) { CancelFitSequence(); UpdateStatus(); }
+            return false;
+        }
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        var now = Environment.TickCount64;
+        if (_fitSequenceStep == 0)
+        {
+            if (key == Key.H && (Keyboard.Modifiers & ModifierKeys.Alt) != 0 &&
+                (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Windows)) == 0)
+            {
+                _fitSequenceStep = 1; _fitSequenceAt = now;
+                _status.Text = "Fit: Alt+H pressed — press O then I within 1.2s to fit all rows and columns to content (Esc cancels).";
+                return true;
+            }
+            return false;
+        }
+        if (now < _fitSequenceAt || now - _fitSequenceAt > FitSequenceTimeoutMs)
+        {
+            CancelFitSequence(); UpdateStatus(); return false;
+        }
+        if (key == Key.Escape)
+        {
+            CancelFitSequence(); UpdateStatus(); return true;
+        }
+        if ((Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Windows)) != 0)
+        {
+            CancelFitSequence(); UpdateStatus(); return false;
+        }
+        if (_fitSequenceStep == 1 && key == Key.O)
+        {
+            _fitSequenceStep = 2; _fitSequenceAt = now;
+            _status.Text = "Fit: Alt+H, O pressed — press I to fit all rows and columns to content (Esc cancels).";
+            return true;
+        }
+        if (_fitSequenceStep == 2 && key == Key.I)
+        {
+            CancelFitSequence();
+            FitAllToContent();
+            return true;
+        }
+        CancelFitSequence(); UpdateStatus(); return false;
     }
 
     private void AlignHorizontal(TableHorizontalAlignment alignment)

@@ -269,6 +269,82 @@ public sealed class TableModel
         _rowHeights[index] = Math.Clamp(height, MinRowHeight, MaxRowHeight);
     }
 
+    // Equalize spacing: set every column in the inclusive range to the
+    // average width of that range, preserving the total width. A single
+    // column is left unchanged. Returns the applied (average) width.
+    public double EqualizeColumnWidths(int firstColumn, int lastColumn)
+    {
+        if (firstColumn < 0 || firstColumn >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(firstColumn));
+        if (lastColumn < 0 || lastColumn >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(lastColumn));
+        if (firstColumn > lastColumn) throw new ArgumentOutOfRangeException(nameof(firstColumn), "The first column must not come after the last column.");
+        var count = lastColumn - firstColumn + 1;
+        if (count == 1) return _columnWidths[firstColumn];
+        var total = 0d;
+        for (var column = firstColumn; column <= lastColumn; column++) total += _columnWidths[column];
+        var average = Math.Clamp(total / count, MinColumnWidth, MaxColumnWidth);
+        for (var column = firstColumn; column <= lastColumn; column++) _columnWidths[column] = average;
+        return average;
+    }
+
+    // Equalize spacing: set every row in the inclusive range to the average
+    // height of that range, preserving the total height. A single row is
+    // left unchanged. Returns the applied (average) height.
+    public double EqualizeRowHeights(int firstRow, int lastRow)
+    {
+        if (firstRow < 0 || firstRow >= RowCount) throw new ArgumentOutOfRangeException(nameof(firstRow));
+        if (lastRow < 0 || lastRow >= RowCount) throw new ArgumentOutOfRangeException(nameof(lastRow));
+        if (firstRow > lastRow) throw new ArgumentOutOfRangeException(nameof(firstRow), "The first row must not come after the last row.");
+        var count = lastRow - firstRow + 1;
+        if (count == 1) return _rowHeights[firstRow];
+        var total = 0d;
+        for (var row = firstRow; row <= lastRow; row++) total += _rowHeights[row];
+        var average = Math.Clamp(total / count, MinRowHeight, MaxRowHeight);
+        for (var row = firstRow; row <= lastRow; row++) _rowHeights[row] = average;
+        return average;
+    }
+
+    public double EqualizeAllColumnWidths() => EqualizeColumnWidths(0, ColumnCount - 1);
+
+    public double EqualizeAllRowHeights() => EqualizeRowHeights(0, RowCount - 1);
+
+    // Fit to content: set every column in the inclusive range to the
+    // measured required width (model units, already including padding).
+    // Values are clamped to the allowed range; non-finite values are
+    // rejected like ResizeColumn/ResizeRow.
+    public void FitColumnWidths(int firstColumn, int lastColumn, IReadOnlyList<double> requiredWidths)
+    {
+        if (firstColumn < 0 || firstColumn >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(firstColumn));
+        if (lastColumn < 0 || lastColumn >= ColumnCount) throw new ArgumentOutOfRangeException(nameof(lastColumn));
+        if (firstColumn > lastColumn) throw new ArgumentOutOfRangeException(nameof(firstColumn), "The first column must not come after the last column.");
+        if (requiredWidths is null) throw new ArgumentNullException(nameof(requiredWidths));
+        if (requiredWidths.Count != lastColumn - firstColumn + 1)
+            throw new ArgumentException("The fitted widths must match the column range.", nameof(requiredWidths));
+        for (var index = 0; index < requiredWidths.Count; index++)
+        {
+            var width = requiredWidths[index];
+            if (!double.IsFinite(width)) throw new ArgumentException("Fitted column width must be finite.", nameof(requiredWidths));
+            _columnWidths[firstColumn + index] = Math.Clamp(width, MinColumnWidth, MaxColumnWidth);
+        }
+    }
+
+    // Fit to content: set every row in the inclusive range to the measured
+    // required height (model units, already including padding).
+    public void FitRowHeights(int firstRow, int lastRow, IReadOnlyList<double> requiredHeights)
+    {
+        if (firstRow < 0 || firstRow >= RowCount) throw new ArgumentOutOfRangeException(nameof(firstRow));
+        if (lastRow < 0 || lastRow >= RowCount) throw new ArgumentOutOfRangeException(nameof(lastRow));
+        if (firstRow > lastRow) throw new ArgumentOutOfRangeException(nameof(firstRow), "The first row must not come after the last row.");
+        if (requiredHeights is null) throw new ArgumentNullException(nameof(requiredHeights));
+        if (requiredHeights.Count != lastRow - firstRow + 1)
+            throw new ArgumentException("The fitted heights must match the row range.", nameof(requiredHeights));
+        for (var index = 0; index < requiredHeights.Count; index++)
+        {
+            var height = requiredHeights[index];
+            if (!double.IsFinite(height)) throw new ArgumentException("Fitted row height must be finite.", nameof(requiredHeights));
+            _rowHeights[firstRow + index] = Math.Clamp(height, MinRowHeight, MaxRowHeight);
+        }
+    }
+
     public void SetText(int row, int column, string? text)
     {
         var value = text ?? "";
