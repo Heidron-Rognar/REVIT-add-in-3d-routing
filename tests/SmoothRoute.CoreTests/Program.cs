@@ -2282,6 +2282,360 @@ Check("elbow diagnostics preserve measured bend angles", () =>
     Reject(() => RouteFeasibility.FormatBendAngle(-1));
     Reject(() => RouteFeasibility.FormatBendAngle(181));
 });
+// Size-aware feasibility regression tests.
+// Verify that mixed-size routes preserve correct clearance warnings,
+// straight transitions, original segment indices, and uniform-size behavior.
+Check("size-aware feasibility handles consecutive straight size transitions", () =>
+{
+    var points = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1000, 0, 0),
+        new(2000, 0, 0),
+        new(3000, 0, 0)
+    };
+
+    var sizes = new[]
+    {
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(100),
+        RouteSizeSpec.Round(50)
+    };
+
+    var context = new RouteFeasibilityContext(
+        CategoryName: "pipe",
+        IsPipe: true,
+        IsConduit: false,
+        IsRectangularDuct: false,
+        DiameterMm: 50,
+        WidthMm: 0,
+        HeightMm: 0,
+        MinimumCurveMm: 3);
+
+    var prepared = SizedRouteGeometry.Normalize(points, sizes, 3);
+
+    Assert(prepared.Points.Count == 4);
+    Assert(prepared.Sizes.Count == 3);
+
+    Assert(prepared.Sizes[0] == RouteSizeSpec.Round(200));
+    Assert(prepared.Sizes[1] == RouteSizeSpec.Round(100));
+    Assert(prepared.Sizes[2] == RouteSizeSpec.Round(50));
+
+    var result = RouteFeasibility.Evaluate(points, sizes, context);
+
+    Assert(result.Severity == RoutePreviewSeverity.Ok);
+    Assert(result.FlaggedSegments.Count == 0);
+
+    Console.WriteLine(
+        $"Consecutive straight transitions: {result.Severity}");
+});
+Check("size-aware feasibility preserves uniform-size compatibility", () =>
+{
+    var points = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1000, 0, 0),
+        new(1000, 100, 0),
+        new(2000, 100, 0)
+    };
+
+    var context = new RouteFeasibilityContext(
+        CategoryName: "pipe",
+        IsPipe: true,
+        IsConduit: false,
+        IsRectangularDuct: false,
+        DiameterMm: 200,
+        WidthMm: 0,
+        HeightMm: 0,
+        MinimumCurveMm: 3);
+
+    var sizes = new[]
+    {
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(200)
+    };
+
+    var original = RouteFeasibility.Evaluate(points, context);
+    var sizeAware = RouteFeasibility.Evaluate(points, sizes, context);
+
+    Assert(original.Severity == sizeAware.Severity);
+    Assert(original.Message == sizeAware.Message);
+    Assert(original.FlaggedSegments.SequenceEqual(sizeAware.FlaggedSegments));
+
+    // Verify that the compatibility comparison includes an actual warning.
+    Assert(original.Severity == RoutePreviewSeverity.SoftWarning);
+    Assert(original.FlaggedSegments.Contains(1));
+
+    // Also compare behavior for a hard-blocked route.
+    var invalidPoints = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1000, 0, 0),
+        new(500, 0, 0)
+    };
+
+    var invalidSizes = new[]
+    {
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(200)
+    };
+
+    var originalInvalid = RouteFeasibility.Evaluate(
+        invalidPoints,
+        context);
+
+    var sizeAwareInvalid = RouteFeasibility.Evaluate(
+        invalidPoints,
+        invalidSizes,
+        context);
+
+    Assert(originalInvalid.Severity == RoutePreviewSeverity.HardBlock);
+    Assert(originalInvalid.Severity == sizeAwareInvalid.Severity);
+    Assert(originalInvalid.Message == sizeAwareInvalid.Message);
+    Assert(originalInvalid.FlaggedSegments.SequenceEqual(
+        sizeAwareInvalid.FlaggedSegments));
+});
+Check("mixed-size feasibility preserves warning indices after collinear merging", () =>
+{
+    var points = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(500, 0, 0),
+        new(1000, 0, 0),
+        new(1000, 100, 0),
+        new(2000, 100, 0),
+        new(3000, 100, 0)
+    };
+
+    var sizes = new[]
+    {
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(50)
+    };
+
+    var context = new RouteFeasibilityContext(
+        CategoryName: "pipe",
+        IsPipe: true,
+        IsConduit: false,
+        IsRectangularDuct: false,
+        DiameterMm: 50,
+        WidthMm: 0,
+        HeightMm: 0,
+        MinimumCurveMm: 3);
+
+    var result = RouteFeasibility.Evaluate(points, sizes, context);
+
+    Assert(result.Severity == RoutePreviewSeverity.SoftWarning);
+
+    // The 100 mm DN200 segment is original segment index 2.
+    Assert(result.FlaggedSegments.Contains(2));
+
+    // Earlier collinear DN200 segments should not be falsely flagged.
+    Assert(!result.FlaggedSegments.Contains(0));
+    Assert(!result.FlaggedSegments.Contains(1));
+
+    Console.WriteLine(
+        $"Mixed-size merged warning indices: " +
+        $"{string.Join(", ", result.FlaggedSegments)}");
+});
+Check("size-aware feasibility rejects invalid segment sizes", () =>
+{
+    var points = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1000, 0, 0),
+        new(2000, 0, 0)
+    };
+
+    var context = new RouteFeasibilityContext(
+        CategoryName: "pipe",
+        IsPipe: true,
+        IsConduit: false,
+        IsRectangularDuct: false,
+        DiameterMm: 50,
+        WidthMm: 0,
+        HeightMm: 0,
+        MinimumCurveMm: 3);
+
+    var valid = RouteSizeSpec.Round(50);
+
+    // Every route segment must have exactly one corresponding size.
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { valid },
+        context));
+
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { valid, valid, valid },
+        context));
+
+    // Invalid round dimensions must be rejected.
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { RouteSizeSpec.Round(0), valid },
+        context));
+
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { RouteSizeSpec.Round(-50), valid },
+        context));
+
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { RouteSizeSpec.Round(double.NaN), valid },
+        context));
+
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { RouteSizeSpec.Round(double.PositiveInfinity), valid },
+        context));
+
+    // Pipe segments must have round profiles.
+    Reject(() => RouteFeasibility.Evaluate(
+        points,
+        new[] { RouteSizeSpec.Rectangular(200, 100), valid },
+        context));
+});
+
+Check("mixed-size straight transition does not create false elbow warnings", () =>
+{
+    var points = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1000, 0, 0),
+        new(2000, 0, 0)
+    };
+
+    var sizes = new[]
+    {
+        RouteSizeSpec.Round(200),
+        RouteSizeSpec.Round(50)
+    };
+
+    var context = new RouteFeasibilityContext(
+        CategoryName: "pipe",
+        IsPipe: true,
+        IsConduit: false,
+        IsRectangularDuct: false,
+        DiameterMm: 50,
+        WidthMm: 0,
+        HeightMm: 0,
+        MinimumCurveMm: 3);
+
+    // The size transition must remain a separate segment boundary.
+    var prepared = SizedRouteGeometry.Normalize(points, sizes, 3);
+
+    Assert(prepared.Points.Count == 3);
+    Assert(prepared.Sizes.Count == 2);
+
+    Assert(prepared.Sizes[0] == RouteSizeSpec.Round(200));
+    Assert(prepared.Sizes[1] == RouteSizeSpec.Round(50));
+
+    // A straight transition should not be counted as an elbow.
+var result = RouteFeasibility.Evaluate(points, sizes, context);
+
+Console.WriteLine(
+    $"Straight transition severity: {result.Severity}");
+
+Console.WriteLine(
+    $"Straight transition message: {result.Message}");
+
+Console.WriteLine(
+    $"Straight transition flagged segments: " +
+    $"{string.Join(", ", result.FlaggedSegments)}");
+
+Assert(result.Severity == RoutePreviewSeverity.Ok);
+Assert(result.FlaggedSegments.Count == 0);
+
+    Console.WriteLine(
+        $"Straight DN200-to-DN50 transition: {result.Severity}");
+});
+Check("mixed-size feasibility preserves earlier DN200 clearance warnings", () =>
+{
+    var points = new RoutePoint[]
+    {
+        new(0, 0, 0),
+        new(1000, 0, 0),
+        new(1000, 100, 0),
+        new(2000, 100, 0),
+        new(3000, 100, 0)
+    };
+
+    var largeSize = RouteSizeSpec.Round(200);
+    var smallSize = RouteSizeSpec.Round(50);
+
+    var context = new RouteFeasibilityContext(
+        CategoryName: "pipe",
+        IsPipe: true,
+        IsConduit: false,
+        IsRectangularDuct: false,
+        DiameterMm: 50,
+        WidthMm: 0,
+        HeightMm: 0,
+        MinimumCurveMm: 3);
+
+    // Scenario A: all legs are DN200.
+    // The 100 mm segment must produce a clearance warning.
+    var uniformLarge = RouteFeasibility.Evaluate(
+        points,
+        new[]
+        {
+            largeSize,
+            largeSize,
+            largeSize,
+            largeSize
+        },
+        context);
+
+    Assert(uniformLarge.Severity == RoutePreviewSeverity.SoftWarning);
+    Assert(uniformLarge.FlaggedSegments.Contains(1));
+
+    // Scenario B: the final leg changes to DN50.
+    // The earlier DN200 clearance warning must remain.
+    var mixed = RouteFeasibility.Evaluate(
+        points,
+        new[]
+        {
+            largeSize,
+            largeSize,
+            largeSize,
+            smallSize
+        },
+        context);
+
+    Assert(mixed.Severity == RoutePreviewSeverity.SoftWarning);
+    Assert(mixed.FlaggedSegments.Contains(1));
+
+    // Scenario C: all legs are DN50.
+    // The same 100 mm segment has sufficient estimated clearance.
+    var uniformSmall = RouteFeasibility.Evaluate(
+        points,
+        new[]
+        {
+            smallSize,
+            smallSize,
+            smallSize,
+            smallSize
+        },
+        context);
+
+    Assert(uniformSmall.Severity == RoutePreviewSeverity.Ok);
+    Assert(!uniformSmall.FlaggedSegments.Contains(1));
+
+    Console.WriteLine(
+        $"Size-aware uniform DN200: {uniformLarge.Severity}");
+
+    Console.WriteLine(
+        $"Size-aware mixed DN200/DN50: {mixed.Severity}");
+
+    Console.WriteLine(
+        $"Size-aware uniform DN50: {uniformSmall.Severity}");
+});
 Check("RouteFeasibility hard-blocks impossible Revit fittings/turns and soft-warns tight legs without blocking clicks", () =>
 {
     var pipeCtx = new RouteFeasibilityContext(

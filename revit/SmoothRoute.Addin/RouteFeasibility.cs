@@ -85,12 +85,75 @@ public static class RouteFeasibility
     private static readonly double[] PipeDuctAngles = { 22.5, 45.0, 60.0, 90.0 };
     private static readonly double[] ConduitAngles = { 11.25, 15.0, 22.5, 30.0, 45.0, 60.0, 90.0 };
 
+    // Evaluates a route using the size recorded for each original segment.
+    // This overload preserves the existing uniform-size API for callers
+    // that do not track individual leg sizes.
+    public static RouteFeasibilityResult Evaluate(
+        IReadOnlyList<RoutePoint> points,
+        IReadOnlyList<RouteSizeSpec> sizes,
+        RouteFeasibilityContext ctx)
+    {
+        if (points is null)
+            throw new ArgumentNullException(nameof(points));
+
+        if (sizes is null)
+            throw new ArgumentNullException(nameof(sizes));
+
+        if (sizes.Count != points.Count - 1)
+            throw new ArgumentException(
+                "A size is required for each route segment.",
+                nameof(sizes));
+
+        for (var i = 0; i < sizes.Count; i++)
+        {
+            SizeTransition.Validate(sizes[i], $"sizes[{i}]");
+
+            if ((ctx.IsPipe || ctx.IsConduit) && !sizes[i].IsRound)
+                throw new ArgumentException(
+                    "Pipe and conduit segments require round profiles.",
+                    nameof(sizes));
+        }
+
+        // Preserve existing behavior when all segment sizes match.
+        // This also provides a safe compatibility baseline.
+        if (sizes.Count > 0 &&
+            sizes.All(size => SizeTransition.Same(size, sizes[0])))
+        {
+            var first = sizes[0];
+
+            var uniformContext = ctx with
+            {
+                DiameterMm = first.IsRound ? first.DiameterMm : 0,
+                WidthMm = first.IsRound ? 0 : first.WidthMm,
+                HeightMm = first.IsRound ? 0 : first.HeightMm
+            };
+
+            return Evaluate(points, uniformContext);
+        }
+
+        return EvaluateCore(points, sizes, ctx);
+    }
     public static RouteFeasibilityResult Evaluate(IReadOnlyList<RoutePoint> points, RouteFeasibilityContext ctx)
+    {
+        return EvaluateCore(points, null, ctx);
+    }
+
+    private static RouteFeasibilityResult EvaluateCore(
+        IReadOnlyList<RoutePoint> points,
+        IReadOnlyList<RouteSizeSpec>? sizes,
+        RouteFeasibilityContext ctx)
     {
         if (points is null || points.Count < 2)
             return RouteFeasibilityResult.Ok;
 
-        if (!TryNormalizeWithSpans(points, ctx.MinimumCurveMm, out var normPoints, out var spans, out var normError))
+        if (!TryNormalizeWithSpans(
+    points,
+    ctx.MinimumCurveMm,
+    sizes,
+    out var normPoints,
+    out var spans,
+    out var normError))
+
             return new RouteFeasibilityResult(RoutePreviewSeverity.HardBlock, normError, new[] { points.Count - 2 });
 
         var segCount = normPoints.Count - 1;
@@ -250,81 +313,145 @@ public static class RouteFeasibility
         var warningSegments = new SortedSet<int>();
         string? primaryWarning = null;
 
-        // Track rectangular duct width orientation along the chain so easy-way (Height) vs hard-way (Width)
-        // bends use the true in-plane dimension instead of over-warning on flat wide ducts.
+        // Track rectangular duct orientation as before.
         var ductWidths = TrackDuctWidths(ctx, dirs);
+
+        // Build a context for each normalized segment.
+        // A normalized span retains the size of its first original segment.
+        var segmentContexts = new RouteFeasibilityContext[segCount];
 
         for (var i = 0; i < segCount; i++)
         {
+            if (sizes is null)
+            {
+                segmentContexts[i] = ctx;
+                continue;
+            }
+
+            var size = sizes[spans[i].First];
+
+            segmentContexts[i] = ctx with
+            {
+                DiameterMm = size.IsRound ? size.DiameterMm : 0,
+                WidthMm = size.IsRound ? 0 : size.WidthMm,
+                HeightMm = size.IsRound ? 0 : size.HeightMm
+            };
+        }
+
+        for (var i = 0; i < segCount; i++)
+        {
+            var segmentCtx = segmentContexts[i];
+
             var startNeed = 0.0;
             var fittingsOnSeg = 0;
+
             if (i == 0)
             {
                 if (ctx.StartKind == RouteStartKind.BranchTeeOrTap)
                 {
-                    startNeed = JunctionAllowanceMm(ctx);
+                    startNeed = JunctionAllowanceMm(segmentCtx);
                     fittingsOnSeg++;
                 }
                 else if (ctx.StartKind == RouteStartKind.ExtendableOpenEnd && !extendSource)
                 {
                     if (startStraight)
                     {
-                        startNeed = UnionAllowanceMm(ctx);
+                        startNeed = UnionAllowanceMm(segmentCtx);
                         fittingsOnSeg++;
                     }
                     else if (ctx.StartOutward is { } sOutVec)
                     {
-                        var inPlane = InPlaneSizeMm(ctx, ViewportGeometry.Unit(sOutVec), dirs[0], ductWidths?[0]);
-                        startNeed = ElbowAllowanceMm(ctx, startBendDeg, inPlane);
+                        var inPlane = InPlaneSizeMm(
+                            segmentCtx,
+                            ViewportGeometry.Unit(sOutVec),
+                            dirs[0],
+                            ductWidths?[0]);
+
+                        startNeed = ElbowAllowanceMm(segmentCtx, startBendDeg, inPlane);
                         fittingsOnSeg++;
                     }
                 }
             }
-            else
+            else if (interiorBends[i - 1] > StraightAngleDegrees)
             {
-                var inPlane = InPlaneSizeMm(ctx, dirs[i - 1], dirs[i], ductWidths?[i - 1]);
-                startNeed = ElbowAllowanceMm(ctx, interiorBends[i - 1], inPlane);
+                var inPlane = InPlaneSizeMm(
+                    segmentCtx,
+                    dirs[i - 1],
+                    dirs[i],
+                    ductWidths?[i]);
+
+                startNeed = ElbowAllowanceMm(
+                    segmentCtx,
+                    interiorBends[i - 1],
+                    inPlane);
+
                 fittingsOnSeg++;
             }
 
             var endNeed = 0.0;
+
             if (i < segCount - 1)
             {
-                var inPlane = InPlaneSizeMm(ctx, dirs[i], dirs[i + 1], ductWidths?[i]);
-                endNeed = ElbowAllowanceMm(ctx, interiorBends[i], inPlane);
-                fittingsOnSeg++;
+                if (interiorBends[i] > StraightAngleDegrees)
+                {
+                    var inPlane = InPlaneSizeMm(
+                        segmentCtx,
+                        dirs[i],
+                        dirs[i + 1],
+                        ductWidths?[i]);
+
+                    endNeed = ElbowAllowanceMm(
+                        segmentCtx,
+                        interiorBends[i],
+                        inPlane);
+
+                    fittingsOnSeg++;
+                }
             }
             else if (ctx.EndKind == RouteEndKind.BranchTeeOrTap)
             {
-                endNeed = JunctionAllowanceMm(ctx);
+                endNeed = JunctionAllowanceMm(segmentCtx);
                 fittingsOnSeg++;
             }
             else if (ctx.EndKind == RouteEndKind.OpenEnd && ctx.EndOutward is { } eOutVec)
             {
                 if (endStraight)
                 {
-                    endNeed = UnionAllowanceMm(ctx);
+                    endNeed = UnionAllowanceMm(segmentCtx);
                     fittingsOnSeg++;
                 }
                 else
                 {
-                    var inward = ViewportGeometry.Scale(ViewportGeometry.Unit(eOutVec), -1);
-                    var inPlane = InPlaneSizeMm(ctx, dirs[i], inward, ductWidths?[i]);
-                    endNeed = ElbowAllowanceMm(ctx, endBendDeg, inPlane);
+                    var inward = ViewportGeometry.Scale(
+                        ViewportGeometry.Unit(eOutVec), -1);
+
+                    var inPlane = InPlaneSizeMm(
+                        segmentCtx,
+                        dirs[i],
+                        inward,
+                        ductWidths?[i]);
+
+                    endNeed = ElbowAllowanceMm(
+                        segmentCtx,
+                        endBendDeg,
+                        inPlane);
+
                     fittingsOnSeg++;
                 }
             }
 
             var needed = startNeed + endNeed;
+
             if (needed > 0 && lengths[i] + 1e-6 < needed)
             {
-                foreach (var raw in ExpandSpan(spans[i])) warningSegments.Add(raw);
+                foreach (var raw in ExpandSpan(spans[i]))
+                    warningSegments.Add(raw);
+
                 primaryWarning ??= fittingsOnSeg >= 2
                     ? $"Tight leg ({lengths[i]:0} mm < ~{Math.Ceiling(needed / 5.0) * 5:0} mm for two fittings) — Revit may fail to seat both fittings at Create unless compact families are loaded."
                     : $"Tight leg ({lengths[i]:0} mm < ~{Math.Ceiling(needed / 5.0) * 5:0} mm for fitting) — Revit may fail at Create unless compact families are loaded.";
             }
         }
-
         // Check non-standard bend angles (when Ortho is off)
         if (ctx.StartKind == RouteStartKind.ExtendableOpenEnd && !startStraight && startBendDeg > StraightAngleDegrees &&
             !IsStandardBendAngle(startBendDeg, ctx.IsConduit))
@@ -334,7 +461,8 @@ public static class RouteFeasibility
         }
         for (var i = 0; i < interiorBends.Length; i++)
         {
-            if (!IsStandardBendAngle(interiorBends[i], ctx.IsConduit))
+            if (interiorBends[i] > StraightAngleDegrees &&
+    !IsStandardBendAngle(interiorBends[i], ctx.IsConduit))
             {
                 foreach (var raw in ExpandSpans(spans[i], spans[i + 1])) warningSegments.Add(raw);
                 primaryWarning ??= $"Non-standard {interiorBends[i]:0.#}° bend — lookup-table elbows usually require 45° or 90° unless your fitting family is parametric.";
@@ -461,14 +589,14 @@ public static class RouteFeasibility
     private static double AngleDegrees(RoutePoint unitA, RoutePoint unitB) =>
         Math.Acos(Math.Clamp(ViewportGeometry.Dot(unitA, unitB), -1.0, 1.0)) * 180.0 / Math.PI;
 
-public static string FormatBendAngle(double degrees)
-{
-    if (!double.IsFinite(degrees) || degrees < 0 || degrees > 180)
-        throw new ArgumentException(
-            "Bend angle must be finite and between 0 and 180 degrees.");
+    public static string FormatBendAngle(double degrees)
+    {
+        if (!double.IsFinite(degrees) || degrees < 0 || degrees > 180)
+            throw new ArgumentException(
+                "Bend angle must be finite and between 0 and 180 degrees.");
 
-    return FormattableString.Invariant($"{degrees:0.#}°");
-}
+        return FormattableString.Invariant($"{degrees:0.#}°");
+    }
 
     private static RoutePoint Cross(RoutePoint a, RoutePoint b) =>
         new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
@@ -479,8 +607,13 @@ public static string FormatBendAngle(double degrees)
     private static int[] ExpandSpans((int First, int Last) a, (int First, int Last) b) =>
         ExpandSpan(a).Concat(ExpandSpan(b)).Distinct().OrderBy(x => x).ToArray();
 
-    private static bool TryNormalizeWithSpans(IReadOnlyList<RoutePoint> points, double minimumLength,
-        out List<RoutePoint> normPoints, out List<(int First, int Last)> spans, out string error)
+    private static bool TryNormalizeWithSpans(
+    IReadOnlyList<RoutePoint> points,
+    double minimumLength,
+    IReadOnlyList<RouteSizeSpec>? sizes,
+    out List<RoutePoint> normPoints,
+    out List<(int First, int Last)> spans,
+    out string error)
     {
         normPoints = new List<RoutePoint>();
         spans = new List<(int First, int Last)>();
@@ -525,6 +658,14 @@ public static string FormatBendAngle(double degrees)
                     return false;
                 }
                 if (dot < 1 - 1e-10) break;
+
+                // Keep a straight boundary when the adjacent segment sizes differ.
+                // This allows fitting allowances to use the correct segment dimensions.
+                if (sizes is not null &&
+                    !SizeTransition.Same(sizes[firstSeg - 1], sizes[firstSeg]))
+                {
+                    break;
+                }
                 normPoints.RemoveAt(normPoints.Count - 1);
                 firstSeg = spans[^1].First;
                 spans.RemoveAt(spans.Count - 1);

@@ -877,7 +877,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
             }
             UpdateNearbyHud(bounds, corners, view);
             var draftReport = !_draft.AwaitingAnchor && _draft.Points.Count >= 2
-                ? RouteFeasibility.Evaluate(_draft.Points, BuildFeasibilityContext(_destination))
+                ? RouteFeasibility.Evaluate(_draft.Points, _legSizes, BuildFeasibilityContext(_destination))
                 : RouteFeasibilityResult.Ok;
             if (cursor != _lastCandidate || valid != _lastCandidateValid || cursorSeverity != _lastCandidateSeverity) redraw = true;
             _lastCandidate = cursor; _lastCandidateValid = valid; _lastCandidateSeverity = cursorSeverity;
@@ -1062,7 +1062,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (!XYZ.IsWithinLengthLimits(Feet(candidate))) throw new ArgumentException("Point exceeds Revit's model coordinate limits.");
         if (_draft.AwaitingAnchor) return RouteFeasibilityResult.Ok;
         _ = SizedRouteGeometry.Normalize(_draft.Points.Append(candidate).ToArray(), _legSizes.Append(CurrentSize).ToArray(), _draftMinimumMm);
-        var report = RouteFeasibility.Evaluate(_draft.Points.Append(candidate).ToArray(), BuildFeasibilityContext(destination));
+        var report = RouteFeasibility.Evaluate(_draft.Points.Append(candidate).ToArray(), _legSizes.Append(CurrentSize).ToArray(), BuildFeasibilityContext(destination));
         if (report.Severity == RoutePreviewSeverity.HardBlock)
             throw new ArgumentException(report.Message);
         return report;
@@ -1088,7 +1088,7 @@ internal sealed class ViewportRouteSession : IExternalEventHandler
         if (!_draft.AwaitingAnchor)
         {
             var draftReport = draftOverride ?? (_draft.Points.Count >= 2
-                ? RouteFeasibility.Evaluate(_draft.Points, BuildFeasibilityContext(_destination))
+                ? RouteFeasibility.Evaluate(_draft.Points, _legSizes, BuildFeasibilityContext(_destination))
                 : RouteFeasibilityResult.Ok);
             var candidateReport = candidateOverride ?? RouteFeasibilityResult.Ok;
             var candidateInk = !valid
