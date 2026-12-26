@@ -3057,4 +3057,89 @@ Check("table persistence rejects malformed or unsafe saved data", () =>
     Assert(uniqueOnly.ViewUniqueId == "view-unique" && uniqueOnly.AnchorUniqueId == "anchor-unique");
     record.AnchorUniqueId = ""; RejectTable(() => TableSerialization.Serialize(record));
 });
+Check("auto dimension settings accept the defaults", () =>
+{
+    var settings = new AutoDimensionSettings();
+    Assert(settings.Validate() is null);
+    Assert(settings.AnyCategory && settings.DimensionX && settings.DimensionY && !settings.AllPlanViews);
+});
+Check("auto dimension settings reject bad style, font, size, categories and directions", () =>
+{
+    var settings = new AutoDimensionSettings();
+    settings.StyleName = "   "; Assert(settings.Validate() is not null);
+    settings.StyleName = new string('x', AutoDimensionSettings.MaxStyleNameLength + 1); Assert(settings.Validate() is not null);
+    settings.StyleName = "bad\nname"; Assert(settings.Validate() is not null);
+    settings.StyleName = "OK"; settings.FontFamily = " "; Assert(settings.Validate() is not null);
+    settings.FontFamily = "Arial"; settings.FontSizeMm = 0; Assert(settings.Validate() is not null);
+    settings.FontSizeMm = AutoDimensionSettings.MaxFontSizeMm + 1; Assert(settings.Validate() is not null);
+    settings.FontSizeMm = double.NaN; Assert(settings.Validate() is not null);
+    settings.FontSizeMm = 2.5;
+    settings.IncludeDucts = settings.IncludeDuctFittings = settings.IncludeDuctAccessories = false;
+    settings.IncludePipes = settings.IncludePipeFittings = settings.IncludePipeAccessories = false;
+    Assert(settings.Validate() is not null);
+    settings.IncludePipes = true; settings.DimensionX = settings.DimensionY = false;
+    Assert(settings.Validate() is not null);
+    settings.DimensionY = true; Assert(settings.Validate() is null);
+});
+Check("auto dimension millimetre to feet conversion", () =>
+{
+    Assert(Math.Abs(AutoDimensionSettings.MmToFeet(304.8) - 1) < 1e-12);
+    Assert(Math.Abs(AutoDimensionSettings.MmToFeet(2.5) - 2.5 / 304.8) < 1e-15);
+});
+Check("auto dimension recognizes only its generated numeric style suffixes", () =>
+{
+    Assert(AutoDimensionSettings.IsStyleNameOrGeneratedSuffix("Axes", "Axes"));
+    Assert(AutoDimensionSettings.IsStyleNameOrGeneratedSuffix("axes 2", "Axes"));
+    Assert(AutoDimensionSettings.IsStyleNameOrGeneratedSuffix("Axes 10", "Axes"));
+    Assert(!AutoDimensionSettings.IsStyleNameOrGeneratedSuffix("Axes copy", "Axes"));
+    Assert(!AutoDimensionSettings.IsStyleNameOrGeneratedSuffix("Axes 2 copy", "Axes"));
+    Assert(!AutoDimensionSettings.IsStyleNameOrGeneratedSuffix("Other 2", "Axes"));
+    Assert(!AutoDimensionSettings.IsStyleNameOrGeneratedSuffix(null, "Axes"));
+});
+Check("auto dimension classifies grid lines by plan direction", () =>
+{
+    var vertical = AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(1000, 0, 0), new RoutePoint(1000, 5000, 0));
+    Assert(vertical is { RunsAlongY: true });
+    var horizontal = AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 2000, 0), new RoutePoint(6000, 2000, 0));
+    Assert(horizontal is { RunsAlongY: false });
+    var slanted = AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 0, 0), new RoutePoint(1000, 4000, 0));
+    Assert(slanted is { RunsAlongY: true });
+    Assert(AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 0)) is null);
+    Assert(AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 0, 0), new RoutePoint(0, 0, 5000)) is null);
+    Assert(AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 0, 0), new RoutePoint(double.NaN, 0, 0)) is null);
+});
+Check("auto dimension picks the nearest grid along each axis", () =>
+{
+    var grids = new List<AutoDimensionGridLine>
+    {
+        AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 0, 0), new RoutePoint(0, 10000, 0))!.Value,
+        AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(5000, 0, 0), new RoutePoint(5000, 10000, 0))!.Value,
+        AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 3000, 0), new RoutePoint(10000, 3000, 0))!.Value,
+        AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 8000, 0), new RoutePoint(10000, 8000, 0))!.Value
+    };
+    var point = new RoutePoint(4200, 2600, 0);
+    Assert(AutoDimensionGeometry.NearestGridIndex(point, grids, measureX: true) == 1);
+    Assert(AutoDimensionGeometry.NearestGridIndex(point, grids, measureX: false) == 2);
+    Assert(Math.Abs(AutoDimensionGeometry.AxisDistance(point, grids[1], measureX: true) - 800) < 1e-9);
+    Assert(Math.Abs(AutoDimensionGeometry.AxisDistance(point, grids[2], measureX: false) - 400) < 1e-9);
+    Assert(AutoDimensionGeometry.NearestGridIndex(point, new List<AutoDimensionGridLine>(), measureX: true) == -1);
+    Assert(AutoDimensionGeometry.NearestGridIndex(new RoutePoint(double.NaN, 0, 0), grids, measureX: true) == -1);
+});
+Check("auto dimension center point is the centerline midpoint", () =>
+{
+    var center = AutoDimensionGeometry.CenterPoint(new RoutePoint(0, 0, 100), new RoutePoint(2000, 4000, 300));
+    Assert(center == new RoutePoint(1000, 2000, 200));
+});
+Check("auto dimension computes axis-specific intersections on slanted grids", () =>
+{
+    var slanted = AutoDimensionGeometry.ClassifyGridLine(new RoutePoint(0, 0, 0), new RoutePoint(1000, 4000, 0))!.Value;
+    var point = new RoutePoint(900, 2000, 100);
+    var xIntersection = AutoDimensionGeometry.GridPointAtAxis(point, slanted, measureX: true)!.Value;
+    Assert(xIntersection == new RoutePoint(500, 2000, 100));
+    Assert(Math.Abs(AutoDimensionGeometry.AxisDistance(point, slanted, measureX: true) - 400) < 1e-9);
+    var yIntersection = AutoDimensionGeometry.GridPointAtAxis(point, slanted, measureX: false)!.Value;
+    Assert(yIntersection == new RoutePoint(900, 3600, 100));
+    Assert(Math.Abs(AutoDimensionGeometry.AxisDistance(point, slanted, measureX: false) - 1600) < 1e-9);
+    Assert(AutoDimensionGeometry.GridPointAtAxis(new RoutePoint(double.NaN, 0, 0), slanted, true) is null);
+});
 Console.WriteLine($"{passed} geometry tests passed. Revit integration still requires an in-host smoke test.");
