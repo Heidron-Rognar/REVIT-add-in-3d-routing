@@ -4,7 +4,7 @@ using Autodesk.Revit.UI;
 
 namespace SmoothRoute;
 
-internal enum RibbonIcon { CreateRoute, ExtendPipe, Routing3D, Labels, LabelsOn, LabelsOff, SystemFamilies, BomTrim, Table }
+internal enum RibbonIcon { CreateRoute, ExtendPipe, Routing3D, Labels, LabelsOn, LabelsOff, SystemFamilies, BomTrim, Table, AutoDimension }
 
 internal static class RibbonImages
 {
@@ -27,6 +27,7 @@ internal static class RibbonImages
                 RibbonIcon.SystemFamilies => "system-families",
                 RibbonIcon.BomTrim => "bom-trim",
                 RibbonIcon.Table => "table",
+                RibbonIcon.AutoDimension => "auto-dimension",
                 _ => throw new ArgumentOutOfRangeException(nameof(icon))
             };
             button.Image = Load(name + "-16.png");

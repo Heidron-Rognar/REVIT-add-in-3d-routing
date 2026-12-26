@@ -95,6 +95,13 @@ public sealed class App : IExternalApplication
         RibbonImages.Apply(table, RibbonIcon.Table);
         table.ToolTip = "Create, revise, or delete a draggable table in 3D, 2D, or on a sheet.";
         table.LongDescription = "Choose rows and columns, type arbitrary cell text, drag column borders, and apply left/center/right/justify plus top/center/bottom alignment. Orthographic 3D tables use saved wireframe geometry and vector text; 2D and sheet tables use native text notes and detail curves in a draggable detail group. Saved data is stored in the Revit project for reopen/edit revisions. Native plotting and host behavior require validation in Revit.";
+        var autoDimension = (PushButton)panel.AddItem(new PushButtonData(
+            "SmoothRoute.AutoDimension", "Auto\nDimension", typeof(App).Assembly.Location, typeof(AutoDimensionCommand).FullName!));
+        RibbonImages.Apply(autoDimension, RibbonIcon.AutoDimension);
+        autoDimension.ToolTip = "Dimension duct/pipe centerlines to the nearest grids (X and Y) in plan views.";
+        autoDimension.LongDescription = "Detects ducts, duct fittings, duct accessories, pipes, pipe fittings and pipe accessories visible in the target plan view(s) and places native dimensions from each element's centerline to the nearest grid — X to vertical grids, Y to horizontal grids. " +
+            "Choose the dimension style name, font family and font size (mm) in the Auto Dimension window; they are saved as a project dimension type (an exact or numeric-suffixed type from the same naming scheme is reused only when its font and size already match). " +
+            "Works in the active plan view or every plan view; one Undo removes all created dimensions and any new dimension type.";
         var systemFamilies = (PushButton)panel.AddItem(new PushButtonData(
             "SmoothRoute.SystemFamilies", "System\nFamilies", typeof(App).Assembly.Location, typeof(SystemFamilyCommand).FullName!));
         RibbonImages.Apply(systemFamilies, RibbonIcon.SystemFamilies);

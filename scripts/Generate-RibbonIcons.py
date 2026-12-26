@@ -32,6 +32,7 @@ ART = {
     "system-families": ("FAMILY\nFILTER", "Family + System Type + Size"),
     "bom-trim": ("SPLIT WITH\nGAP", "Finite line; visible straights; 1 mm gap"),
     "table": ("TABLE", "Editable cells; drag columns; use in 3D, 2D or sheets"),
+    "auto-dimension": ("AUTO\nDIMENSION", "Dimension MEP centerlines to grids"),
 }
 
 
@@ -126,6 +127,18 @@ def artwork(key: str, size: int, *, supersample: int = SCALE) -> Image.Image:
         polygon([(21, 19), (31, 19), (31, 31), (21, 31)], INK)
         for y in (22, 25, 28):
             line([(23, y), (29, y)], GOLD, 1.4, False)
+    elif key == "auto-dimension":
+        # Two grids, a pipe centerline, and an X dimension between the grids.
+        for x in (7, 25):
+            line([(x, 4), (x, 28)], GOLD, 1.5)
+            circle(x, 4, 1.5, PALE)
+        line([(3, 22), (29, 22)], GRAY, 4)
+        for x in (5, 11, 17, 23):
+            line([(x, 22), (min(x + 2.5, 29), 22)], PALE, 1.0, False)
+        line([(7, 12), (25, 12)], BLUE, 2.0)
+        polygon([(7, 12), (10, 9), (10, 15)], BLUE)
+        polygon([(25, 12), (22, 9), (22, 15)], BLUE)
+        line([(12, 12), (20, 12)], PALE, 3.0, False)
     else:
         raise ValueError(key)
     return image.resize((size, size), Image.Resampling.LANCZOS)
